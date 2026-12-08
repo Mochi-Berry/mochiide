@@ -1,6 +1,6 @@
 # MochiBerry BundleIDE (MBBIDE) — Pure HVM Stack
 
-![Mochi IDE](assets/logos/mochiide-logo-3.png)
+![Mochi IDE](public/assets/logos/mochiide-logo-3.png)
 
 ## Brand Logos (6 Variants)
 
