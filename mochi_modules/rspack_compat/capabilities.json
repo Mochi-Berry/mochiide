@@ -1,0 +1,22 @@
+{
+  "layer": "rspack_compat",
+  "runtime": "mbjs (MochiBerry)",
+  "policy": "no ffi, no koffi, no N-API",
+  "entries": [
+    { "id": "fs-core", "api": "fs.readFileSync, writeFileSync, mkdirSync, statSync, readdirSync, rmSync, copyFileSync", "status": "shimmed", "over": "mbjs:std + mbjs:os" },
+    { "id": "fs-streams", "api": "fs.createReadStream, fs.createWriteStream", "status": "missing", "reason": "mbjs has no file stream layer", "neededBy": "@rspack/core asset pipeline" },
+    { "id": "fs-watch", "api": "fs.watch", "status": "missing", "reason": "mbjs:os has no filesystem notification API", "neededBy": "@rspack/cli dev-server watcher" },
+    { "id": "path", "api": "path.*", "status": "shimmed", "over": "pure JS" },
+    { "id": "os", "api": "os.platform, arch, homedir, tmpdir, EOL", "status": "shimmed", "over": "mbjs:os + env" },
+    { "id": "os-introspection", "api": "os.cpus, totalmem, freemem, networkInterfaces", "status": "missing", "reason": "mbjs exposes no such introspection" },
+    { "id": "process", "api": "process.env, cwd, chdir, nextTick, hrtime", "status": "shimmed", "over": "mbjs:std getenv + mbjs:os timers" },
+    { "id": "process-memory", "api": "process.memoryUsage", "status": "stubbed", "reason": "returns zeros" },
+    { "id": "crypto", "api": "crypto.createHash, createHmac, randomBytes, randomUUID, timingSafeEqual", "status": "shimmed", "over": "mochicrypto (mochiossil OpenSSL backend)" },
+    { "id": "crypto-ciphers", "api": "crypto.createCipheriv, crypto.createSign", "status": "missing" },
+    { "id": "child-process-exec", "api": "child_process.execSync, exec", "status": "shimmed", "over": "mochinode exec" },
+    { "id": "child-process-spawn", "api": "child_process.spawn, execFile, fork", "status": "missing", "reason": "mbjs cannot attach stdio pipes or IPC to a child", "neededBy": "@rspack/cli dev server" },
+    { "id": "node-api-addon", "api": "@rspack/binding (binding-win32-x64-msvc .node)", "status": "missing", "reason": "mbjs loads only its own ABI plugins (mbjs_init_module) and ES modules; N-API addons cannot be loaded", "neededBy": "@rspack/core" },
+    { "id": "worker-threads", "api": "worker_threads", "status": "missing", "reason": "mochiworker_threads is an engine plugin with a different API" },
+    { "id": "wasm-wasi", "api": "@rspack/binding-wasm32-wasi", "status": "missing", "reason": "mochiwasmy is a stub (single export: ping)" }
+  ]
+}

@@ -1,0 +1,489 @@
+/*
+ * src/server.js — MochiBerry BundleIDE (EVM Stack: ExpressJS + VueJS + MochiBerry)
+ *
+ * Run directly with MochiBerry (no Node.js required):
+ *   E:/bcf/mochiberry/build_manual/mbjs.exe -m src/server.js
+ *
+ * Listeners:
+ *   :8080 (or ADMIN_PORT)     owner workspace — one device at a time
+ *   :9000 (or HOTSPOT_BASE)   hotspot lobby — hands each phone its own port
+ *   :9001, :9002, …           one isolated workspace per device
+ * Enable the hotspot workspace with MBBIDE_HOTSPOT=1 (or POST /api/hotspot/enable).
+ */
+import * as std from "mbjs:std";
+import * as os from "mbjs:os";
+import { exec, require } from "E:/bcf/sevm/node_modules/mochinode/index.js";
+import { registerApiRoutes } from "./server/routes.js";
+import { getEngineStatus } from "./server/mochiberryService.js";
+import { initMbjsReplService } from "./server/mbjsReplService.js";
+import { getWorkspace } from "./server/workspaceService.js";
+import { createFrontendCache } from "./server/frontendCache.js";
+import { getFaviconSvg, syncBrandLogos } from "./server/logoAssets.js";
+import { OWNER_CONTEXT } from "./server/sessionContext.js";
+import { basePortFromEnv, createRegistry, hotspotRootFromEnv } from "./server/hotspot/registry.js";
+import { createDevicePool } from "./server/hotspot/server.js";
+import { createLobby } from "./server/hotspot/lobby.js";
+import { firewallHint, listAddresses, urlsForPort } from "./server/hotspot/netinfo.js";
+import {
+  OWNER_COOKIE,
+  cookieHeader,
+  isLoopbackHost,
+  newDeviceId,
+  parseCookies,
+  randomHex
+} from "./server/hotspot/identity.js";
+
+const SEVM_ROOT = "E:/bcf/sevm";
+/* The recovery token lives beside the hotspot registry, not inside the owner's
+ * .ide tree, so the owner deploy state stays exactly as it was. */
+const OWNER_TOKEN_FILE = `${hotspotRootFromEnv()}/owner.token`;
+
+function cwdString() {
+  const c = os.getcwd();
+  return (Array.isArray(c) ? String(c[0]) : String(c)).replace(/\\/g, "/");
+}
+
+function dirExists(path) {
+  try {
+    const st = os.stat(String(path));
+    if (Array.isArray(st)) {
+      return st[0] !== null && st[0] !== undefined && Number(st[1] || 0) === 0;
+    }
+    return Boolean(st);
+  } catch {
+    return false;
+  }
+}
+
+function env(name, fallback = "") {
+  try {
+    const value = typeof std.getenv === "function" ? std.getenv(name) : "";
+    return value === undefined || value === null || value === "" ? fallback : String(value);
+  } catch {
+    return fallback;
+  }
+}
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp"
+};
+
+function isMbjsPid(pid) {
+  try {
+    const out = exec(`tasklist /FI "PID eq ${pid}" /FO CSV /NH`, { mergeStderr: true });
+    return /mbjs\.exe/i.test(String(out.stdout || ""));
+  } catch {
+    return false;
+  }
+}
+
+function reclaimStalePortListener(port, { mbjsOnly = false } = {}) {
+  try {
+    const probe = exec(`netstat -ano -p TCP | findstr :${port} | findstr LISTENING`, { mergeStderr: true });
+    const pids = new Set();
+    for (const line of String(probe.stdout || "").split(/\r?\n/)) {
+      const m = /\bLISTENING\s+(\d+)\s*$/i.exec(line.trim());
+      if (m && Number(m[1]) > 0) pids.add(m[1]);
+    }
+    if (pids.size === 0) return false;
+    let killedAny = false;
+    for (const pid of pids) {
+      if (mbjsOnly && !isMbjsPid(pid)) {
+        console.warn(`[mbbide] Port ${port} held by PID ${pid} (not mbjs.exe) — skipping kill`);
+        continue;
+      }
+      console.warn(`[mbbide] Port ${port} held by stale PID ${pid} — terminating it...`);
+      exec(`taskkill /F /PID ${pid}`, { mergeStderr: true });
+      killedAny = true;
+    }
+    if (killedAny && typeof os.sleep === "function") os.sleep(250);
+    return killedAny;
+  } catch {
+    return false;
+  }
+}
+
+function tryListen(targetApp, port) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    try {
+      const pending = targetApp.listen(Number(port), () => finish({ ok: true, port: Number(port) }));
+      if (pending && typeof pending.catch === "function") {
+        pending.catch((err) => finish({ ok: false, error: String(err && err.message ? err.message : err) }));
+      }
+    } catch (err) {
+      finish({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+}
+
+function urlsForPortSafe(port) {
+  try {
+    return urlsForPort(port);
+  } catch {
+    return { port, urls: [], info: { available: false, addresses: [], reachable: [], hotspot: [], lan: [], error: "" } };
+  }
+}
+
+function mimeFor(filePath) {
+  const idx = filePath.lastIndexOf(".");
+  const ext = idx >= 0 ? filePath.slice(idx).toLowerCase() : "";
+  return MIME_TYPES[ext] || "text/plain; charset=utf-8";
+}
+
+function writeText(path, text) {
+  try {
+    const f = std.open(path, "w");
+    if (f) {
+      f.puts(text);
+      f.close();
+      return true;
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
+async function main() {
+  const initialCwd = cwdString();
+  /* Resolution root for the express/fs/net shims, not for local mochi_modules:
+   * `ide/mochi_modules` now exists (rspack_compat), and probing on that name
+   * used to decide the chdir — which stopped native plugins resolving. Probe the
+   * shim package the server actually requires instead. */
+  const needsSevmCwd =
+    !dirExists(`${initialCwd}/node_modules/express`) && dirExists(`${SEVM_ROOT}/mochi_modules`);
+
+  if (needsSevmCwd && typeof os.chdir === "function") {
+    os.chdir(SEVM_ROOT);
+  }
+
+  const express = (await require("express", SEVM_ROOT)).default;
+  const fs = await require("fs", SEVM_ROOT);
+
+  if (needsSevmCwd && typeof os.chdir === "function") {
+    os.chdir(initialCwd);
+  }
+
+  const initialEngineStatus = getEngineStatus(true);
+  await initMbjsReplService();
+  const brandAssets = syncBrandLogos();
+  const frontend = createFrontendCache(fs, { faviconUrl: brandAssets.faviconUrl });
+
+  /* ---------------- hotspot service ---------------- */
+  const registry = createRegistry({ stateRoot: hotspotRootFromEnv(), basePort: basePortFromEnv() });
+  const pool = createDevicePool({ registry, express, frontend, engineStatus: initialEngineStatus });
+
+  const ownerRecoveryToken = registry.secret.slice(0, 24);
+  writeText(OWNER_TOKEN_FILE, ownerRecoveryToken);
+  if (!registry.ownerSession) registry.setOwnerSession(null);
+
+  let lobbyPort = null;
+  const lobbyApp = createLobby({ registry, express, pool, engineStatus: initialEngineStatus });
+
+  const hotspotService = {
+    enabled: false,
+    get basePort() {
+      return lobbyPort || registry.basePort;
+    },
+    async start({ basePort } = {}) {
+      if (hotspotService.enabled && lobbyPort) {
+        return {
+          ok: true,
+          alreadyRunning: true,
+          basePort: lobbyPort,
+          urls: urlsForPortSafe(lobbyPort).urls,
+          firewallHint: firewallHint(lobbyPort)
+        };
+      }
+      const requestedPort = Number(basePort) || registry.basePort;
+      if (basePort && Number(basePort) !== registry.basePort) {
+        registry.basePort = Number(basePort);
+        registry.save();
+      }
+
+      const tryCandidates = [requestedPort];
+      for (let p = requestedPort + 1; p <= requestedPort + 98; p += 1) {
+        if (!pool.portsInUse.has(p)) tryCandidates.push(p);
+      }
+
+      let boundPort = null;
+      let lastError = "";
+
+      for (let i = 0; i < tryCandidates.length; i += 1) {
+        const candidate = tryCandidates[i];
+        let res = await tryListen(lobbyApp, candidate);
+        if (!res.ok && i === 0) {
+          const reclaimed = reclaimStalePortListener(candidate, { mbjsOnly: true });
+          if (reclaimed) {
+            res = await tryListen(lobbyApp, candidate);
+          }
+        }
+        if (res.ok) {
+          boundPort = candidate;
+          console.log(`[mbbide] hotspot lobby listening on http://0.0.0.0:${boundPort}`);
+          break;
+        }
+        lastError = res.error || `port ${candidate} unavailable`;
+        console.warn(`[mbbide] hotspot lobby bind ${candidate} failed (${lastError}) — trying next free port`);
+      }
+
+      if (!boundPort) {
+        return { ok: false, error: lastError || "No free lobby port available", basePort: requestedPort };
+      }
+
+      lobbyPort = boundPort;
+      if (registry.basePort !== boundPort) {
+        registry.basePort = boundPort;
+        registry.save();
+      }
+      hotspotService.enabled = true;
+      return {
+        ok: true,
+        basePort: boundPort,
+        urls: urlsForPortSafe(boundPort).urls,
+        firewallHint: firewallHint(boundPort)
+      };
+    },
+    status() {
+      const effectivePort = lobbyPort || registry.basePort;
+      const info = urlsForPortSafe(effectivePort);
+      return {
+        ok: true,
+        enabled: hotspotService.enabled,
+        basePort: effectivePort,
+        lobbyPort,
+        urls: info.urls,
+        addresses: info.info,
+        firewallHint: firewallHint(effectivePort),
+        ownerSession: registry.ownerSession,
+        ownerRecoveryTokenFile: OWNER_TOKEN_FILE,
+        devices: hotspotService.devices().devices
+      };
+    },
+    devices() {
+      const running = new Map(pool.list().map((d) => [d.deviceId, d]));
+      const devices = registry.list().map((d) => {
+        const live = running.get(d.deviceId);
+        const urls = urlsForPortSafe(d.port).urls;
+        return {
+          deviceId: d.deviceId,
+          label: d.label,
+          port: Number(d.port),
+          host: d.host || "",
+          address: urls[0] ? urls[0].address : "",
+          url: urls[0] ? urls[0].url : `http://127.0.0.1:${d.port}/`,
+          urls: urls.map((u) => u.url),
+          stateDir: d.stateDir,
+          createdAt: d.createdAt,
+          lastSeenAt: d.lastSeenAt,
+          running: Boolean(live),
+          terminalSessions: live ? live.sessions : 0
+        };
+      });
+      return { ok: true, basePort: lobbyPort || registry.basePort, devices };
+    },
+    async prepareDevice({ label = "" } = {}) {
+      return pool.exclusive(async () => {
+        const deviceId = newDeviceId();
+        const created = registry.registerDevice({ deviceId, label, reserved: pool.portsInUse });
+        if (!created.ok) return { ok: false, error: created.error };
+        const started = await pool.startDevice(created.device);
+        if (!started.ok) return { ok: false, error: started.error };
+        const urls = urlsForPortSafe(started.port || created.device.port).urls;
+        const actualPort = started.port || created.device.port;
+        return {
+          ok: true,
+          deviceId,
+          port: actualPort,
+          stateDir: created.device.stateDir,
+          url: urls[0] ? urls[0].url : `http://127.0.0.1:${actualPort}/`,
+          urls: urls.map((u) => u.url)
+        };
+      });
+    }
+  };
+
+  OWNER_CONTEXT.hotspot = hotspotService;
+
+  /* ---------------- owner app ---------------- */
+  const app = express();
+  app.use(express.json());
+
+  /*
+   * Owner exclusivity: the admin workspace may be open on one remote device at
+   * a time. Loopback (the machine itself) is always allowed; the first remote
+   * browser claims the session, and any other remote device is rejected until
+   * the claim is released with ?owner=<token from OWNER_TOKEN_FILE> or
+   * POST /api/hotspot/owner/release from the claiming device.
+   */
+  app.use((req, res, next) => {
+    if (isLoopbackHost(req.headers.host)) return next();
+
+    const cookies = parseCookies(req.headers.cookie);
+    const presented = cookies[OWNER_COOKIE] || "";
+    const active = registry.ownerSession;
+    const query = String(req.query?.owner || "");
+
+    if (query && query === ownerRecoveryToken) {
+      registry.setOwnerSession({ key: presented || randomHex(12), host: String(req.headers.host || ""), via: "token" });
+      res.set("Set-Cookie", cookieHeader(OWNER_COOKIE, registry.ownerSession.key));
+      return next();
+    }
+
+    if (!active) {
+      const key = presented || randomHex(12);
+      registry.setOwnerSession({ key, host: String(req.headers.host || ""), via: "first-claim" });
+      res.set("Set-Cookie", cookieHeader(OWNER_COOKIE, key));
+      return next();
+    }
+
+    if (active.key === presented) return next();
+
+    res.status(409).json({
+      ok: false,
+      error:
+        "Owner workspace is already open on another device " +
+        `(${active.host || "unknown host"} since ${active.claimedAt}). ` +
+        "Close it there, or reopen this browser with ?owner=<token> from ide/.ide/owner.token.",
+      ownerSession: { host: active.host, claimedAt: active.claimedAt }
+    });
+  });
+
+  registerApiRoutes(app, OWNER_CONTEXT);
+
+  app.post("/api/hotspot/owner/release", (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const active = registry.ownerSession;
+    if (active && active.key !== cookies[OWNER_COOKIE]) {
+      res.status(409).json({ ok: false, error: "Only the device that claimed the owner workspace can release it." });
+      return;
+    }
+    registry.setOwnerSession(null);
+    res.json({ ok: true, released: true });
+  });
+
+  app.get("/", (_req, res) => {
+    const html = frontend.renderHtml({
+      workspace: getWorkspace(),
+      engineStatus: initialEngineStatus,
+      hotspot: {
+        role: "owner",
+        enabled: hotspotService.enabled,
+        basePort: registry.basePort
+      }
+    });
+    res.set("Cache-Control", "no-store");
+    res.end(html, "text/html; charset=utf-8");
+  });
+
+  app.get("/favicon.png", (_req, res) => {
+    res.set("Cache-Control", "public, max-age=86400");
+    res.end(getFaviconSvg(), "image/svg+xml");
+  });
+
+  app.get("/favicon.ico", (_req, res) => {
+    res.set("Cache-Control", "public, max-age=86400");
+    res.set("Content-Length", "0");
+    res.status(204).end("");
+  });
+
+  app.get("/vendor/vue.global.prod.js", (_req, res) => {
+    const vueJs = frontend.readPublic("vendor/vue.global.prod.js");
+    if (vueJs === null) {
+      res.status(404).end("vue.global.prod.js not found");
+      return;
+    }
+    res.set("Cache-Control", "public, max-age=86400, immutable");
+    res.end(vueJs, "application/javascript; charset=utf-8");
+  });
+
+  app.get("/*", (req, res) => {
+    const reqPath = (req.path || "/").replace(/^\/+/, "") || "index.html";
+    const data = frontend.readPublic(reqPath);
+    if (data === null) {
+      res.status(404).json({ error: "Not Found", path: req.path });
+      return;
+    }
+    res.set("Cache-Control", "public, max-age=3600");
+    res.end(data, mimeFor(reqPath));
+  });
+
+  app.use((err, _req, res, _next) => {
+    console.error("[mbbide] Request error:", err);
+    res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+  });
+
+  /* ADMIN_PORT / MBBIDE_PORT only: a generic PORT from the surrounding shell
+   * (CI runners set one) must not move the IDE off its documented :8080. */
+  const PORT = Number(env("ADMIN_PORT", env("MBBIDE_PORT", "8080"))) || 8080;
+
+  /* net's listen() only returns when serving stops; resolve on the callback
+   * instead, so boot can continue to the hotspot listeners. */
+  const startServer = () =>
+    new Promise((resolve, reject) => {
+      try {
+        const pending = app.listen(PORT, () => {
+          console.log(`MBBIDE (EVM) listening on http://127.0.0.1:${PORT}`);
+          console.log(`  runtime : ${initialEngineStatus.version}`);
+          console.log(`  binary  : ${initialEngineStatus.binaryPath}`);
+          console.log(`  hotspot : ${env("MBBIDE_HOTSPOT", "") === "1" ? `starting base :${registry.basePort}` : "disabled (MBBIDE_HOTSPOT=1 to enable)"}`);
+          resolve(true);
+        });
+        if (pending && typeof pending.catch === "function") pending.catch(reject);
+      } catch (err) {
+        reject(err);
+      }
+    });
+
+  let serverListening = false;
+  try {
+    await startServer();
+    serverListening = true;
+  } catch (err) {
+    const reclaimed = reclaimStalePortListener(PORT);
+    if (reclaimed) {
+      try {
+        await startServer();
+        serverListening = true;
+      } catch (retryErr) {
+        console.error(`[mbbide] Retry listen on port ${PORT} failed:`, retryErr);
+        return;
+      }
+    }
+    if (!serverListening) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[mbbide] FAILED to bind port ${PORT}: ${msg}`);
+      console.error(`[mbbide] Run in cmd: taskkill /F /IM mbjs.exe`);
+      return;
+    }
+  }
+
+  /* Hotspot workspace: on by default only when asked. */
+  if (env("MBBIDE_HOTSPOT", "") === "1") {
+    const started = await hotspotService.start({});
+    if (!started.ok) console.error(`[mbbide] hotspot start failed: ${started.error}`);
+    else {
+      for (const u of started.urls || []) console.log(`  hotspot ${u.kind}: ${u.url}`);
+      console.log(`  ${firewallHint(registry.basePort).split("\n")[0]}`);
+    }
+    const addrs = listAddresses();
+    if (!addrs.available) console.warn(`[mbbide] hotspot: ${addrs.error}`);
+  }
+}
+
+main();

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.ide/
+repos/
+.rspack/
+_execprobe.js
+*.log
+*.tmp
+.env
+.env.local
+Thumbs.db
+.DS_Store

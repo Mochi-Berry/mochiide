@@ -1,0 +1,22 @@
+{
+  "name": "hvm-vue-rspack",
+  "entry": "dist/main.js",
+  "source": "src/main.js",
+  "mode": "JIT Fast",
+  "target": "UBerryNix",
+  "renderer": "rspack-static",
+  "packages": ["berry:ui", "mochi:fs"],
+  "hvm": {
+    "bundler": "rspack",
+    "config": "rspack.config.js",
+    "output": {
+      "format": "esm",
+      "js": "dist/main.js",
+      "css": "dist/main.css"
+    },
+    "host": {
+      "mode": "node-hosted",
+      "note": "Rspack's core is a Node-API native addon; mbjs cannot load it. The IDE runs `rspack serve` on Node and mbjs-host consumes dist/."
+    }
+  }
+}

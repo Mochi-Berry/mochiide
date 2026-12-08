@@ -1,0 +1,29 @@
+{
+  "name": "mochiberry-bundle-ide",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MochiBerry BundleIDE (MBBIDE) — ExpressJS + VueJS 3 on MochiBerry (mbjs)",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "E:/bcf/mochiberry/build_manual/mbjs.exe -m src/server.js",
+    "dev": "rspack serve --mode development",
+    "dev:host": "node scripts/dev.js",
+    "build": "rspack build --mode production",
+    "build:dev": "rspack build --mode development"
+  },
+  "dependencies": {
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@rspack/cli": "^2.3.6",
+    "@rspack/core": "^2.3.6",
+    "@rspack/dev-server": "^2.2.3",
+    "@vue/compiler-sfc": "^3.5.13",
+    "rspack-vue-loader": "^17.7.2"
+  },
+  "engines": {
+    "mochiberry": ">= 5.4"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,27 @@
+{
+  "name": "hvm-vue-rspack",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "HVM template — Vue 3 compiled with Rspack. Output is plain ESM (dist/main.js + dist/style.css) that mbjs-host can load.",
+  "scripts": {
+    "dev": "rspack serve --mode development",
+    "build": "rspack build --mode production",
+    "build:dev": "rspack build --mode development"
+  },
+  "dependencies": {
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@rspack/cli": "^2.3.6",
+    "@rspack/core": "^2.3.6",
+    "@rspack/dev-server": "^2.2.3",
+    "@vue/compiler-sfc": "^3.5.13",
+    "rspack-vue-loader": "^17.7.2"
+  },
+  "hvm": {
+    "stack": "HVM (Rspack + Vue 3 + MochiBerry)",
+    "bundler": "rspack",
+    "host": "mbjs-host consumes dist/main.js (plain ESM, no bundler runtime)"
+  }
+}

@@ -1,0 +1,1446 @@
+window.__MBB.define("composables/useWorkspace", (require, exports) => {
+  const {
+    INITIAL_HISTORY,
+    INITIAL_RECENT_HISTORY,
+    INITIAL_SAVED_PROJECTS,
+    createStarterBundle
+  } = require("constants/ideDefaults");
+  const { apiClient } = require("services/apiClient");
+  const { useMascots } = require("composables/useMascots");
+
+  const { computed, reactive, ref } = window.Vue;
+
+  const initialSetup = {
+    execMode: "JIT Fast",
+    targetOs: "UBerryNix",
+    packages: ["berry:ui", "mochi:fs"]
+  };
+
+  const initialBundle = createStarterBundle("mochiberry-app", "Vue + Crystallium UI", initialSetup);
+
+  const projectOpen = ref(true);
+  const projectName = ref("mochiberry-app");
+  const projectSource = ref("local://mochiberry-app");
+  const setupState = reactive({
+    execMode: initialSetup.execMode,
+    targetOs: initialSetup.targetOs,
+    packages: [...initialSetup.packages]
+  });
+  const folders = ref([...initialBundle.folders]);
+  const collapsedFolders = reactive({});
+  const files = ref(initialBundle.files);
+  const openTabKeys = ref(Object.keys(files.value));
+  const activeFileKey = ref("main.js");
+  const savedProjects = ref([...INITIAL_SAVED_PROJECTS]);
+  const recentHistory = ref([...INITIAL_RECENT_HISTORY]);
+  const historyItems = ref([...INITIAL_HISTORY]);
+
+  const editorFontSize = ref("13.5px");
+  const isExplorerDrawerOpen = ref(false);
+  const statusBarVisible = ref(true);
+  const cursorLine = ref(1);
+  const cursorCol = ref(1);
+  const fileClipboard = ref(null);
+  const selectedExplorerPaths = ref([]);
+  const focusedExplorerPath = ref("");
+
+  let syncTimer = null;
+
+  function makeNumberedPath(desiredPath) {
+    const existingPaths = new Set(
+      Object.values(files.value).map((f) => String(f.path || "").toLowerCase())
+    );
+    const clean = String(desiredPath || "").trim().replace(/^\/+/, "");
+    if (!existingPaths.has(clean.toLowerCase())) {
+      return clean;
+    }
+
+    const slashIdx = clean.lastIndexOf("/");
+    const dir = slashIdx >= 0 ? clean.slice(0, slashIdx + 1) : "";
+    const fileName = slashIdx >= 0 ? clean.slice(slashIdx + 1) : clean;
+    const dotIdx = fileName.lastIndexOf(".");
+    const stem = dotIdx > 0 ? fileName.slice(0, dotIdx) : fileName;
+    const ext = dotIdx > 0 ? fileName.slice(dotIdx) : "";
+    const baseStem = stem.replace(/\s*\(\d+\)$/, "");
+
+    let counter = 0;
+    while (true) {
+      const candidate = `${dir}${baseStem} (${counter})${ext}`;
+      if (!existingPaths.has(candidate.toLowerCase())) {
+        return candidate;
+      }
+      counter++;
+    }
+  }
+
+  const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "tif", "tiff"]);
+  const VECTOR_EXTS = new Set(["svg", "svgz"]);
+  const AUDIO_EXTS = new Set(["mp3", "wav", "ogg", "flac", "aac", "m4a", "opus", "weba"]);
+  const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "mkv", "ogv", "m4v", "avi"]);
+
+  function getMediaKind(filePath) {
+    const base = String(filePath || "").split("/").pop();
+    const ext = base.includes(".") ? base.split(".").pop().toLowerCase() : "";
+    if (IMAGE_EXTS.has(ext)) return "image";
+    if (VECTOR_EXTS.has(ext)) return "vector";
+    if (AUDIO_EXTS.has(ext)) return "audio";
+    if (VIDEO_EXTS.has(ext)) return "video";
+    return null;
+  }
+
+  function inferMeta(filePath) {
+    const base = filePath.split("/").pop();
+    const ext = base.includes(".") ? base.split(".").pop().toUpperCase() : "TEXT";
+    const mediaKind = getMediaKind(filePath);
+    return {
+      lang: ext || "TEXT",
+      badge: ext.slice(0, 5) || "FILE",
+      mediaKind
+    };
+  }
+
+  function normalizeCleanPath(p) {
+    return String(p || "")
+      .replace(/\\+/g, "/")
+      .replace(/\/+/g, "/")
+      .replace(/^\/+|\/+$/g, "");
+  }
+
+  function ensureFolderAncestorsClient(folderList, rawFolderPath) {
+    const clean = normalizeCleanPath(rawFolderPath);
+    if (!clean) return;
+    const parts = clean.split("/").filter(Boolean);
+    let acc = "";
+    for (const part of parts) {
+      acc = acc ? `${acc}/${part}` : part;
+      if (!folderList.includes(acc)) {
+        folderList.push(acc);
+      }
+      collapsedFolders[acc] = Boolean(collapsedFolders[acc]);
+    }
+  }
+
+  function readFileAsDataUrlAndBase64(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || "");
+        const idx = dataUrl.indexOf(",");
+        resolve({ dataUrl, base64: idx >= 0 ? dataUrl.slice(idx + 1) : "" });
+      };
+      reader.onerror = () => resolve({ dataUrl: "", base64: "" });
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function isLikelyBinaryBytes(uint8Arr) {
+    const len = Math.min(uint8Arr.length, 4096);
+    if (len === 0) return false;
+    let suspicious = 0;
+    for (let i = 0; i < len; i += 1) {
+      const b = uint8Arr[i];
+      if (b === 0) return true;
+      if (b < 7 || (b > 14 && b < 32)) suspicious += 1;
+    }
+    return suspicious / len > 0.2;
+  }
+
+  function formatHexPreview(fileName, uint8Arr, sizeBytes) {
+    const previewLen = Math.min(uint8Arr.length, 1024);
+    const lines = [
+      `// Binary / Non-UTF8 file: ${fileName}`,
+      `// Size: ${sizeBytes} bytes`,
+      `// Showing first ${previewLen} bytes (Hex + ASCII preview)`,
+      ""
+    ];
+    for (let offset = 0; offset < previewLen; offset += 16) {
+      const slice = uint8Arr.slice(offset, offset + 16);
+      const hex = Array.from(slice, (b) => b.toString(16).padStart(2, "0")).join(" ").padEnd(47, " ");
+      const ascii = Array.from(slice, (b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : ".")).join("");
+      lines.push(`${offset.toString(16).padStart(6, "0")}  ${hex}  |${ascii}|`);
+    }
+    return lines.join("\n");
+  }
+
+  async function collectDroppedFilesFromDataTransfer(dataTransfer) {
+    const collected = [];
+    const items = dataTransfer?.items ? Array.from(dataTransfer.items) : [];
+
+    async function walkEntry(entry, prefix = "") {
+      if (!entry) return;
+      if (entry.isFile) {
+        const file = await new Promise((resolve) => entry.file(resolve, () => resolve(null)));
+        if (file) {
+          collected.push({
+            file,
+            relativePath: prefix ? `${prefix}/${file.name}` : file.name
+          });
+        }
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const readBatch = () =>
+          new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
+        let batch = await readBatch();
+        while (batch && batch.length > 0) {
+          for (const child of batch) {
+            await walkEntry(child, nextPrefix);
+          }
+          batch = await readBatch();
+        }
+      }
+    }
+
+    const entries = items
+      .map((it) => (typeof it.webkitGetAsEntry === "function" ? it.webkitGetAsEntry() : null))
+      .filter(Boolean);
+
+    if (entries.length > 0) {
+      for (const entry of entries) {
+        await walkEntry(entry, "");
+      }
+    } else if (dataTransfer?.files?.length) {
+      for (const f of Array.from(dataTransfer.files)) {
+        collected.push({
+          file: f,
+          relativePath: normalizeCleanPath(f.webkitRelativePath || f.name) || f.name
+        });
+      }
+    }
+
+    const processed = [];
+    for (const item of collected) {
+      const f = item.file;
+      const relPath = normalizeCleanPath(item.relativePath || f.name);
+      const mediaKind = getMediaKind(relPath) || (
+        f.type.startsWith("audio/") ? "audio"
+          : f.type.startsWith("video/") ? "video"
+          : f.type.startsWith("image/") ? (relPath.toLowerCase().endsWith(".svg") ? "vector" : "image")
+          : null
+      );
+
+      if (mediaKind && mediaKind !== "vector") {
+        const { dataUrl, base64 } = await readFileAsDataUrlAndBase64(f);
+        processed.push({
+          relativePath: relPath,
+          name: f.name,
+          mediaKind,
+          mime: f.type || "",
+          sizeBytes: f.size || 0,
+          isBinary: true,
+          base64,
+          dataUrl,
+          textContent: ""
+        });
+      } else {
+        const buf = new Uint8Array(await f.arrayBuffer());
+        const binaryUnknown = !mediaKind && isLikelyBinaryBytes(buf);
+        if (binaryUnknown) {
+          const { base64 } = await readFileAsDataUrlAndBase64(f);
+          processed.push({
+            relativePath: relPath,
+            name: f.name,
+            mediaKind: null,
+            mime: f.type || "application/octet-stream",
+            sizeBytes: f.size || 0,
+            isBinary: true,
+            base64,
+            dataUrl: "",
+            textContent: formatHexPreview(f.name, buf, f.size || buf.length)
+          });
+        } else {
+          const textContent = await f.text();
+          const dataUrl = mediaKind === "vector"
+            ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(textContent)}`
+            : "";
+          processed.push({
+            relativePath: relPath,
+            name: f.name,
+            mediaKind,
+            mime: f.type || (mediaKind === "vector" ? "image/svg+xml" : "text/plain"),
+            sizeBytes: f.size || textContent.length,
+            isBinary: false,
+            base64: "",
+            dataUrl,
+            textContent
+          });
+        }
+      }
+    }
+    return processed;
+  }
+
+  function formatRelativeTime(isoString) {
+    const ts = new Date(isoString).getTime();
+    if (!Number.isFinite(ts)) return "recently";
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 45) return "Just now";
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    return new Date(ts).toLocaleDateString();
+  }
+
+  function useWorkspace() {
+    const { react } = useMascots();
+
+    const activeFile = computed(() =>
+      activeFileKey.value ? files.value[activeFileKey.value] || null : null
+    );
+
+    const openTabs = computed(() =>
+      openTabKeys.value
+        .filter((key) => Boolean(files.value[key]))
+        .map((key) => ({ key, ...files.value[key] }))
+    );
+
+    const breadcrumbSegments = computed(() => {
+      const file = activeFile.value;
+      if (!file) return [projectName.value];
+      return [projectName.value, ...file.path.split("/")];
+    });
+
+    const treeGroups = computed(() => {
+      function createDirNode(name, fullPath) {
+        return {
+          name,
+          fullPath,
+          subfolders: new Map(),
+          files: []
+        };
+      }
+
+      const root = createDirNode("", "");
+
+      function ensurePathNode(folderPath) {
+        const clean = normalizeCleanPath(folderPath);
+        if (!clean) return root;
+        let cur = root;
+        let acc = "";
+        for (const seg of clean.split("/").filter(Boolean)) {
+          acc = acc ? `${acc}/${seg}` : seg;
+          if (!cur.subfolders.has(seg)) {
+            cur.subfolders.set(seg, createDirNode(seg, acc));
+          }
+          cur = cur.subfolders.get(seg);
+        }
+        return cur;
+      }
+
+      for (const folder of folders.value) {
+        ensurePathNode(folder);
+      }
+
+      const byFolder = new Map();
+      const rootFiles = [];
+
+      for (const [key, file] of Object.entries(files.value)) {
+        if (file?.isExtensionTab) continue;
+        const cleanFilePath = normalizeCleanPath(file.path);
+        const idx = cleanFilePath.lastIndexOf("/");
+        if (idx > 0) {
+          const folder = cleanFilePath.slice(0, idx);
+          const dirNode = ensurePathNode(folder);
+          dirNode.files.push({ key, ...file });
+          if (!byFolder.has(folder)) byFolder.set(folder, []);
+          byFolder.get(folder).push({ key, ...file });
+        } else {
+          root.files.push({ key, ...file });
+          rootFiles.push({ key, ...file });
+        }
+      }
+
+      const flatRows = [];
+      function walkNode(dirNode, depth) {
+        const sortedDirs = Array.from(dirNode.subfolders.values()).sort((a, b) =>
+          a.name.localeCompare(b.name)
+        );
+        for (const sub of sortedDirs) {
+          const isCollapsed = Boolean(collapsedFolders[sub.fullPath]);
+          const count = sub.subfolders.size + sub.files.length;
+          flatRows.push({
+            rowType: "folder",
+            depth,
+            fullPath: sub.fullPath,
+            label: sub.name,
+            collapsed: isCollapsed,
+            childCount: count
+          });
+          if (!isCollapsed) {
+            walkNode(sub, depth + 1);
+          }
+        }
+
+        const sortedFiles = [...dirNode.files].sort((a, b) =>
+          String(a.path).localeCompare(String(b.path))
+        );
+        for (const f of sortedFiles) {
+          const baseName = normalizeCleanPath(f.path).split("/").pop();
+          flatRows.push({
+            rowType: "file",
+            depth,
+            fullPath: normalizeCleanPath(f.path),
+            label: baseName,
+            file: f
+          });
+        }
+      }
+
+      walkNode(root, 0);
+
+      const folderNodes = Array.from(byFolder.entries()).map(([name, children]) => ({
+        name,
+        collapsed: Boolean(collapsedFolders[name]),
+        children
+      }));
+
+      return { flatRows, folderNodes, rootFiles };
+    });
+
+    function addSnapshot(description) {
+      const nextId = (historyItems.value[0]?.id || 0) + 1;
+      historyItems.value.unshift({
+        id: nextId,
+        title: `Snapshot #${nextId} — Just now`,
+        description
+      });
+      historyItems.value = historyItems.value.slice(0, 20);
+    }
+
+    function pushRecent(kind, name, proj = projectName.value) {
+      if (!name) return;
+      const nextId = (recentHistory.value[0]?.id || 0) + 1;
+      const filtered = recentHistory.value.filter(
+        (item) => !(item.kind === kind && item.name === name && item.projectName === proj)
+      );
+      filtered.unshift({
+        id: nextId,
+        kind,
+        name,
+        projectName: proj || "workspace",
+        lastOpenedAt: new Date().toISOString()
+      });
+      recentHistory.value = filtered.slice(0, 15);
+      apiClient.recordRecentActivity({ kind, name, projectName: proj }).catch(() => {});
+    }
+
+    function hydrateWorkspace(data) {
+      if (!data?.files) return;
+      projectOpen.value = data.projectOpen !== false;
+      projectName.value = data.projectName || "mochiberry-app";
+      projectSource.value = data.diskWorkspaceRoot || data.projectSource || `local://${projectName.value}`;
+      folders.value = Array.isArray(data.folders) ? [...data.folders] : [];
+      files.value = data.files;
+      const allKeys = Object.keys(data.files);
+      openTabKeys.value = projectOpen.value ? allKeys.slice(0, 8) : [];
+      activeFileKey.value = openTabKeys.value[0] || null;
+
+      if (data.setup) {
+        setupState.execMode = data.setup.execMode || "JIT Fast";
+        setupState.targetOs = data.setup.targetOs || "UBerryNix";
+        setupState.packages = [...(data.setup.packages || [])];
+      }
+      if (Array.isArray(data.savedProjects)) savedProjects.value = data.savedProjects;
+      if (Array.isArray(data.recentHistory)) recentHistory.value = data.recentHistory;
+      if (Array.isArray(data.history)) historyItems.value = data.history;
+    }
+
+    async function loadFromServer() {
+      try {
+        const data = await apiClient.getWorkspace();
+        hydrateWorkspace(data);
+      } catch {
+        /* fallback to client starter workspace */
+      }
+    }
+
+    async function loadMediaFileContent(key) {
+      const target = files.value[key];
+      if (!target || !target.diskMedia || target.mediaUrl) return;
+      target.loadingMedia = true;
+      target.mediaError = "";
+      try {
+        const res = await apiClient.readMediaFile(target.path);
+        target.mediaUrl = res.dataUrl || "";
+        target.mime = res.mime || "";
+        target.sizeBytes = res.sizeBytes || target.sizeBytes || 0;
+        if (typeof res.textContent === "string") {
+          target.content = res.textContent;
+        }
+      } catch (err) {
+        target.mediaError = String(err && err.message ? err.message : "Failed to load media file.");
+      } finally {
+        target.loadingMedia = false;
+      }
+    }
+
+    async function syncDiskMediaFiles() {
+      try {
+        const res = await apiClient.listDiskMediaFiles();
+        const list = Array.isArray(res?.files) ? res.files : [];
+        for (const item of list) {
+          const existing = Object.values(files.value).find(
+            (f) => String(f.path || "").toLowerCase() === String(item.path || "").toLowerCase()
+          );
+          if (existing) {
+            if (!existing.mediaKind && item.kind) existing.mediaKind = item.kind;
+            if (!existing.sizeBytes && item.sizeBytes) existing.sizeBytes = item.sizeBytes;
+            continue;
+          }
+          const key = item.path.replace(/[\\/]/g, "__");
+          files.value[key] = {
+            path: item.path,
+            lang: item.ext,
+            badge: String(item.ext || "MEDIA").slice(0, 5),
+            mediaKind: item.kind,
+            mime: item.mime,
+            sizeBytes: item.sizeBytes || 0,
+            diskMedia: true,
+            mediaUrl: "",
+            loadingMedia: false,
+            mediaError: "",
+            content: ""
+          };
+          if (item.path.includes("/")) {
+            const folder = item.path.slice(0, item.path.lastIndexOf("/"));
+            if (folder && !folders.value.includes(folder)) {
+              folders.value.push(folder);
+            }
+          }
+        }
+      } catch {
+        /* ignore offline media scan failure */
+      }
+    }
+
+    async function importMediaFiles(fileList) {
+      const arr = Array.from(fileList || []);
+      if (!arr.length) return;
+      projectOpen.value = true;
+
+      for (const f of arr) {
+        const cleanName = String(f.name || "media").replace(/[\\/]+/g, "_");
+        const desiredPath = cleanName;
+        const key = files.value[desiredPath] ? `${desiredPath}_${Date.now()}` : desiredPath;
+        const meta = inferMeta(desiredPath);
+        const kind = meta.mediaKind || (
+          f.type.startsWith("audio/") ? "audio"
+            : f.type.startsWith("video/") ? "video"
+            : desiredPath.toLowerCase().endsWith(".svg") ? "vector"
+            : "image"
+        );
+        const objectUrl = URL.createObjectURL(f);
+        let textContent = "";
+        if (kind === "vector" && typeof f.text === "function") {
+          try {
+            textContent = await f.text();
+          } catch {
+            textContent = "";
+          }
+        }
+
+        files.value[key] = {
+          path: desiredPath,
+          lang: meta.lang,
+          badge: meta.badge,
+          mediaKind: kind,
+          mime: f.type || "",
+          sizeBytes: f.size || 0,
+          mediaUrl: objectUrl,
+          loadingMedia: false,
+          mediaError: "",
+          content: textContent
+        };
+
+        if (!openTabKeys.value.includes(key)) {
+          openTabKeys.value.push(key);
+        }
+        activeFileKey.value = key;
+        pushRecent("file", desiredPath);
+      }
+      isExplorerDrawerOpen.value = false;
+      react("Loaded! ♪", `${arr.length} media`);
+    }
+
+    function selectFile(key) {
+      if (!files.value[key]) return;
+      if (!openTabKeys.value.includes(key)) {
+        openTabKeys.value.push(key);
+      }
+      activeFileKey.value = key;
+      isExplorerDrawerOpen.value = false;
+      selectedExplorerPaths.value = [files.value[key].path];
+      focusedExplorerPath.value = files.value[key].path;
+      pushRecent("file", files.value[key].path);
+      if (files.value[key].mediaKind && files.value[key].diskMedia && !files.value[key].mediaUrl) {
+        loadMediaFileContent(key);
+      }
+    }
+
+    async function openDiskFile(diskItem) {
+      const relPath = normalizeCleanPath(diskItem?.path || "");
+      if (!relPath) return;
+
+      const existing = Object.entries(files.value).find(
+        ([_k, f]) => normalizeCleanPath(f.path).toLowerCase() === relPath.toLowerCase()
+      );
+      if (existing) {
+        selectFile(existing[0]);
+        return;
+      }
+
+      const key = relPath.replace(/[\\/]/g, "__");
+      const meta = inferMeta(relPath);
+      files.value[key] = {
+        path: relPath,
+        lang: diskItem.ext || meta.lang,
+        badge: String(diskItem.ext || meta.badge).slice(0, 5),
+        mediaKind: diskItem.mediaKind || meta.mediaKind || null,
+        mime: diskItem.mime || "",
+        sizeBytes: diskItem.sizeBytes || 0,
+        diskMedia: Boolean(diskItem.mediaKind || meta.mediaKind),
+        mediaUrl: "",
+        loadingMedia: true,
+        mediaError: "",
+        content: "// Loading file from disk..."
+      };
+
+      if (relPath.includes("/")) {
+        ensureFolderAncestorsClient(folders.value, relPath.slice(0, relPath.lastIndexOf("/")));
+      }
+
+      if (!openTabKeys.value.includes(key)) {
+        openTabKeys.value.push(key);
+      }
+      activeFileKey.value = key;
+      isExplorerDrawerOpen.value = false;
+      pushRecent("file", relPath);
+
+      try {
+        const res = await apiClient.readDiskWorkspaceFile(relPath);
+        if (files.value[key]) {
+          files.value[key].lang = res.ext || files.value[key].lang;
+          files.value[key].badge = String(res.ext || files.value[key].badge).slice(0, 5);
+          files.value[key].mediaKind = res.mediaKind || files.value[key].mediaKind;
+          files.value[key].mime = res.mime || files.value[key].mime;
+          files.value[key].sizeBytes = res.sizeBytes || files.value[key].sizeBytes;
+          files.value[key].mediaUrl = res.dataUrl || "";
+          files.value[key].content = typeof res.content === "string" ? res.content : "";
+        }
+      } catch (err) {
+        if (files.value[key]) {
+          files.value[key].mediaError = String(err && err.message ? err.message : "Failed to open disk file.");
+          files.value[key].content = `// Unable to read ${relPath}: ${files.value[key].mediaError}`;
+        }
+      } finally {
+        if (files.value[key]) files.value[key].loadingMedia = false;
+      }
+    }
+
+    function openExtensionTab(extObj) {
+      if (!extObj?.id) return;
+      const key = `__ext__${extObj.id}`;
+      files.value[key] = {
+        path: `Extension: ${extObj.name || extObj.id}`,
+        lang: "EXT",
+        badge: "EXT",
+        isExtensionTab: true,
+        extId: extObj.id,
+        content: ""
+      };
+      if (!openTabKeys.value.includes(key)) {
+        openTabKeys.value.push(key);
+      }
+      activeFileKey.value = key;
+      isExplorerDrawerOpen.value = false;
+    }
+
+    function openMultipleFilesByPath(pathList = []) {
+      for (const p of pathList) {
+        const clean = normalizeCleanPath(p);
+        const match = Object.entries(files.value).find(
+          ([_k, f]) => normalizeCleanPath(f.path) === clean
+        );
+        if (match) {
+          selectFile(match[0]);
+        }
+      }
+    }
+
+    function deleteExplorerPaths(pathList = []) {
+      const cleanSet = new Set(pathList.map(normalizeCleanPath).filter(Boolean));
+      if (!cleanSet.size) return;
+
+      for (const [key, f] of Object.entries({ ...files.value })) {
+        const fPath = normalizeCleanPath(f.path);
+        const shouldRemove =
+          cleanSet.has(fPath) ||
+          Array.from(cleanSet).some((dir) => fPath.startsWith(`${dir}/`));
+        if (shouldRemove) {
+          closeTab(key);
+          delete files.value[key];
+          apiClient.deleteWorkspaceFile(key).catch(() => {});
+        }
+      }
+
+      folders.value = folders.value.filter((folder) => {
+        const cf = normalizeCleanPath(folder);
+        return !cleanSet.has(cf) && !Array.from(cleanSet).some((dir) => cf.startsWith(`${dir}/`));
+      });
+
+      selectedExplorerPaths.value = [];
+      focusedExplorerPath.value = "";
+      addSnapshot(`Deleted ${cleanSet.size} selected item(s).`);
+      react("Deleted!", `${cleanSet.size} item(s)`);
+    }
+
+    function closeTab(key) {
+      const idx = openTabKeys.value.indexOf(key);
+      if (idx === -1) return;
+      openTabKeys.value.splice(idx, 1);
+      if (files.value[key]?.isExtensionTab) {
+        delete files.value[key];
+      }
+      if (activeFileKey.value === key) {
+        if (openTabKeys.value.length === 0) {
+          activeFileKey.value = null;
+        } else {
+          const fallbackIdx = Math.max(0, idx - 1);
+          activeFileKey.value = openTabKeys.value[fallbackIdx];
+        }
+      }
+    }
+
+    function closeOtherTabs(key) {
+      if (!files.value[key]) return;
+      openTabKeys.value = [key];
+      activeFileKey.value = key;
+    }
+
+    function closeAllTabs() {
+      openTabKeys.value = [];
+      activeFileKey.value = null;
+    }
+
+    function cycleTab(direction = 1) {
+      if (openTabKeys.value.length <= 1) return;
+      const currentIdx = openTabKeys.value.indexOf(activeFileKey.value);
+      const nextIdx =
+        (currentIdx + direction + openTabKeys.value.length) % openTabKeys.value.length;
+      activeFileKey.value = openTabKeys.value[nextIdx];
+    }
+
+    function reorderTab({ fromKey, toKey, position = "before" } = {}) {
+      if (!fromKey || !toKey || fromKey === toKey) return;
+      const fromIdx = openTabKeys.value.indexOf(fromKey);
+      const toIdx = openTabKeys.value.indexOf(toKey);
+      if (fromIdx < 0 || toIdx < 0) return;
+
+      const next = [...openTabKeys.value];
+      const [moved] = next.splice(fromIdx, 1);
+      let insertIdx = next.indexOf(toKey);
+      if (insertIdx < 0) return;
+      if (position === "after") insertIdx += 1;
+      next.splice(insertIdx, 0, moved);
+      openTabKeys.value = next;
+    }
+
+    function toggleFolder(folderName) {
+      collapsedFolders[folderName] = !collapsedFolders[folderName];
+      if (!collapsedFolders[folderName]) {
+        pushRecent("folder", folderName);
+      }
+    }
+
+    function collapseAllFolders() {
+      for (const folder of folders.value) {
+        collapsedFolders[folder] = true;
+      }
+    }
+
+    function updateActiveContent(nextContent) {
+      const key = activeFileKey.value;
+      if (!key || !files.value[key]) return;
+      files.value[key].content = nextContent;
+
+      clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => {
+        apiClient.saveFileContent(key, nextContent).catch(() => {});
+      }, 350);
+    }
+
+    function updateFileContentByKey(key, nextContent) {
+      if (!key || !files.value[key]) return;
+      files.value[key].content = nextContent;
+      apiClient.saveFileContent(key, nextContent).catch(() => {});
+    }
+
+    function updateCursor(line, col) {
+      cursorLine.value = line;
+      cursorCol.value = col;
+    }
+
+    async function createNewFile(rawName) {
+      const cleanPath = normalizeCleanPath(rawName);
+      if (!cleanPath) return false;
+
+      const base = cleanPath.split("/").pop();
+      const key = files.value[base] ? cleanPath.replace(/[\\/]/g, "__") : base;
+      const { lang, badge, mediaKind } = inferMeta(cleanPath);
+
+      if (cleanPath.includes("/")) {
+        const folder = cleanPath.slice(0, cleanPath.lastIndexOf("/"));
+        ensureFolderAncestorsClient(folders.value, folder);
+      }
+
+      projectOpen.value = true;
+      files.value[key] = {
+        path: cleanPath,
+        lang,
+        badge,
+        ...(mediaKind ? { mediaKind } : {}),
+        content: mediaKind === "vector"
+          ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">\n  <circle cx="60" cy="60" r="46" fill="#ffd6ea" stroke="#2d1e38" stroke-width="4" />\n  <text x="60" y="66" text-anchor="middle" font-size="20" fill="#2d1e38">SVG</text>\n</svg>\n`
+          : `// New file: ${cleanPath}\n`
+      };
+
+      if (!openTabKeys.value.includes(key)) {
+        openTabKeys.value.push(key);
+      }
+      activeFileKey.value = key;
+      isExplorerDrawerOpen.value = false;
+      addSnapshot(`Created file ${cleanPath}.`);
+      pushRecent("file", cleanPath);
+      react("New File!", base);
+
+      apiClient.createWorkspaceFile(cleanPath).catch(() => {});
+      return true;
+    }
+
+    async function createNewFolder(rawFolder) {
+      const cleanFolder = normalizeCleanPath(rawFolder);
+      if (!cleanFolder) return false;
+
+      ensureFolderAncestorsClient(folders.value, cleanFolder);
+      projectOpen.value = true;
+      addSnapshot(`Created folder ${cleanFolder}/.`);
+      pushRecent("folder", cleanFolder);
+      react("New Folder!", `${cleanFolder}/`);
+
+      apiClient.createWorkspaceFolder(cleanFolder).catch(() => {});
+      return true;
+    }
+
+    async function handleDropFilesToExplorer({ dataTransfer, targetFolder = "" }) {
+      const items = await collectDroppedFilesFromDataTransfer(dataTransfer);
+      if (!items.length) return [];
+
+      const cleanTarget = normalizeCleanPath(targetFolder);
+      if (cleanTarget) {
+        ensureFolderAncestorsClient(folders.value, cleanTarget);
+      }
+      projectOpen.value = true;
+
+      const addedKeys = [];
+      for (const item of items) {
+        const relPath = cleanTarget ? `${cleanTarget}/${item.relativePath}` : item.relativePath;
+        if (relPath.includes("/")) {
+          ensureFolderAncestorsClient(folders.value, relPath.slice(0, relPath.lastIndexOf("/")));
+        }
+        const existingEntry = Object.entries(files.value).find(
+          ([_k, f]) => String(f.path || "").toLowerCase() === relPath.toLowerCase()
+        );
+        const key = existingEntry ? existingEntry[0] : (files.value[item.name] ? relPath.replace(/[\\/]/g, "__") : item.name);
+        const meta = inferMeta(relPath);
+        files.value[key] = {
+          path: relPath,
+          lang: meta.lang,
+          badge: meta.badge,
+          ...(item.mediaKind ? { mediaKind: item.mediaKind } : {}),
+          mime: item.mime,
+          sizeBytes: item.sizeBytes,
+          mediaUrl: item.dataUrl || "",
+          loadingMedia: false,
+          mediaError: "",
+          content: item.textContent || ""
+        };
+        addedKeys.push(key);
+      }
+
+      addSnapshot(`Dropped ${items.length} file(s) into ${cleanTarget || "project"}.`);
+      react("Saved! ★", `${items.length} file(s)`);
+
+      try {
+        const res = await apiClient.dropFilesToWorkspace({
+          projectName: projectName.value,
+          targetFolder: cleanTarget,
+          files: items.map((it) => ({
+            relativePath: it.relativePath,
+            name: it.name,
+            mediaKind: it.mediaKind,
+            mime: it.mime,
+            sizeBytes: it.sizeBytes,
+            isBinary: it.isBinary,
+            base64: it.base64,
+            dataUrl: it.dataUrl,
+            textContent: it.textContent
+          }))
+        });
+        if (res?.files) {
+          for (const k of res.addedKeys || []) {
+            if (res.files[k] && files.value[k]) {
+              files.value[k].diskPath = res.files[k].diskPath;
+            }
+          }
+        }
+      } catch {
+        /* client state already updated in realtime */
+      }
+
+      return addedKeys;
+    }
+
+    async function handleDropToEditor({ dataTransfer }) {
+      const mbbRaw = dataTransfer?.getData?.("application/x-mbb-entry");
+      if (mbbRaw) {
+        try {
+          const parsed = JSON.parse(mbbRaw);
+          const list = Array.isArray(parsed.items) && parsed.items.length ? parsed.items : [parsed];
+          let opened = false;
+          for (const entry of list) {
+            if (entry.key && !entry.isFolder && files.value[entry.key]) {
+              selectFile(entry.key);
+              opened = true;
+            }
+          }
+          if (opened) return;
+        } catch {
+          /* ignore */
+        }
+      }
+
+      const addedKeys = await handleDropFilesToExplorer({ dataTransfer, targetFolder: "" });
+      for (const k of addedKeys) {
+        if (!openTabKeys.value.includes(k)) {
+          openTabKeys.value.push(k);
+        }
+        activeFileKey.value = k;
+        pushRecent("file", files.value[k]?.path || k);
+      }
+    }
+
+    async function renameWorkspaceFile(key, newPath) {
+      const target = files.value[key];
+      const cleanPath = String(newPath || "").trim().replace(/^\/+/, "");
+      if (!target || !cleanPath) return false;
+
+      const oldPath = target.path;
+      const { lang, badge } = inferMeta(cleanPath);
+      target.path = cleanPath;
+      target.lang = lang;
+      target.badge = badge;
+
+      if (cleanPath.includes("/")) {
+        const folder = cleanPath.slice(0, cleanPath.lastIndexOf("/"));
+        if (folder && !folders.value.includes(folder)) {
+          folders.value.push(folder);
+        }
+      }
+
+      addSnapshot(`Renamed ${oldPath} to ${cleanPath}.`);
+      pushRecent("file", cleanPath);
+      react("Renamed!", cleanPath.split("/").pop());
+
+      apiClient.renameWorkspaceFile(key, cleanPath).catch(() => {});
+      return true;
+    }
+
+    async function deleteWorkspaceFile(key) {
+      if (!files.value[key]) return false;
+      const removedPath = files.value[key].path;
+      closeTab(key);
+      delete files.value[key];
+      addSnapshot(`Deleted ${removedPath}.`);
+      react("Deleted!", "Clean ♪");
+
+      apiClient.deleteWorkspaceFile(key).catch(() => {});
+      return true;
+    }
+
+    async function duplicateWorkspaceFile(key) {
+      const source = files.value[key];
+      if (!source) return false;
+
+      const copyPath = makeNumberedPath(source.path);
+      const copyKey = copyPath.replace(/[\\/]/g, "__");
+      const { lang, badge } = inferMeta(copyPath);
+
+      files.value[copyKey] = {
+        path: copyPath,
+        lang,
+        badge,
+        content: source.content
+      };
+      openTabKeys.value.push(copyKey);
+      activeFileKey.value = copyKey;
+      addSnapshot(`Duplicated ${source.path} as ${copyPath}.`);
+      pushRecent("file", copyPath);
+      react("Duplicated!", copyPath.split("/").pop());
+
+      apiClient.createWorkspaceFile(copyPath).then(() => {
+        apiClient.saveFileContent(copyKey, source.content).catch(() => {});
+      }).catch(() => {});
+      return true;
+    }
+
+    function copyFileToClipboard(key) {
+      const source = files.value[key];
+      if (!source) return false;
+      fileClipboard.value = { key, mode: "copy", path: source.path };
+      react("Copied!", source.path.split("/").pop());
+      return true;
+    }
+
+    function cutFileToClipboard(key) {
+      const source = files.value[key];
+      if (!source) return false;
+      fileClipboard.value = { key, mode: "cut", path: source.path };
+      react("Cut!", source.path.split("/").pop());
+      return true;
+    }
+
+    async function pasteFromClipboard(targetFolder = "") {
+      const clip = fileClipboard.value;
+      if (!clip || !files.value[clip.key]) return false;
+
+      const source = files.value[clip.key];
+      const baseName = source.path.split("/").pop();
+      const folderPrefix = targetFolder
+        ? `${String(targetFolder).replace(/^\/+|\/+$/g, "")}/`
+        : source.path.includes("/")
+          ? source.path.slice(0, source.path.lastIndexOf("/") + 1)
+          : "";
+
+      const desiredPath = `${folderPrefix}${baseName}`;
+      const finalPath = makeNumberedPath(desiredPath);
+
+      if (clip.mode === "cut") {
+        await renameWorkspaceFile(clip.key, finalPath);
+        fileClipboard.value = null;
+        return true;
+      }
+
+      const newKey = finalPath.replace(/[\\/]/g, "__");
+      const { lang, badge } = inferMeta(finalPath);
+
+      if (finalPath.includes("/")) {
+        const folder = finalPath.slice(0, finalPath.lastIndexOf("/"));
+        if (folder && !folders.value.includes(folder)) {
+          folders.value.push(folder);
+          collapsedFolders[folder] = false;
+        }
+      }
+
+      files.value[newKey] = {
+        path: finalPath,
+        lang,
+        badge,
+        content: source.content
+      };
+      openTabKeys.value.push(newKey);
+      activeFileKey.value = newKey;
+      addSnapshot(`Pasted ${finalPath}.`);
+      pushRecent("file", finalPath);
+      react("Pasted!", finalPath.split("/").pop());
+
+      apiClient.createWorkspaceFile(finalPath).then(() => {
+        apiClient.saveFileContent(newKey, source.content).catch(() => {});
+      }).catch(() => {});
+      return true;
+    }
+
+    function deleteFolder(folderName) {
+      const prefix = `${folderName}/`;
+      const keysInside = Object.entries(files.value)
+        .filter(([, f]) => f.path.startsWith(prefix))
+        .map(([k]) => k);
+      for (const k of keysInside) {
+        deleteWorkspaceFile(k);
+      }
+      folders.value = folders.value.filter((f) => f !== folderName);
+      addSnapshot(`Deleted folder ${folderName}/.`);
+      react("Removed!", `${folderName}/`);
+    }
+
+    async function applyMochiSetup({ execMode, targetOs, packages }) {
+      setupState.execMode = execMode;
+      setupState.targetOs = targetOs;
+      setupState.packages = [...packages];
+
+      if (files.value["berry.json"]) {
+        files.value["berry.json"].content = JSON.stringify(
+          {
+            name: projectName.value,
+            entry: "src/main.js",
+            mode: setupState.execMode,
+            target: setupState.targetOs,
+            renderer: "crystallium-bcf",
+            packages: setupState.packages
+          },
+          null,
+          2
+        );
+      }
+
+      addSnapshot(`Updated Mochi Setup (${execMode} · ${targetOs}).`);
+      react("Saved! ★", targetOs);
+
+      apiClient.applyWorkspaceSetup({ execMode, targetOs, packages }).catch(() => {});
+    }
+
+    function registerLocalProject(name, starterKit, source = `local://${name}`) {
+      const idx = savedProjects.value.findIndex((p) => p.name === name);
+      const item = {
+        name,
+        starterKit: starterKit || "Vue + Crystallium UI",
+        source,
+        lastOpenedAt: new Date().toISOString()
+      };
+      if (idx >= 0) savedProjects.value[idx] = item;
+      else savedProjects.value.unshift(item);
+    }
+
+    async function createNewProject({ name, starterKit }) {
+      const cleanName = String(name || "").trim() || "berry-app";
+      const bundle = createStarterBundle(cleanName, starterKit, setupState);
+
+      projectOpen.value = true;
+      projectName.value = cleanName;
+      folders.value = [...bundle.folders];
+      files.value = bundle.files;
+      openTabKeys.value = Object.keys(bundle.files);
+      activeFileKey.value = openTabKeys.value[0] || null;
+      isExplorerDrawerOpen.value = false;
+
+      registerLocalProject(cleanName, starterKit);
+      addSnapshot(`Created project "${cleanName}" (${starterKit}).`);
+      pushRecent("project", cleanName, cleanName);
+      react("Ready!", "Yay! ♪");
+
+      apiClient
+        .createWorkspaceProject({ projectName: cleanName, starterKit })
+        .catch(() => {});
+    }
+
+    async function loadProject(name) {
+      const saved =
+        savedProjects.value.find((p) => p.name === name) || savedProjects.value[0];
+      if (!saved) return;
+
+      if (saved.diskPath) {
+        await openDiskProjectFolder(saved.diskPath);
+        return;
+      }
+
+      const bundle = createStarterBundle(saved.name, saved.starterKit, setupState);
+      projectOpen.value = true;
+      projectName.value = saved.name;
+      projectSource.value = saved.source || `local://${saved.name}`;
+      folders.value = [...bundle.folders];
+      files.value = bundle.files;
+      openTabKeys.value = Object.keys(bundle.files);
+      activeFileKey.value = openTabKeys.value[0] || null;
+      saved.lastOpenedAt = new Date().toISOString();
+      isExplorerDrawerOpen.value = false;
+
+      addSnapshot(`Loaded project "${saved.name}".`);
+      pushRecent("project", saved.name, saved.name);
+      react("Loaded! ★", saved.name);
+
+      apiClient.loadWorkspaceProject(saved.name).catch(() => {});
+    }
+
+    async function openDiskProjectFolder(folderPath) {
+      const clean = normalizeCleanPath(folderPath);
+      if (!clean) return { ok: false, error: "Folder path required" };
+      try {
+        const res = await apiClient.openWorkspaceFolder(clean);
+        if (res?.workspace) {
+          hydrateWorkspace(res.workspace);
+          isExplorerDrawerOpen.value = false;
+          react("Opened! 📂", res.workspace.projectName || "Folder");
+          return { ok: true, workspace: res.workspace };
+        }
+        return { ok: false, error: res?.error || "Failed to open folder" };
+      } catch (err) {
+        return { ok: false, error: String(err && err.message ? err.message : err) };
+      }
+    }
+
+    async function loadPickedBrowserFolder(fileList) {
+      const arr = Array.from(fileList || []);
+      if (!arr.length) return;
+      const firstRel = String(arr[0]?.webkitRelativePath || arr[0]?.name || "picked-folder");
+      const rootFolderName = firstRel.includes("/") ? firstRel.split("/")[0] : "opened-folder";
+      const nextFolders = [];
+      const nextFiles = {};
+      let count = 0;
+
+      for (const f of arr) {
+        if (count >= 250) break;
+        const rawRel = normalizeCleanPath(f.webkitRelativePath || f.name);
+        const rel = rawRel.startsWith(`${rootFolderName}/`)
+          ? rawRel.slice(rootFolderName.length + 1)
+          : rawRel;
+        if (!rel || /(^|\/)(\.git|node_modules|dist|build)(\/|$)/i.test(rel)) continue;
+
+        if (rel.includes("/")) {
+          ensureFolderAncestorsClient(nextFolders, rel.slice(0, rel.lastIndexOf("/")));
+        }
+
+        const meta = inferMeta(rel);
+        const key = nextFiles[f.name] ? rel.replace(/[\\/]/g, "__") : f.name;
+        if (meta.mediaKind && meta.mediaKind !== "vector") {
+          nextFiles[key] = {
+            path: rel,
+            lang: meta.lang,
+            badge: meta.badge,
+            mediaKind: meta.mediaKind,
+            mime: f.type || "",
+            sizeBytes: f.size || 0,
+            mediaUrl: URL.createObjectURL(f),
+            content: ""
+          };
+        } else if ((f.size || 0) <= 512 * 1024) {
+          let text = "";
+          try {
+            text = await f.text();
+          } catch {
+            text = `// Binary file (${f.size || 0} bytes): ${rel}\n`;
+          }
+          nextFiles[key] = {
+            path: rel,
+            lang: meta.lang,
+            badge: meta.badge,
+            mediaKind: meta.mediaKind,
+            mime: f.type || "",
+            sizeBytes: f.size || text.length,
+            mediaUrl: meta.mediaKind === "vector" ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}` : "",
+            content: text
+          };
+        }
+        count += 1;
+      }
+
+      projectOpen.value = true;
+      projectName.value = rootFolderName;
+      projectSource.value = `folder://${rootFolderName}`;
+      folders.value = nextFolders;
+      files.value = nextFiles;
+      const keys = Object.keys(nextFiles);
+      openTabKeys.value = keys.slice(0, 6);
+      activeFileKey.value = openTabKeys.value[0] || null;
+      isExplorerDrawerOpen.value = false;
+      addSnapshot(`Opened PC folder "${rootFolderName}" (${count} files).`);
+      pushRecent("project", rootFolderName, rootFolderName);
+      react("Opened! 📂", rootFolderName);
+    }
+
+    async function cloneRepository({ repoUrl, branch }) {
+      const cleanUrl = String(repoUrl || "").trim();
+      if (!cleanUrl) return;
+
+      const repoName =
+        cleanUrl
+          .replace(/\.git$/i, "")
+          .split(/[\\/]/)
+          .filter(Boolean)
+          .pop() || "cloned-berry-repo";
+
+      let cloneStatus = "Imported into MBBIDE workspace";
+      try {
+        const response = await apiClient.cloneGitRepository({ repoUrl: cleanUrl, branch });
+        if (response?.workspace?.files) {
+          projectOpen.value = true;
+          projectName.value = response.workspace.projectName;
+          folders.value = [...(response.workspace.folders || ["src"])];
+          files.value = response.workspace.files;
+          openTabKeys.value = Object.keys(files.value);
+          activeFileKey.value = openTabKeys.value[0] || null;
+          cloneStatus = response.cloneInfo || cloneStatus;
+          if (Array.isArray(response.workspace.savedProjects)) {
+            savedProjects.value = response.workspace.savedProjects;
+          }
+          if (Array.isArray(response.workspace.recentHistory)) {
+            recentHistory.value = response.workspace.recentHistory;
+          }
+          react("Cloned! ★", repoName);
+          return cloneStatus;
+        }
+      } catch {
+        /* offline fallback below */
+      }
+
+      projectOpen.value = true;
+      projectName.value = repoName;
+      folders.value = ["src"];
+      files.value = {
+        "README.md": {
+          path: "README.md",
+          lang: "MD",
+          badge: "MD",
+          content: `# ${repoName}\n\nRepository URL: ${cleanUrl}\nBranch: ${branch || "main"}\n`
+        },
+        "main.js": {
+          path: "src/main.js",
+          lang: "MBJS",
+          badge: "JS",
+          content: `// Cloned workspace entry for ${repoName}\nconsole.log("Running ${repoName}");\n`
+        },
+        "berry.json": {
+          path: "berry.json",
+          lang: "JSON",
+          badge: "SETUP",
+          content: JSON.stringify(
+            {
+              name: repoName,
+              repository: cleanUrl,
+              branch: branch || "main",
+              entry: "src/main.js",
+              mode: setupState.execMode,
+              target: setupState.targetOs,
+              packages: setupState.packages
+            },
+            null,
+            2
+          )
+        }
+      };
+      openTabKeys.value = Object.keys(files.value);
+      activeFileKey.value = "README.md";
+      registerLocalProject(repoName, "Pure MBJS Script", cleanUrl);
+      addSnapshot(`Cloned repository "${repoName}" from ${cleanUrl}.`);
+      pushRecent("project", repoName, repoName);
+      react("Cloned! ★", repoName);
+      return cloneStatus;
+    }
+
+    function returnToMain() {
+      projectOpen.value = false;
+      openTabKeys.value = [];
+      activeFileKey.value = null;
+      isExplorerDrawerOpen.value = false;
+      addSnapshot(`Returned to Main launcher from "${projectName.value}".`);
+      react("Main Hub", "Pick project!");
+
+      apiClient.closeWorkspaceProject().catch(() => {});
+    }
+
+    function openRecentItem(item) {
+      if (!item) return;
+      if (item.kind === "project") {
+        loadProject(item.name);
+        return;
+      }
+
+      if (!projectOpen.value) {
+        projectOpen.value = true;
+      }
+
+      if (item.kind === "folder") {
+        collapsedFolders[item.name] = false;
+        pushRecent("folder", item.name);
+        react("Opened!", `${item.name}/`);
+        return;
+      }
+
+      const foundEntry = Object.entries(files.value).find(
+        ([, file]) => file.path === item.name
+      );
+      if (foundEntry) {
+        selectFile(foundEntry[0]);
+        react("Reopened!", item.name.split("/").pop());
+      } else if (item.projectName) {
+        loadProject(item.projectName);
+      }
+    }
+
+    function toggleExplorerDrawer() {
+      isExplorerDrawerOpen.value = !isExplorerDrawerOpen.value;
+    }
+
+    function closeExplorerDrawer() {
+      isExplorerDrawerOpen.value = false;
+    }
+
+    return {
+      projectOpen,
+      projectName,
+      projectSource,
+      setupState,
+      folders,
+      treeGroups,
+      files,
+      openTabs,
+      openTabKeys,
+      activeFileKey,
+      activeFile,
+      breadcrumbSegments,
+      savedProjects,
+      recentHistory,
+      historyItems,
+      editorFontSize,
+      isExplorerDrawerOpen,
+      statusBarVisible,
+      cursorLine,
+      cursorCol,
+      fileClipboard,
+      selectedExplorerPaths,
+      focusedExplorerPath,
+      hydrateWorkspace,
+      loadFromServer,
+      syncDiskMediaFiles,
+      importMediaFiles,
+      handleDropFilesToExplorer,
+      handleDropToEditor,
+      selectFile,
+      openDiskFile,
+      openExtensionTab,
+      openMultipleFilesByPath,
+      deleteExplorerPaths,
+      closeTab,
+      closeOtherTabs,
+      closeAllTabs,
+      cycleTab,
+      reorderTab,
+      toggleFolder,
+      collapseAllFolders,
+      updateActiveContent,
+      updateFileContentByKey,
+      updateCursor,
+      createNewFile,
+      createNewFolder,
+      renameWorkspaceFile,
+      deleteWorkspaceFile,
+      duplicateWorkspaceFile,
+      copyFileToClipboard,
+      cutFileToClipboard,
+      pasteFromClipboard,
+      deleteFolder,
+      applyMochiSetup,
+      createNewProject,
+      loadProject,
+      openDiskProjectFolder,
+      loadPickedBrowserFolder,
+      cloneRepository,
+      returnToMain,
+      openRecentItem,
+      toggleExplorerDrawer,
+      closeExplorerDrawer
+    };
+  }
+
+  exports.formatRelativeTime = formatRelativeTime;
+  exports.useWorkspace = useWorkspace;
+});

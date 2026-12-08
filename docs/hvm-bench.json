@@ -1,0 +1,28 @@
+{
+  "machine": {
+    "platform": "Windows_NT 10.0.19045 (win32, x64)",
+    "windows": "Microsoft Windows [Version 10.0.19045.7184]",
+    "cpu": "Intel(R) Core(TM) i5-4690K CPU @ 3.50GHz × 4",
+    "totalMemGB": 23.7,
+    "node": "v26.4.0"
+  },
+  "sample": "identical src/App.vue + src/main.js from ide/templates/hvm-vue-rspack",
+  "rspack": {
+    "version": "2.3.6",
+    "buildMsRuns": [
+      2468,
+      2414,
+      1385
+    ],
+    "buildMsMedian": 2414,
+    "dist": {
+      "files": 2,
+      "bytes": 65805,
+      "gzip": 25360
+    },
+    "devServer": {
+      "up": true,
+      "peakRssMB": 125.8
+    }
+  }
+}
