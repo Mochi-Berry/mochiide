@@ -1,7 +1,7 @@
 /*
  * hotspot/server.js — one HTTP listener per device.
  *
- * Each guest gets its own express app bound to its allocated port, with its own
+ * Each guest gets its own Hono app bound to its allocated port, with its own
  * session context. The app registers the *guest* route set (workspace +
  * terminal + its own hotspot identity); owner-only routes (remote providers,
  * extensions, themes, SCM, media, hotspot administration) are not registered
@@ -27,7 +27,7 @@ function guestMimeFor(filePath) {
   return GUEST_MIME_TYPES[ext] || "text/plain; charset=utf-8";
 }
 
-export function createDevicePool({ registry, express, frontend, engineStatus }) {
+export function createDevicePool({ registry, createHttpApp, frontend, engineStatus }) {
   const contexts = new Map(); /* deviceId -> { ctx, app, port, startedAt } */
   const portsInUse = new Set();
 
@@ -52,8 +52,8 @@ export function createDevicePool({ registry, express, frontend, engineStatus }) 
   }
 
   function buildApp(ctx) {
-    const app = express();
-    app.use(express.json());
+    const app = createHttpApp();
+    app.use(createHttpApp.json());
     registerApiRoutes(app, ctx);
 
     app.get("/", (req, res) => {

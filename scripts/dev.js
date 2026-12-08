@@ -41,8 +41,8 @@ function shutdown(exitCode = 0) {
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 
-console.log("Starting MochiBerry BundleIDE (EVM: ExpressJS + VueJS + MochiBerry)...");
-startProcess("express", "node", ["server/index.js"], { PORT: process.env.PORT || "3001" });
+console.log("Starting MochiBerry BundleIDE (HVM: Hono + VueJS + MochiBerry)...");
+startProcess("hono", "node", ["server/index.js"], { PORT: process.env.PORT || "3001" });
 startProcess("rspack", process.execPath, [
   path.join(rootDir, "node_modules", "@rspack", "cli", "bin", "rspack.js"),
   "serve",

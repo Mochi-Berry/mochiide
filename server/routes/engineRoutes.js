@@ -1,25 +1,29 @@
-import { Router } from "express";
 import { getEngineStatus, runCode } from "../services/mochiberryService.js";
 
-const router = Router();
-
-router.get("/status", async (_req, res) => {
-  const status = await getEngineStatus();
-  res.json(status);
-});
-
-router.post("/run", async (req, res) => {
-  const { code, mode, target } = req.body || {};
-  if (typeof code !== "string") {
-    res.status(400).json({
-      ok: false,
-      stderr: "Request body must contain a string `code` field."
-    });
-    return;
+async function readJson(c) {
+  try {
+    return await c.req.json();
+  } catch {
+    return {};
   }
+}
 
-  const result = await runCode(code, { mode, target });
-  res.status(result.ok ? 200 : 200).json(result);
-});
+export function registerEngineRoutes(app) {
+  app.get("/api/engine/status", async (c) => {
+    const status = await getEngineStatus();
+    return c.json(status);
+  });
 
-export default router;
+  app.post("/api/engine/run", async (c) => {
+    const { code, mode, target } = await readJson(c);
+    if (typeof code !== "string") {
+      return c.json(
+        { ok: false, stderr: "Request body must contain a string `code` field." },
+        400
+      );
+    }
+
+    const result = await runCode(code, { mode, target });
+    return c.json(result);
+  });
+}

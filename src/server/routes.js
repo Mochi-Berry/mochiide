@@ -528,7 +528,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   app.get("/healthz", (_req, res) => {
     res.json({
       ok: true,
-      stack: "EVM (ExpressJS + VueJS + MochiBerry)",
+      stack: "HVM (Hono + VueJS + MochiBerry)",
       runtime: "mbjs"
     });
   });

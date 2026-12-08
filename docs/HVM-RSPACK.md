@@ -101,11 +101,12 @@ sizes are exact byte counts.
 
 ## 4. Notes for whoever changes this next
 
-- `ide/mochi_modules` now exists, so `src/server.js` decides its shim resolution
-  root from `node_modules/express`, **not** from `mochi_modules`. Probing on
-  `mochi_modules` stopped native plugins (`mochicrypto`, `mochinode_net`)
-  resolving — that was a real regression during this work, and the probe plus a
-  boot check catch it.
+- `ide/mochi_modules` now exists, so the chdir probe no longer keys on
+  `mochi_modules`. The Hono bridge (`src/server/honoServer.js`) imports SEVM's
+  `net` shim while cwd is `SEVM_ROOT`, which keeps native plugins
+  (`mochicrypto`, `mochinode_net`) resolving. Treating `mochi_modules` as the
+  plugin root was a real regression during this work; the probe plus a boot
+  check catch it.
 - Rspack's extracted CSS is `dist/main.css` (named after the entry), not
   `style.css`.
 - `@rspack/dev-server` is a separate package; it is in the template's

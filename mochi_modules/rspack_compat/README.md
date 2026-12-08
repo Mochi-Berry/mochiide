@@ -77,5 +77,6 @@ MISSING_CAPABILITY: child_process.spawn — needed by @rspack/cli dev server —
 ## Layout note
 
 Native plugins resolve by walking up from cwd, so this directory must not be
-mistaken for the plugin root. The server decides its resolution root from
-`node_modules/express`, not from `mochi_modules` (see `src/server.js`).
+mistaken for the plugin root. The Hono bridge in `src/server/honoServer.js`
+imports SEVM's `net` shim while cwd is `SEVM_ROOT`, so `mochinode_net.dll`
+resolves there instead of here (see `src/server.js`).

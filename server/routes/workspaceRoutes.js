@@ -1,4 +1,3 @@
-import { Router } from "express";
 import {
   applySetup,
   createFile,
@@ -8,53 +7,53 @@ import {
   updateFile
 } from "../services/workspaceService.js";
 
-const router = Router();
-
-router.get("/", (_req, res) => {
-  res.json(getWorkspace());
-});
-
-router.put("/files", (req, res) => {
-  const { key, content } = req.body || {};
-  if (!key || typeof content !== "string") {
-    res.status(400).json({ error: "Both `key` and string `content` are required." });
-    return;
+async function readJson(c) {
+  try {
+    return await c.req.json();
+  } catch {
+    return {};
   }
-  const updated = updateFile(key, content);
-  if (!updated) {
-    res.status(404).json({ error: `File '${key}' not found.` });
-    return;
-  }
-  res.json({ key, file: updated });
-});
+}
 
-router.post("/files", (req, res) => {
-  const { path: filePath } = req.body || {};
-  const created = createFile(filePath);
-  if (!created) {
-    res.status(400).json({ error: "A valid file path is required." });
-    return;
-  }
-  res.status(201).json(created);
-});
+export function registerWorkspaceRoutes(app) {
+  app.get("/api/workspace", (c) => c.json(getWorkspace()));
 
-router.delete("/files/:key", (req, res) => {
-  const removed = deleteFile(req.params.key);
-  if (!removed) {
-    res.status(400).json({ error: "Cannot delete missing or last remaining file." });
-    return;
-  }
-  res.json({ ok: true });
-});
+  app.put("/api/workspace/files", async (c) => {
+    const { key, content } = await readJson(c);
+    if (!key || typeof content !== "string") {
+      return c.json({ error: "Both `key` and string `content` are required." }, 400);
+    }
+    const updated = updateFile(key, content);
+    if (!updated) {
+      return c.json({ error: `File '${key}' not found.` }, 404);
+    }
+    return c.json({ key, file: updated });
+  });
 
-router.post("/setup", (req, res) => {
-  const state = applySetup(req.body || {});
-  res.json(state);
-});
+  app.post("/api/workspace/files", async (c) => {
+    const { path: filePath } = await readJson(c);
+    const created = createFile(filePath);
+    if (!created) {
+      return c.json({ error: "A valid file path is required." }, 400);
+    }
+    return c.json(created, 201);
+  });
 
-router.post("/project", (req, res) => {
-  const state = createProject(req.body || {});
-  res.json(state);
-});
+  app.delete("/api/workspace/files/:key", (c) => {
+    const removed = deleteFile(c.req.param("key"));
+    if (!removed) {
+      return c.json({ error: "Cannot delete missing or last remaining file." }, 400);
+    }
+    return c.json({ ok: true });
+  });
 
-export default router;
+  app.post("/api/workspace/setup", async (c) => {
+    const state = applySetup(await readJson(c));
+    return c.json(state);
+  });
+
+  app.post("/api/workspace/project", async (c) => {
+    const state = createProject(await readJson(c));
+    return c.json(state);
+  });
+}

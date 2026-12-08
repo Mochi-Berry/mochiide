@@ -66,7 +66,7 @@ export function useMochiEngine() {
         stdout: "",
         stderr:
           err instanceof Error
-            ? `${err.message} (Make sure the ExpressJS server is running on port 3001.)`
+            ? `${err.message} (Make sure the Hono server is running on port 3001.)`
             : String(err),
         durationMs: 0,
         binaryPath: engineStatus.binaryPath,

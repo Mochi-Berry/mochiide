@@ -35,7 +35,7 @@ window.__MBB.define("components/modals/RunOutputModal", (require, _exports, modu
         <div v-else class="setup-section">
           <p class="meta-line">
             Click <strong>Run App</strong> or <strong>Run Sample</strong> to execute JavaScript directly on
-            <code>mbjs.exe</code> via MochiBerry ExpressJS.
+            <code>mbjs.exe</code> via the MochiBerry Hono server.
           </p>
         </div>
 

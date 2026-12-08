@@ -2,7 +2,7 @@
   "name": "mochiberry-bundle-ide",
   "version": "1.0.0",
   "private": true,
-  "description": "MochiBerry BundleIDE (MBBIDE) — ExpressJS + VueJS 3 on MochiBerry (mbjs)",
+  "description": "MochiBerry BundleIDE (MBBIDE) — HVM stack: Hono + VueJS 3 on MochiBerry (mbjs)",
   "type": "module",
   "main": "src/server.js",
   "scripts": {
@@ -13,6 +13,8 @@
     "build:dev": "rspack build --mode development"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "hono": "^5.0.0",
     "vue": "^3.5.13"
   },
   "devDependencies": {

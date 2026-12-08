@@ -1,5 +1,5 @@
 /*
- * src/server.js — MochiBerry BundleIDE (EVM Stack: ExpressJS + VueJS + MochiBerry)
+ * src/server.js — MochiBerry BundleIDE (HVM Stack: Hono + VueJS + MochiBerry)
  *
  * Run directly with MochiBerry (no Node.js required):
  *   E:/bcf/mochiberry/build_manual/mbjs.exe -m src/server.js
@@ -34,6 +34,16 @@ import {
 } from "./server/hotspot/identity.js";
 
 const SEVM_ROOT = "E:/bcf/sevm";
+/* Dynamic imports are cwd-relative on mbjs, so resolve the bridge by file URL
+ * (the import runs while cwd is temporarily SEVM_ROOT). */
+const SELF_DIR = String(import.meta.url || "")
+  .replace(/^file:\/\/\//i, "")
+  .replace(/^file:\/\//i, "")
+  .replace(/\\/g, "/")
+  .split("/")
+  .slice(0, -1)
+  .join("/");
+const HONO_SERVER_PATH = `${SELF_DIR}/server/honoServer.js`;
 /* The recovery token lives beside the hotspot registry, not inside the owner's
  * .ide tree, so the owner deploy state stays exactly as it was. */
 const OWNER_TOKEN_FILE = `${hotspotRootFromEnv()}/owner.token`;
@@ -161,19 +171,17 @@ function writeText(path, text) {
 
 async function main() {
   const initialCwd = cwdString();
-  /* Resolution root for the express/fs/net shims, not for local mochi_modules:
-   * `ide/mochi_modules` now exists (rspack_compat), and probing on that name
-   * used to decide the chdir — which stopped native plugins resolving. Probe the
-   * shim package the server actually requires instead. */
-  const needsSevmCwd =
-    !dirExists(`${initialCwd}/node_modules/express`) && dirExists(`${SEVM_ROOT}/mochi_modules`);
+  /* The net shim resolves `mochinode_net.dll` from the working directory when
+   * honoServer.js is first imported (it wraps SEVM's createServer). Import it
+   * with cwd=SEVM_ROOT, then return to the IDE root. */
+  const needsSevmCwd = dirExists(`${SEVM_ROOT}/mochi_modules`);
 
   if (needsSevmCwd && typeof os.chdir === "function") {
     os.chdir(SEVM_ROOT);
   }
 
-  const express = (await require("express", SEVM_ROOT)).default;
   const fs = await require("fs", SEVM_ROOT);
+  const { default: createHttpApp } = await import(HONO_SERVER_PATH);
 
   if (needsSevmCwd && typeof os.chdir === "function") {
     os.chdir(initialCwd);
@@ -186,14 +194,14 @@ async function main() {
 
   /* ---------------- hotspot service ---------------- */
   const registry = createRegistry({ stateRoot: hotspotRootFromEnv(), basePort: basePortFromEnv() });
-  const pool = createDevicePool({ registry, express, frontend, engineStatus: initialEngineStatus });
+  const pool = createDevicePool({ registry, createHttpApp, frontend, engineStatus: initialEngineStatus });
 
   const ownerRecoveryToken = registry.secret.slice(0, 24);
   writeText(OWNER_TOKEN_FILE, ownerRecoveryToken);
   if (!registry.ownerSession) registry.setOwnerSession(null);
 
   let lobbyPort = null;
-  const lobbyApp = createLobby({ registry, express, pool, engineStatus: initialEngineStatus });
+  const lobbyApp = createLobby({ registry, createHttpApp, pool, engineStatus: initialEngineStatus });
 
   const hotspotService = {
     enabled: false,
@@ -321,8 +329,8 @@ async function main() {
   OWNER_CONTEXT.hotspot = hotspotService;
 
   /* ---------------- owner app ---------------- */
-  const app = express();
-  app.use(express.json());
+  const app = createHttpApp();
+  app.use(createHttpApp.json());
 
   /*
    * Owner exclusivity: the admin workspace may be open on one remote device at
@@ -438,7 +446,7 @@ async function main() {
     new Promise((resolve, reject) => {
       try {
         const pending = app.listen(PORT, () => {
-          console.log(`MBBIDE (EVM) listening on http://127.0.0.1:${PORT}`);
+          console.log(`MBBIDE (HVM) listening on http://127.0.0.1:${PORT}`);
           console.log(`  runtime : ${initialEngineStatus.version}`);
           console.log(`  binary  : ${initialEngineStatus.binaryPath}`);
           console.log(`  hotspot : ${env("MBBIDE_HOTSPOT", "") === "1" ? `starting base :${registry.basePort}` : "disabled (MBBIDE_HOTSPOT=1 to enable)"}`);

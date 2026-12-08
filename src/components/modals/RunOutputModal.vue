@@ -30,7 +30,7 @@
 
     <div v-else class="setup-section">
       <p class="meta-line">
-        Click <strong>Run App</strong> or <strong>Run Sample</strong> to execute JavaScript directly on <code>mbjs.exe</code> via ExpressJS.
+        Click <strong>Run App</strong> or <strong>Run Sample</strong> to execute JavaScript directly on <code>mbjs.exe</code> via the Hono server.
       </p>
     </div>
 

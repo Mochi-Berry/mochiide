@@ -17,7 +17,7 @@ import {
 } from "./identity.js";
 import { firewallHint, urlsForPort } from "./netinfo.js";
 
-export function createLobby({ registry, express, pool, engineStatus }) {
+export function createLobby({ registry, createHttpApp, pool, engineStatus }) {
   function deviceIdFromRequest(req) {
     const cookies = parseCookies(req.headers.cookie);
     return verifyDeviceCookieToken(registry.secret, cookies[DEVICE_COOKIE]);
@@ -60,7 +60,7 @@ export function createLobby({ registry, express, pool, engineStatus }) {
     return "127.0.0.1";
   }
 
-  const app = express();
+  const app = createHttpApp();
 
   /* Scan-and-go: allocate, then hand the browser to the device's own port. */
   app.get("/", async (req, res) => {
