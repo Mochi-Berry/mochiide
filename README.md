@@ -1,5 +1,7 @@
 # MochiBerry BundleIDE (MBBIDE) — Pure HVM Stack
 
+![Mochi IDE](assets/logos/mochiide-logo-3.png)
+
 ## Brand Logos (6 Variants)
 
 Synced on startup into `public/assets/logos/` (and root `../assets/logos/`), with Logo 1 wired as the browser favicon:
