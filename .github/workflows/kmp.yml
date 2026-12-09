@@ -120,16 +120,14 @@ jobs:
           path: cmochicode
       - uses: jirutka/setup-alpine@v1
         with:
-          branch: edge
+          branch: latest-stable
           arch: aarch64
-          extra-repositories: |
-            http://dl-cdn.alpinelinux.org/alpine/edge/testing
-          packages: "build-base make cmake mimalloc3-dev file"
+          packages: "build-base make cmake linux-headers file"
       - name: Build mbjs + mbjsc (static)
         shell: alpine.sh {0}
         run: |
           cd libmochiberry
-          cmake -B build -DMBJS_BUILD_CLI_STATIC=ON -DMBJS_BUILD_CLI_WITH_STATIC_MIMALLOC=ON .
+          cmake -B build -DMBJS_BUILD_CLI_STATIC=ON .
           cmake --build build --target mbjs_exe -j$(getconf _NPROCESSORS_ONLN)
           cmake --build build --target mbjsc -j$(getconf _NPROCESSORS_ONLN)
       - name: Build cmochi (static)
