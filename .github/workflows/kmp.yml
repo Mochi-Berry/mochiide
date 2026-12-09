@@ -91,7 +91,16 @@ jobs:
         run: bash scripts/ci/prepare-android-assets.sh
       - name: Assemble debug APK (preinstalled Android SDK on the runner)
         working-directory: kmp
-        run: ./gradlew --no-configuration-cache -Pmochi.android=true :androidApp:assembleDebug
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! ./gradlew --no-configuration-cache --stacktrace -Pmochi.android=true :androidApp:assembleDebug 2>&1 | tee gradle-android.log; then
+            # Surface the Gradle failure as a public annotation (job logs need admin rights).
+            msg=$(awk '/What went wrong:/{f=1} f{print} /Try:/{exit}' gradle-android.log | head -40)
+            [ -n "$msg" ] || msg=$(grep -E '^e: |error:' gradle-android.log | head -20)
+            echo "::error title=Android build failed::$(printf '%s' "$msg" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: mochi-ide-android-debug
