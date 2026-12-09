@@ -15,21 +15,15 @@ jobs:
     name: Web + hermesjs tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: hermesjs agent loop tests
         run: node tests/hermesjs/agent_test.cjs
       - name: Node backend terminal smoke test (PTY via script)
-        run: |
-          MBBIDE_UI=public PORT=3077 node server/index.js &
-          for i in $(seq 1 40); do curl -fs http://127.0.0.1:3077/api/version && break; sleep 0.5; done
-          SID=$(curl -fs -X POST -H 'content-type: application/json' -d '{"shell":"sh"}' http://127.0.0.1:3077/api/terminal/mbjs/start | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).sessionId))")
-          curl -fs -X POST -H 'content-type: application/json' -d "{\"sessionId\":\"$SID\",\"data\":\"echo pty-\$((6*7))\n\"}" http://127.0.0.1:3077/api/terminal/mbjs/send > /dev/null
-          sleep 1
-          curl -fs -X POST -H 'content-type: application/json' -d "{\"sessionId\":\"$SID\",\"waitMs\":800}" http://127.0.0.1:3077/api/terminal/mbjs/poll | grep -q "pty-42"
+        run: bash scripts/ci/terminal-smoke.sh
 
   desktop:
     name: Desktop (${{ matrix.os }})
@@ -42,8 +36,8 @@ jobs:
       run:
         working-directory: kmp
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -67,8 +61,8 @@ jobs:
       run:
         working-directory: kmp
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -84,19 +78,18 @@ jobs:
     name: Android APK (Alpine + proot)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
       - name: Fetch proot (Termux packages) + bundle the IDE
         run: bash scripts/ci/prepare-android-assets.sh
-      - name: Assemble debug APK
+      - name: Assemble debug APK (preinstalled Android SDK on the runner)
         working-directory: kmp
         run: ./gradlew --no-configuration-cache -Pmochi.android=true :androidApp:assembleDebug
       - uses: actions/upload-artifact@v4
