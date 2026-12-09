@@ -50,7 +50,7 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
             throw IOException("proot is missing from this APK (jniLibs). Build it with the CI workflow.")
         }
         tmp.mkdirs(); projects.mkdirs(); libDir.mkdirs()
-        linkTalloc()
+        linkProotLibs()
 
         if (embeddedRootfs.isFile) {
             // Re-extract only when the embedded image changed (app update).
@@ -89,12 +89,23 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
         installIdeBundle()
     }
 
-    private fun linkTalloc() {
-        val target = File(nativeDir, "libtalloc.so")
-        val link = File(libDir, "libtalloc.so.2")
-        if (!target.exists()) return
-        if (link.exists() || runCatching { Os.readlink(link.absolutePath) }.isSuccess) link.delete()
-        Os.symlink(target.absolutePath, link.absolutePath) // nativeLibraryDir changes on app updates
+    /**
+     * proot's shared libraries (libtalloc.so.2, libandroid-shmem.so, ...) are shipped as flat
+     * lib*.so files in nativeLibraryDir; assets/proot-libs.txt maps each one to its SONAME,
+     * which is symlinked into files/lib (proot runs with LD_LIBRARY_PATH=files/lib).
+     */
+    private fun linkProotLibs() {
+        val pairs = runCatching {
+            context.assets.open("proot-libs.txt").bufferedReader().readLines()
+                .mapNotNull { line -> line.trim().split(Regex("\\s+")).takeIf { it.size == 2 }?.let { it[0] to it[1] } }
+        }.getOrDefault(emptyList()).ifEmpty { listOf("libtalloc.so" to "libtalloc.so.2") }
+        for ((file, soname) in pairs) {
+            val target = File(nativeDir, file)
+            if (!target.exists()) { log("missing native library $file"); continue }
+            val link = File(libDir, soname)
+            if (link.exists() || runCatching { Os.readlink(link.absolutePath) }.isSuccess) link.delete()
+            Os.symlink(target.absolutePath, link.absolutePath) // nativeLibraryDir changes on app updates
+        }
     }
 
     /** Unpacks assets/mochi-ide.zip into /opt/mochi-ide when missing or from an older version. */
