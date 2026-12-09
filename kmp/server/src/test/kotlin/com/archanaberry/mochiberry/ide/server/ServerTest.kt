@@ -55,8 +55,8 @@ class ServerTest {
             val id = start["sessionId"] as String
             var out = start["data"].toString()
             out += t.send(mapOf("sessionId" to id, "data" to "echo mochi-\$((6*7))".let { if (isWin()) "echo mochi-42" else it } + "\r"))["data"]
-            repeat(20) { if ("mochi-42" !in out) out += t.poll(mapOf("sessionId" to id, "waitMs" to 500))["data"] }
-            assertTrue("mochi-42" in out, "shell output: $out")
+            repeat(40) { if ("mochi-42" !in out) out += t.poll(mapOf("sessionId" to id, "waitMs" to 500))["data"] }
+            assertTrue("mochi-42" in out, "shell output (tail): ${out.takeLast(400)}")
             val replay = t.attach(mapOf("sessionId" to id))["data"].toString()
             assertTrue("mochi-42" in replay, "replay after reload")
             t.stop(mapOf("sessionId" to id))

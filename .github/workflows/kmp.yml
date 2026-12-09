@@ -124,6 +124,27 @@ jobs:
           key: alpine-aarch64-${{ hashFiles('kmp/mini-linux/build-rootfs.mjs') }}
       - name: Embed the Alpine minirootfs (~4 MB, verified) -> libmochirootfs.so
         run: node kmp/mini-linux/build-rootfs.mjs --arch aarch64 --minimal --cache ~/.cache/mochi-alpine
+      # Same debug signing key on every run, so a new APK installs over the previous one
+      # (a fresh random key makes Android reject the update: INSTALL_FAILED_UPDATE_INCOMPATIBLE).
+      # Optional repository secret MOCHI_DEBUG_KEYSTORE_B64 (base64 of a debug.keystore) wins;
+      # otherwise the key is generated once and kept in the Actions cache.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: mochi-debug-keystore-v1
+      - name: Stable debug signing key
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.MOCHI_DEBUG_KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          elif [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 "SHA256:"
       - name: Assemble debug APK (preinstalled Android SDK on the runner)
         working-directory: kmp
         shell: bash

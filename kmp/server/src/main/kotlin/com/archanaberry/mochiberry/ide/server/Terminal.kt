@@ -250,13 +250,19 @@ class Terminal {
         val s = Session(id, shell, process)
         sessions[id] = s
         s.pump(process.inputStream)
-        if (shell.pty && !isWin) s.write("stty cols $cols rows $rows 2>/dev/null; clear\n")
         s.prompt()
         // Wait for the shell's first output (its prompt) so typed keys never appear before it.
         // PowerShell and Git Bash (--login) can take a few seconds on their first start.
         val deadline = System.currentTimeMillis() + 6000
         while (s.alive && synchronized(s.lock) { s.buffer.isEmpty() } && System.currentTimeMillis() < deadline) s.waitData(250)
         if (!shell.pty) s.waitData(120) // let the rest of the prompt line arrive
+        if (shell.pty && !isWin) {
+            // Only once the shell is reading: input typed ahead of bash/zsh start-up is dropped by
+            // readline on macOS (BSD `script`), which lost the first command.
+            s.waitData(300)
+            s.write("stty cols $cols rows $rows 2>/dev/null; clear\n")
+            s.waitData(300)
+        }
         return s.take()
     }
 
