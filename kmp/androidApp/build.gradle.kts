@@ -3,7 +3,7 @@
 // CI first runs scripts/ci/prepare-android-assets.sh, which puts proot (from Termux packages)
 // into src/main/jniLibs and the IDE web/server bundle into src/main/assets/mochi-ide.zip.
 plugins {
-    id("com.android.application") version "9.5.3"
+    id("com.android.application") // version from the root buildscript classpath
 }
 
 val mochiVersion = providers.gradleProperty("mochi.version").get()
