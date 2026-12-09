@@ -103,12 +103,15 @@ jobs:
           name: MochiShared-ios-framework
           path: kmp/shared/build/bin/iosArm64/releaseFramework/
 
-  # MochiBerry for the Android Alpine rootfs: static musl aarch64 builds of mbjs + mbjsc
-  # (Mochi-Berry/libmochiberry, same recipe as its release workflow) and cmochi
-  # (Mochi-Berry/cmochicode). Built inside an aarch64 Alpine chroot (QEMU).
+  # MochiBerry for the Android Alpine rootfs, built natively on an arm64 runner inside
+  # an Alpine (musl) container: mbjs + mbjsc from Mochi-Berry/libmochiberry and cmochi
+  # from Mochi-Berry/cmochicode.
+  # mbjs is linked dynamically against musl with exported symbols (--export-dynamic):
+  # native modules (.so, e.g. mochinode_net) are dlopen()ed and resolve the engine from the
+  # host executable, which a fully static musl binary cannot do.
   mochiberry:
     name: MochiBerry (Alpine aarch64)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v5
         with:
@@ -118,37 +121,36 @@ jobs:
         with:
           repository: Mochi-Berry/cmochicode
           path: cmochicode
-      - uses: jirutka/setup-alpine@v1
-        with:
-          branch: latest-stable
-          arch: aarch64
-          packages: "build-base make cmake linux-headers file"
-      - name: Build mbjs + mbjsc (static)
-        shell: alpine.sh {0}
+      - name: Build in Alpine (musl, aarch64)
+        shell: bash
         run: |
-          cd libmochiberry
-          cmake -B build -DMBJS_BUILD_CLI_STATIC=ON .
-          cmake --build build --target mbjs_exe -j$(getconf _NPROCESSORS_ONLN)
-          cmake --build build --target mbjsc -j$(getconf _NPROCESSORS_ONLN)
-      - name: Build cmochi (static)
-        shell: alpine.sh {0}
-        run: |
-          cd cmochicode
+          set -o pipefail
+          cat > build.sh <<'SH'
+          set -eux
+          apk add --no-cache build-base cmake linux-headers file git
+          git config --global --add safe.directory '*'
+          cd /w/libmochiberry
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc" .
+          cmake --build build --target mbjs_exe -j"$(nproc)"
+          cmake --build build --target mbjsc -j"$(nproc)"
+          cd /w/cmochicode
           make cmochi.exe CFLAGS="-std=c99 -O2 -I ccompiler -I runtime -static"
-      - name: Collect
-        shell: alpine.sh {0}
-        run: |
-          mkdir -p out
-          install -m 0755 libmochiberry/build/mbjs out/mbjs
-          install -m 0755 libmochiberry/build/mbjsc out/mbjsc
-          install -m 0755 cmochicode/cmochi.exe out/cmochi
-          strip out/* || true
-          {
-            echo "libmochiberry $(git -C libmochiberry rev-parse --short HEAD)"
-            echo "cmochicode $(git -C cmochicode rev-parse --short HEAD)"
-          } > out/VERSION
-          file out/*
-          ./out/mbjs -e 'console.log("mbjs ok", 6 * 7)'
+          mkdir -p /w/out
+          install -m 0755 /w/libmochiberry/build/mbjs /w/out/mbjs
+          install -m 0755 /w/libmochiberry/build/mbjsc /w/out/mbjsc
+          install -m 0755 /w/cmochicode/cmochi.exe /w/out/cmochi
+          strip /w/out/mbjsc /w/out/cmochi
+          { echo "libmochiberry $(git -C /w/libmochiberry rev-parse --short HEAD)";
+            echo "cmochicode $(git -C /w/cmochicode rev-parse --short HEAD)"; } > /w/out/VERSION
+          file /w/out/*
+          scanelf -n /w/out/mbjs || readelf -d /w/out/mbjs | grep NEEDED
+          /w/out/mbjs -e 'console.log("mbjs ok", 6 * 7)'
+          SH
+          if ! docker run --rm -v "$PWD:/w" alpine:3.22 sh /w/build.sh 2>&1 | tee build.log; then
+            msg=$(grep -E 'error|Error|undefined reference|not found' build.log | tail -25)
+            echo "::error title=MochiBerry build failed::$(printf '%s' "$msg" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+            exit 1
+          fi
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
