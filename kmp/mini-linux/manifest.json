@@ -1,0 +1,17 @@
+{
+  "name": "mochi-mini-linux",
+  "description": "Alpine proot rootfs (~10 MB target) giving the IDE a terminal on devices without one",
+  "alpine": "3.21",
+  "targets": ["aarch64", "x86_64"],
+  "packages": ["busybox", "busybox-extras", "alpine-baselayout", "musl", "ca-certificates", "tzdata-utils"],
+  "optionalPackages": {
+    "--with-node": ["nodejs-current"]
+  },
+  "budgetBytes": 11534336,
+  "usage": {
+    "android": "Termux: pkg install proot-distro && proot-distro install alpine (uses the distro's Alpine; to use THIS rootfs: proot -0 -r <unpacked> /bin/sh -l)",
+    "ios": "iSH (App Store Alpine emulator) ships its own Alpine rootfs; for a custom one use the exported rootfs with iSH's filesystem import, or run the KMP backend on a reachable host and let iOS be a terminal client.",
+    "desktop": "proot -S <rootfs> /bin/sh -l"
+  },
+  "built_with": "kmp/mini-linux/build-rootfs.sh"
+}
