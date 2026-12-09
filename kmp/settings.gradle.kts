@@ -21,7 +21,7 @@ dependencyResolutionManagement {
  * androidApp  Android host (Alpine minirootfs + proot terminal). Needs the Android SDK, so it is
  *             only included when -Pmochi.android=true (CI) or local.properties has sdk.dir.
  */
-include(":shared", ":desktopApp")
+include(":shared", ":desktopApp", ":server")
 
 val androidEnabled = providers.gradleProperty("mochi.android").orNull == "true" ||
     file("local.properties").let { it.exists() && it.readText().contains("sdk.dir") }

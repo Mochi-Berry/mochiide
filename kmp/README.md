@@ -5,8 +5,25 @@ the native hosts that start that server and give every platform a terminal.
 
 | Platform | IDE server | Terminal |
 |---|---|---|
-| Windows | `mbjs` (`src/server.js`) or the Node backend | cmd / PowerShell via ConPTY |
-| Linux / macOS | `mbjs` if installed, else Node backend (`server/`) | bash/zsh with a real PTY (`script`) |
+| Windows | **`mochi-ide.exe`** — single-binary Kotlin server (GraalVM native-image), UI embedded | cmd, Windows PowerShell, PowerShell 7, Git Bash, WSL |
+| Linux / macOS | **`mochi-ide`** — the same single binary | bash / zsh / sh with a real PTY (`script`) |
+
+### Desktop: one file, OS web engine
+
+`mochi-ide.exe` / `mochi-ide` (module `server/`) needs no Java, Node or mbjs: the workbench is
+embedded, the workspace API is a port of the Node backend, and terminals use the OS shells
+directly (no proot). Double-click it: it picks a free port (8080…8099) and opens the IDE in an
+app window of the **operating system's own web engine** — Microsoft Edge `--app` on Windows (the
+Chromium runtime shipped with Windows 10/11, same engine as WebView2), Chromium/Chrome/Edge
+`--app` on Linux/macOS, else the default browser. Closing the window stops the server. No Electron.
+
+```
+mochi-ide.exe                       # serve + open the app window
+mochi-ide.exe --no-window --port 8090 --host 0.0.0.0 --projects D:\code
+```
+
+Shells on pipes (cmd, PowerShell, Git Bash) get a server-side line discipline (echo, backspace,
+Ctrl+C) so they behave like a terminal; WSL and Linux/macOS shells run on a real PTY.
 | Android | Node backend **inside Alpine Linux** under proot | Alpine shell (`apk add …` works too) |
 | iOS | none (sandbox forbids exec/ptrace) | **remote**: connect to a PC/Android host over the hotspot (port 9000+) |
 
@@ -42,7 +59,8 @@ the bars and the workbench becomes flush with every screen edge.
 - `shared` — KMP core (`commonMain`: platform/terminal/server plans, Alpine release parser,
   proot command line, remote-host parser; `jvmMain`: verified download + tar.gz extractor;
   `iosMain`). Targets: JVM (desktop and Android) and iOS (declared on macOS hosts only).
-- `desktopApp` — `mochi-ide` launcher: starts or reuses the IDE server and opens the browser.
+- `server` — the single-binary desktop server (`mochi-ide.exe` / `mochi-ide`), see above.
+- `desktopApp` — legacy JVM launcher for a source checkout (starts the mbjs/Node server).
 - `androidApp` — WebView host + embedded Alpine/proot boot (included with `-Pmochi.android=true`).
 - `iosApp` — SwiftUI + WKWebView remote client (`xcodegen` spec).
 - `mini-linux` — rootfs builders (`build-rootfs.mjs`: no Docker; `build-rootfs.sh`: Docker).
@@ -51,7 +69,10 @@ the bars and the workbench becomes flush with every screen edge.
 
 ```sh
 cd kmp
-./gradlew :shared:jvmTest :desktopApp:installDist      # desktop (any OS, JDK 17+)
+./gradlew :server:test :server:serverJar                # single-binary server (jar)
+java -jar server/build/libs/mochi-ide-server.jar        # run it on a JVM
+native-image -jar server/build/libs/mochi-ide-server.jar -o mochi-ide   # GraalVM: one native file
+./gradlew :shared:jvmTest :desktopApp:installDist      # legacy launcher (any OS, JDK 17+)
 desktopApp/build/install/mochi-ide/bin/mochi-ide --plan
 desktopApp/build/install/mochi-ide/bin/mochi-ide        # run the IDE
 desktopApp/build/install/mochi-ide/bin/mochi-ide --flush  # "Delete cache" on the running server
