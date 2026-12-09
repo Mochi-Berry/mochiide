@@ -1,6 +1,7 @@
 window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, module) => {
   const { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } = window.Vue;
   const { ptySinks } = _require("composables/useTerminal");
+  const { SELECT_HOLD_MS, HOLD_MOVE_TOLERANCE } = _require("services/touchTiming");
 
   /* Terminal rendering follows VSCode: one xterm.js instance per terminal tab,
    * fed with the raw ConPTY byte stream. xterm handles alternate screen,
@@ -164,7 +165,9 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
       function attachTouchMouse(term, el) {
         let start = null;
         let last = null;
-        let mode = "none"; // "tap" | "drag" | "wheel"
+        let mode = "none"; // "tap" | "drag" | "wheel" | "select"
+        let selectTimer = 0;
+        const clearSelectTimer = () => { clearTimeout(selectTimer); selectTimer = 0; };
         const tracking = () => term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== "none";
         const screen = () => el.querySelector(".xterm-screen") || el;
 
@@ -186,6 +189,16 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
           last = start;
           mode = "tap";
           if (tracking()) ev.preventDefault(); // keep the TUI in control, no page scroll
+          // Finger held still for 0.5 s -> drag selects text (xterm selection; Shift forces
+          // selection even while a TUI has mouse tracking on). The mouse selects without delay.
+          clearSelectTimer();
+          selectTimer = setTimeout(() => {
+            selectTimer = 0;
+            if (!start || mode !== "tap") return;
+            mode = "select";
+            if (navigator.vibrate) { try { navigator.vibrate(12); } catch (_e) { /* not allowed */ } }
+            fire("mousedown", start.t, { shiftKey: tracking() });
+          }, SELECT_HOLD_MS);
         }, { passive: false });
 
         el.addEventListener("touchmove", (ev) => {
@@ -193,6 +206,13 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
           const t = ev.touches[0];
           const dx = t.clientX - start.x;
           const dy = t.clientY - start.y;
+          if (mode === "select") {
+            ev.preventDefault(); // no scrolling while selecting
+            fire("mousemove", t, { shiftKey: tracking() });
+            last = { x: t.clientX, y: t.clientY, t };
+            return;
+          }
+          if (Math.hypot(dx, dy) > HOLD_MOVE_TOLERANCE) clearSelectTimer(); // a swipe, not a hold
           if (!tracking()) return; // native scrollback scrolling
           ev.preventDefault();
           const mm = term.modes.mouseTrackingMode;
@@ -222,8 +242,16 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
         }, { passive: false });
 
         el.addEventListener("touchend", (ev) => {
+          clearSelectTimer();
           if (!start) return;
           const t = (ev.changedTouches && ev.changedTouches[0]) || start.t;
+          if (mode === "select") {
+            ev.preventDefault();
+            fire("mouseup", t, { shiftKey: tracking() }); // the selection stays for copy / the menu
+            start = null;
+            mode = "none";
+            return;
+          }
           if (tracking()) {
             ev.preventDefault();
             if (mode === "tap") {
@@ -239,7 +267,8 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
         }, { passive: false });
 
         el.addEventListener("touchcancel", () => {
-          if (mode === "drag" && last) fire("mouseup", last.t);
+          clearSelectTimer();
+          if ((mode === "drag" || mode === "select") && last) fire("mouseup", last.t);
           start = null;
           mode = "none";
         });

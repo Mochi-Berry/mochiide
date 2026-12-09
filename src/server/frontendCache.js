@@ -22,6 +22,7 @@ const BUNDLE_MODULE_FILES = [
   "src/constants/ideDefaults.js",
   "src/data/extensionsCatalog.js",
   "src/services/apiClient.js",
+  "src/services/touchTiming.js",
   "src/services/hermesjs.js",
   "src/services/hermesProviders.js",
   "src/services/agentDiary.js",

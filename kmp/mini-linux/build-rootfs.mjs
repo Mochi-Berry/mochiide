@@ -323,6 +323,23 @@ for (const p of PACKAGES) world.add(p);
 fileEntry("etc/apk/world", [...world].sort().join("\n") + "\n");
 fileEntry("etc/resolv.conf", "nameserver 1.1.1.1\nnameserver 8.8.8.8\n");
 fileEntry("etc/profile.d/mochi.sh", "export LANG=C.UTF-8\nexport PS1='\\[\\e[35m\\]mochi\\[\\e[0m\\]:\\w\\$ '\n");
+// MochiBerry toolchain (static musl builds of mbjs, mbjsc, cmochi from CI): --mochiberry <dir>
+const MOCHIBERRY_DIR = arg("mochiberry", "");
+if (MOCHIBERRY_DIR) {
+  const bins = fs.readdirSync(MOCHIBERRY_DIR).filter((n) => fs.statSync(path.join(MOCHIBERRY_DIR, n)).isFile() && n !== "VERSION");
+  if (!bins.length) throw new Error(`--mochiberry ${MOCHIBERRY_DIR}: no binaries`);
+  for (const n of ["usr/local", "usr/local/bin", "usr/local/share", "usr/local/share/mochiberry"]) {
+    if (!files.has(n)) files.set(n, { name: n, type: "5", mode: 0o755, uid: 0, gid: 0, mtime: now, linkname: "", data: Buffer.alloc(0) });
+  }
+  for (const n of bins) {
+    const data = fs.readFileSync(path.join(MOCHIBERRY_DIR, n));
+    if (data.readUInt32BE(0) !== 0x7f454c46) throw new Error(`${n} is not an ELF binary`);
+    files.set(`usr/local/bin/${n}`, { name: `usr/local/bin/${n}`, type: "0", mode: 0o755, uid: 0, gid: 0, mtime: now, linkname: "", data });
+    log(`  ✓ mochiberry ${n} (${(data.length / 1024).toFixed(0)} KB)`);
+  }
+  const ver = path.join(MOCHIBERRY_DIR, "VERSION");
+  fileEntry("usr/local/share/mochiberry/VERSION", fs.existsSync(ver) ? fs.readFileSync(ver, "utf8") : bins.join(" ") + "\n");
+}
 // The ready marker means "node is installed": only then may the app skip the first-boot apk step.
 if (PACKAGES.includes("nodejs")) {
   fileEntry("etc/mochi-ide-ready", `alpine=${field("version")}\narch=${ARCH}\npackages=${PACKAGES.join(",")}\nbuilt=${new Date().toISOString()}\n`);

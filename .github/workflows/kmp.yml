@@ -103,9 +103,64 @@ jobs:
           name: MochiShared-ios-framework
           path: kmp/shared/build/bin/iosArm64/releaseFramework/
 
+  # MochiBerry for the Android Alpine rootfs: static musl aarch64 builds of mbjs + mbjsc
+  # (Mochi-Berry/libmochiberry, same recipe as its release workflow) and cmochi
+  # (Mochi-Berry/cmochicode). Built inside an aarch64 Alpine chroot (QEMU).
+  mochiberry:
+    name: MochiBerry (Alpine aarch64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: Mochi-Berry/libmochiberry
+          path: libmochiberry
+      - uses: actions/checkout@v5
+        with:
+          repository: Mochi-Berry/cmochicode
+          path: cmochicode
+      - uses: jirutka/setup-alpine@v1
+        with:
+          branch: edge
+          arch: aarch64
+          extra-repositories: |
+            http://dl-cdn.alpinelinux.org/alpine/edge/testing
+          packages: "build-base make cmake mimalloc3-dev file"
+      - name: Build mbjs + mbjsc (static)
+        shell: alpine.sh {0}
+        run: |
+          cd libmochiberry
+          cmake -B build -DMBJS_BUILD_CLI_STATIC=ON -DMBJS_BUILD_CLI_WITH_STATIC_MIMALLOC=ON .
+          cmake --build build --target mbjs_exe -j$(getconf _NPROCESSORS_ONLN)
+          cmake --build build --target mbjsc -j$(getconf _NPROCESSORS_ONLN)
+      - name: Build cmochi (static)
+        shell: alpine.sh {0}
+        run: |
+          cd cmochicode
+          make cmochi.exe CFLAGS="-std=c99 -O2 -I ccompiler -I runtime -static"
+      - name: Collect
+        shell: alpine.sh {0}
+        run: |
+          mkdir -p out
+          install -m 0755 libmochiberry/build/mbjs out/mbjs
+          install -m 0755 libmochiberry/build/mbjsc out/mbjsc
+          install -m 0755 cmochicode/cmochi.exe out/cmochi
+          strip out/* || true
+          {
+            echo "libmochiberry $(git -C libmochiberry rev-parse --short HEAD)"
+            echo "cmochicode $(git -C cmochicode rev-parse --short HEAD)"
+          } > out/VERSION
+          file out/*
+          ./out/mbjs -e 'console.log("mbjs ok", 6 * 7)'
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mochiberry-linux-aarch64
+          path: out/
+
   android:
     name: Android APK (Alpine + proot)
     runs-on: ubuntu-latest
+    needs: mochiberry
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -122,8 +177,12 @@ jobs:
         with:
           path: ~/.cache/mochi-alpine
           key: alpine-aarch64-${{ hashFiles('kmp/mini-linux/build-rootfs.mjs') }}
-      - name: Embed the Alpine minirootfs (~4 MB, verified) -> libmochirootfs.so
-        run: node kmp/mini-linux/build-rootfs.mjs --arch aarch64 --minimal --cache ~/.cache/mochi-alpine
+      - uses: actions/download-artifact@v4
+        with:
+          name: mochiberry-linux-aarch64
+          path: ~/mochiberry-bin
+      - name: Embed the Alpine minirootfs + MochiBerry (verified) -> libmochirootfs.so
+        run: node kmp/mini-linux/build-rootfs.mjs --arch aarch64 --minimal --cache ~/.cache/mochi-alpine --mochiberry ~/mochiberry-bin
       # Same debug signing key on every run, so a new APK installs over the previous one
       # (a fresh random key makes Android reject the update: INSTALL_FAILED_UPDATE_INCOMPATIBLE).
       # Optional repository secret MOCHI_DEBUG_KEYSTORE_B64 (base64 of a debug.keystore) wins;

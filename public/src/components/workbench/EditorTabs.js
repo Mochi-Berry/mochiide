@@ -1,6 +1,7 @@
 window.__MBB.define("components/workbench/EditorTabs", (require, _exports, module) => {
   const { FILE_ICON_MAP } = require("constants/ideDefaults");
   const { tabDragHub } = require("composables/useEditorGroups");
+  const { TAB_DRAG_HOLD_MS, isFingerPointer } = require("services/touchTiming");
   const { computed, defineComponent, onBeforeUnmount, ref } = window.Vue;
 
   module.exports = defineComponent({
@@ -20,6 +21,7 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
       const dropPlace = ref("before");
       const suppressNextClick = ref(false);
       let cleanupListeners = null;
+      let onGestureMenu = null; // set while a press on a tab is in progress
 
       function fileName(filePath) {
         return String(filePath || "").split("/").pop();
@@ -104,44 +106,35 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
         let dragMoved = false;
         let captured = false;
         let contextOpened = false;
+        // Mouse: drag starts as soon as it moves. Finger: hold TAB_DRAG_HOLD_MS (0.6 s) first;
+        // holding on to MENU_HOLD_MS (1.2 s) opens the tab menu (touchTiming.js dispatches it).
+        const finger = isFingerPointer(event);
 
-        const dragTimer = setTimeout(() => {
+        function armDrag() {
           dragArmed = true;
           suppressNextClick.value = true;
           draggingTab.value = tab;
           dragX.value = lastX;
           dragY.value = lastY;
           document.body.style.userSelect = "none";
-          if (navigator.vibrate) {
+          if (finger && navigator.vibrate) {
             try { navigator.vibrate(12); } catch {}
           }
-        }, 300);
+        }
 
-        const menuTimer = setTimeout(() => {
-          if (dragMoved) return;
+        const dragTimer = finger ? setTimeout(armDrag, TAB_DRAG_HOLD_MS) : 0;
+
+        // Called when the context menu opens during this press (finger hold or right-click).
+        onGestureMenu = () => {
+          if (dragMoved) return false;
           contextOpened = true;
           suppressNextClick.value = true;
-          draggingTab.value = null;
-          dropTargetKey.value = "";
-          document.body.style.userSelect = prevUserSelect;
-          if (navigator.vibrate) {
-            try { navigator.vibrate(20); } catch {}
-          }
-          const syntheticEvent = {
-            clientX: lastX,
-            clientY: lastY,
-            pageX: lastX,
-            pageY: lastY,
-            preventDefault() {},
-            stopPropagation() {}
-          };
-          emit("tab-context", { event: syntheticEvent, tab });
           finishGesture();
-        }, 1000);
+          return true;
+        };
 
         function clearTimers() {
           clearTimeout(dragTimer);
-          clearTimeout(menuTimer);
         }
 
         function finishGesture() {
@@ -172,17 +165,20 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
           const dist = Math.hypot(lastX - startX, lastY - startY);
 
           if (!dragArmed) {
-            if (dist > 8) {
-              // Fast horizontal/vertical swipe before 0.30s -> let tab strip scroll natively
-              finishGesture();
+            if (!finger && dist > 4) {
+              armDrag(); // mouse: no hold needed
+            } else {
+              if (dist > 8) {
+                // Finger swipe before the 0.6 s hold -> let the tab strip scroll natively
+                finishGesture();
+              }
+              return;
             }
-            return;
           }
 
           if (contextOpened) return;
           if (dist > 8 && !dragMoved) {
             dragMoved = true;
-            clearTimeout(menuTimer);
             if (!captured && originEl?.setPointerCapture && pointerId != null) {
               try {
                 originEl.setPointerCapture(pointerId);
@@ -222,7 +218,7 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
         }
 
         function onCancel() {
-          // If browser fires pointercancel before 0.30s due to native horizontal scroll, cancel cleanly
+          // If browser fires pointercancel before the hold due to native horizontal scroll, cancel cleanly
           finishGesture();
         }
 
@@ -232,6 +228,7 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
         window.addEventListener("pointercancel", onCancel);
         cleanupListeners = () => {
           clearTimers();
+          onGestureMenu = null;
           originEl?.removeEventListener("touchmove", onTouchMoveGuard);
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
@@ -250,11 +247,19 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
         emit("select-file", tabKey);
       }
 
+      // Right-click (mouse, immediate) or the 1.2 s finger hold from touchTiming.js.
+      // A hold that already started dragging the tab does not open the menu.
+      function onTabContext(event, tab) {
+        if (onGestureMenu && !onGestureMenu()) return;
+        emit("tab-context", { event, tab });
+      }
+
       onBeforeUnmount(() => {
         stopDragListeners();
       });
 
       return {
+        onTabContext,
         tabsRef,
         fileName,
         iconFor,
@@ -294,7 +299,7 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
           :aria-selected="tab.key === activeFileKey"
           @pointerdown="onTabPointerDown($event, tab)"
           @click="onTabClick(tab.key)"
-          @contextmenu.prevent.stop="$emit('tab-context', { event: $event, tab })"
+          @contextmenu.prevent.stop="onTabContext($event, tab)"
         >
           <span>{{ iconFor(tab.badge) }} {{ fileName(tab.path) }}</span>
           <button
