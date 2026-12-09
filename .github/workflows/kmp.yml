@@ -34,9 +34,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, bin: mochi-ide.exe, artifact: mochi-ide-windows-x64 }
-          - { os: ubuntu-latest, bin: mochi-ide, artifact: mochi-ide-linux-x64 }
-          - { os: macos-latest, bin: mochi-ide, artifact: mochi-ide-macos-arm64 }
+          # On Windows the tool is native-image.cmd (bash does not resolve .cmd without the extension).
+          - { os: windows-latest, bin: mochi-ide.exe, ni: native-image.cmd, artifact: mochi-ide-windows-x64 }
+          - { os: ubuntu-latest, bin: mochi-ide, ni: native-image, artifact: mochi-ide-linux-x64 }
+          - { os: macos-latest, bin: mochi-ide, ni: native-image, artifact: mochi-ide-macos-arm64 }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -52,20 +53,30 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Test shared core + server, build the server jar
         run: ./gradlew --no-configuration-cache :shared:jvmTest :server:test :server:serverJar
+      - name: Report failing tests (public annotations; job logs need admin rights)
+        if: failure()
+        run: |
+          for f in $(ls server/build/test-results/test/*.xml shared/build/test-results/jvmTest/*.xml 2>/dev/null); do
+            node -e "const s=require('fs').readFileSync(process.argv[1],'utf8');const re=/<testcase name=\"([^\"]+)\"[^>]*>\s*<failure message=\"([^\"]*)\"/g;let m;while((m=re.exec(s)))console.log('::error title=Test failed: '+m[1]+'::'+m[2].replace(/&#10;|&#13;/g,' ').replace(/&quot;/g,'\"').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').slice(0,900))" "$f"
+          done
       - name: native-image
         run: |
           mkdir -p build/native
-          native-image -jar server/build/libs/mochi-ide-server.jar -o build/native/mochi-ide
+          ${{ matrix.ni }} -jar server/build/libs/mochi-ide-server.jar -o build/native/mochi-ide
           ls -la build/native
       - name: Smoke test the binary (UI, workspace, terminal)
         run: |
-          ./build/native/${{ matrix.bin }} --version
-          ./build/native/${{ matrix.bin }} --no-window --port 8097 --projects "$RUNNER_TEMP/mochi-projects" &
-          for i in $(seq 1 60); do curl -fs http://127.0.0.1:8097/api/version && break; sleep 0.5; done
-          curl -fs http://127.0.0.1:8097/ | grep -q "MochiBerry BundleIDE"
-          curl -fs http://127.0.0.1:8097/api/workspace | grep -q projectName
-          curl -fs http://127.0.0.1:8097/api/terminal/profiles | grep -q '"supported":true'
-          curl -fs -X POST -H 'content-type: application/json' -d '{"command":"echo native-ok"}' http://127.0.0.1:8097/api/terminal/exec | grep -q native-ok
+          B=./build/native/${{ matrix.bin }}
+          "$B" --version
+          "$B" --no-window --port 8097 --projects "$RUNNER_TEMP/mochi-projects" &
+          for i in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:8097/api/version && break; sleep 0.5; done
+          # capture first, then match: `curl | grep -q` trips pipefail (curl exit 23 when grep exits early)
+          check() { local out; out=$(curl -fsS "$@"); printf '%s' "$out" | grep -F "$EXPECT" > /dev/null || { echo "::error::expected '$EXPECT' from $*: ${out:0:300}"; exit 1; }; }
+          EXPECT="MochiBerry BundleIDE" check http://127.0.0.1:8097/
+          EXPECT="projectName" check http://127.0.0.1:8097/api/workspace
+          EXPECT='"supported":true' check http://127.0.0.1:8097/api/terminal/profiles
+          EXPECT="native-ok" check -X POST -H 'content-type: application/json' -d '{"command":"echo native-ok"}' http://127.0.0.1:8097/api/terminal/exec
+          EXPECT="var Vue" check "http://127.0.0.1:8097/vendor/vue.global.prod.js?v=1"
           echo "native binary OK"
       - uses: actions/upload-artifact@v4
         with:
