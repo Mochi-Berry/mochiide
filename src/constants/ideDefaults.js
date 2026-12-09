@@ -22,6 +22,7 @@ export const MOCHI_PACKAGES = [
 ];
 
 export const STARTER_KIT_OPTIONS = [
+  { value: "Zero Template (Empty)", label: "🫙 No Use Template (Kosongan)" },
   { value: "Vue + Crystallium UI", label: "🌸 Vue + Crystallium UI" },
   { value: "Pure MBJS Script", label: "🍓 Pure MBJS Script" },
   { value: "C99 + MBJS Hybrid", label: "⚙️ C99 + MBJS Hybrid" }
@@ -48,6 +49,9 @@ export const FILE_ICON_MAP = {
 };
 
 export function createStarterFiles(projectName, starterKit, setup) {
+  if (starterKit === "Zero Template (Empty)") {
+    return {};
+  }
   const mode = setup?.execMode || "JIT Fast";
   const target = setup?.targetOs || "UBerryNix";
   const packages = setup?.packages || ["berry:ui", "mochi:fs"];

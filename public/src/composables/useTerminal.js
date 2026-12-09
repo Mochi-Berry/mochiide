@@ -2,7 +2,45 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
   const { apiClient } = require("services/apiClient");
   const { executeMochiCodeCommand } = require("services/mochicodeShell");
   const { createVtScreen } = require("services/vtScreen");
-  const { computed, ref } = window.Vue;
+  const { computed, ref, watch } = window.Vue;
+
+  /*
+   * Raw PTY output fan-out (VSCode-style): the bytes coming from ConPTY go
+   * straight to the tab's xterm.js instance ("sink"). Each tab also keeps a
+   * capped raw replay buffer so a re-mounted xterm can restore the screen.
+   * vtScreen is only used as a fallback when xterm.js is unavailable.
+   */
+  const ptySinks = new Map();
+  const RAW_REPLAY_CAP = 400000;
+  const hasXterm = () => typeof window.Terminal === "function";
+
+  function ptyWrite(tab, chunk) {
+    if (!tab || !chunk) return;
+    const text = String(chunk);
+    let raw = (tab._raw || "") + text;
+    if (raw.length > RAW_REPLAY_CAP) raw = raw.slice(-RAW_REPLAY_CAP);
+    tab._raw = raw;
+    const sink = ptySinks.get(tab.id);
+    if (sink) sink.write(text);
+    if (!hasXterm() && tab._vt) tab._vt.write(text);
+  }
+
+  function ptyReset(tab) {
+    if (!tab) return;
+    tab._raw = "";
+    const sink = ptySinks.get(tab.id);
+    if (sink && sink.reset) sink.reset();
+    if (tab._vt) tab._vt.clear();
+  }
+
+  exports.ptySinks = {
+    attach(tabId, sink) {
+      ptySinks.set(tabId, sink);
+    },
+    detach(tabId, sink) {
+      if (!sink || ptySinks.get(tabId) === sink) ptySinks.delete(tabId);
+    }
+  };
 
   let nextTermNumber = 1;
   let lineSeq = 1;
@@ -72,6 +110,8 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
       ptyRows: [],
       ptyVersion: 0,
       _vt: vt,
+      _raw: "",
+      _idlePolls: 0,
       _writeQueue: "",
       _writeTimer: null,
       _writing: false,
@@ -88,11 +128,70 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
     };
   }
 
-  const isTerminalOpen = ref(true);
+  /*
+   * Terminal tabs survive a page reload (like VSCode's persistent sessions): the tab list and
+   * each tab's server session id live in sessionStorage — per browser tab / per device, so
+   * sessions never mix — and on load every tab re-attaches to its running shell and replays
+   * its recent output instead of starting a new process.
+   */
+  const TERMS_KEY = "mbbide_terminals_v1";
+
+  function loadSavedTerminals() {
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem(TERMS_KEY) || "null");
+      if (!saved || !Array.isArray(saved.tabs) || !saved.tabs.length) return null;
+      const tabs = saved.tabs.map((s) => {
+        const tab = makeTerminalTab(s.shellMode || "mbjs", s.launchOptions || null);
+        if (s.title) tab.title = s.title;
+        if (s.shellLabel) tab.shellLabel = s.shellLabel;
+        tab._attachId = s.replSessionId || null;
+        return tab;
+      });
+      const maxNum = Math.max(0, ...saved.tabs.map((s) => Number((/\((\d+)\)\s*$/.exec(s.title || "") || [])[1]) || 0));
+      if (maxNum >= nextTermNumber) nextTermNumber = maxNum + 1;
+      return { tabs, activeIndex: Math.min(Math.max(0, saved.activeIndex | 0), tabs.length - 1), isOpen: saved.isOpen !== false, height: saved.height };
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  const restoredTerminals = loadSavedTerminals();
+  const isTerminalOpen = ref(restoredTerminals ? restoredTerminals.isOpen : true);
   const isTerminalMaximized = ref(false);
-  const terminalHeight = ref(185);
-  const terminals = ref([makeTerminalTab("mbjs")]);
-  const activeTerminalId = ref(terminals.value[0].id);
+  /* Terminal height is a layout preference (like the sidebar / agent widths): kept in
+   * localStorage so it survives new tabs and browser restarts, not just same-tab reloads. */
+  const TERM_HEIGHT_KEY = "mbbide_terminal_height";
+  const storedTermHeight = (() => {
+    try { return Number(window.localStorage.getItem(TERM_HEIGHT_KEY)); } catch (_e) { return 0; }
+  })();
+  const terminalHeight = ref(
+    restoredTerminals && Number(restoredTerminals.height) > 60 ? Number(restoredTerminals.height)
+      : storedTermHeight > 60 ? storedTermHeight : 185
+  );
+  watch(terminalHeight, (h) => {
+    if (Number(h) > 60) {
+      try { window.localStorage.setItem(TERM_HEIGHT_KEY, String(Math.round(h))); } catch (_e) { /* ignore */ }
+    }
+  });
+  const terminals = ref(restoredTerminals ? restoredTerminals.tabs : [makeTerminalTab("mbjs")]);
+  const activeTerminalId = ref(terminals.value[restoredTerminals ? restoredTerminals.activeIndex : 0].id);
+
+  function persistTerminals() {
+    try {
+      const tabs = terminals.value.map((t) => ({
+        title: t.title,
+        shellMode: t.shellMode,
+        shellLabel: t.shellLabel,
+        launchOptions: t.launchOptions || null,
+        replSessionId: t.replSessionId || t._attachId || null
+      }));
+      const activeIndex = Math.max(0, terminals.value.findIndex((t) => t.id === activeTerminalId.value));
+      window.sessionStorage.setItem(TERMS_KEY, JSON.stringify({ tabs, activeIndex, isOpen: isTerminalOpen.value, height: terminalHeight.value }));
+    } catch (_e) {
+      /* storage unavailable */
+    }
+  }
+  window.addEventListener("pagehide", persistTerminals);
 
   exports.useTerminal = function useTerminal() {
     const activeTerminal = computed(
@@ -118,10 +217,68 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
       }
     }
 
+    /*
+     * Replayed output must not contain terminal *queries*: xterm would answer them again
+     * (e.g. ConPTY's startup "ESC[c" -> xterm replies "ESC[?1;2c"), and the answer would be
+     * typed into the shell as garbage. Strip DA / DSR / window-report / OSC colour queries /
+     * DECRQM / kitty-keyboard queries; everything that draws the screen is kept.
+     */
+    const REPLAY_QUERY_RE = new RegExp(
+      [
+        "\\x1b\\[[>=]?\\d*c",              // DA1 / DA2 / DA3
+        "\\x1b\\[\\??\\d*n",               // DSR / cursor position report requests
+        "\\x1b\\[\\d*(?:;\\d+)*t",         // window manipulation / size reports
+        "\\x1b\\[\\??\\d+\\$p",            // DECRQM
+        "\\x1b\\[\\?u",                    // kitty keyboard query
+        "\\x1b\\](?:4;\\d+|1[0-9]);\\?(?:\\x07|\\x1b\\\\)" // OSC colour queries
+      ].join("|"),
+      "g"
+    );
+    function stripTerminalQueries(text) {
+      return String(text || "").replace(REPLAY_QUERY_RE, "");
+    }
+
+    /** Re-attach a restored tab to its server session; start a fresh one if it is gone. */
+    async function attachSession(tab) {
+      const sessionId = tab._attachId;
+      tab._attachId = null;
+      try {
+        const res = await apiClient.attachMbjsRepl(sessionId);
+        if (res && res.ok && res.alive) {
+          tab.replSessionId = sessionId;
+          ptyReset(tab);
+          ptyWrite(tab, stripTerminalQueries(res.data || ""));
+          syncPtyView(tab);
+          tab.ptyAlive = true;
+          tab.ptyExitedCode = null;
+          schedulePtyPoll(tab, 30);
+          return;
+        }
+      } catch (_e) {
+        /* fall through to a fresh session */
+      }
+      initMbjsSession(tab, tab.launchOptions);
+    }
+
+    let terminalsWatched = false;
     function ensureInitialTerminalSession() {
       loadShellProfiles(false);
+      if (!terminalsWatched) {
+        terminalsWatched = true;
+        watch(
+          () => [
+            terminals.value.map((t) => `${t.title}|${t.shellMode}|${t.replSessionId || t._attachId || ""}`).join(","),
+            activeTerminalId.value, isTerminalOpen.value, terminalHeight.value
+          ].join("#"),
+          persistTerminals
+        );
+      }
+      for (const tab of terminals.value) {
+        if (tab.shellMode === "mochicode") continue;
+        if (tab._attachId) attachSession(tab);
+      }
       const first = terminals.value[0];
-      if (first && first.shellMode !== "mochicode" && !first.replSessionId && !first._startingPromise) {
+      if (first && first.shellMode !== "mochicode" && !first.replSessionId && !first._attachId && !first._startingPromise) {
         initMbjsSession(first, first.launchOptions);
       }
     }
@@ -154,7 +311,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
     function applyPtyOutput(tab, chunk, alive, exitCode) {
       if (!tab || !tab._vt) return;
       if (chunk) {
-        tab._vt.write(chunk);
+        ptyWrite(tab, chunk);
         syncPtyView(tab);
       }
       if (typeof alive === "boolean") {
@@ -165,7 +322,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
           tab.replSessionId = null;
           tab.ptyExitedCode = exitCode ?? 0;
           if (wasAlive) {
-            tab._vt.write(`\r\n\x1b[90m[Process exited with code ${tab.ptyExitedCode} — press Enter to restart]\x1b[0m\r\n`);
+            ptyWrite(tab, `\r\n\x1b[90m[Process exited with code ${tab.ptyExitedCode} — press Enter to restart]\x1b[0m\r\n`);
             syncPtyView(tab);
           }
         }
@@ -201,6 +358,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
             if (tab.shellMode !== "mochicode") {
               applyPtyOutput(tab, res.data, res.alive, res.exitCode);
             }
+            tab._idlePolls = res && res.data ? 0 : (tab._idlePolls || 0) + 1;
           } catch {
             /* ignore transient poll error */
           } finally {
@@ -208,7 +366,8 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
           }
         }
         if (tab.shellMode !== "mochicode" && tab.replSessionId && tab.ptyAlive) {
-          schedulePtyPoll(tab, 160);
+          const idle = tab._idlePolls || 0;
+          schedulePtyPoll(tab, idle === 0 ? 16 : idle < 10 ? 40 : idle < 40 ? 90 : 160);
         }
       }, delayMs);
     }
@@ -219,7 +378,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
       tab.launchOptions = options || null;
       stopPtyPoller(tab);
       tab._vt.resize(tab.ptyCols, tab.ptyRowsCount);
-      tab._vt.clear();
+      ptyReset(tab);
       syncPtyView(tab);
       tab.ptyAlive = false;
       tab.ptyExitedCode = null;
@@ -239,7 +398,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
           if (tab.shellMode === "mochicode") return;
           tab.replSessionId = res.sessionId || null;
           if (!res.ok) {
-            tab._vt.write(`\x1b[31m${res.error || `Failed to start ${profileLabelFor(tab.shellMode)}.`}\x1b[0m\r\n`);
+            ptyWrite(tab, `\x1b[31m${res.error || `Failed to start ${profileLabelFor(tab.shellMode)}.`}\x1b[0m\r\n`);
             syncPtyView(tab);
             return;
           }
@@ -250,9 +409,9 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          tab._vt.write(`\x1b[31m${msg}\x1b[0m\r\n`);
+          ptyWrite(tab, `\x1b[31m${msg}\x1b[0m\r\n`);
           if (/not found|404/i.test(msg)) {
-            tab._vt.write(
+            ptyWrite(tab, 
               "\x1b[90m(Port 8080 is still held by an old mbjs.exe process. Restart server with: npm start)\x1b[0m\r\n"
             );
           }
@@ -309,7 +468,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
           applyPtyOutput(tab, res.data, res.alive, res.exitCode);
         }
       } catch (err) {
-        tab._vt.write(`\r\n\x1b[31m${err instanceof Error ? err.message : String(err)}\x1b[0m\r\n`);
+        ptyWrite(tab, `\r\n\x1b[31m${err instanceof Error ? err.message : String(err)}\x1b[0m\r\n`);
         syncPtyView(tab);
       } finally {
         tab._writing = false;
@@ -495,7 +654,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
       const tab = terminals.value.find((t) => t.id === id);
       if (!tab) return;
       if (tab.shellMode !== "mochicode") {
-        tab._vt.clear();
+        ptyReset(tab);
         syncPtyView(tab);
         if (tab.shellMode === "mbjs" && tab.ptyAlive) {
           sendPtyData(tab.id, ".clear\r");
@@ -516,7 +675,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
           (result.stdout ? `${result.stdout.trimEnd()}\r\n` : "") +
           (result.stderr ? `\x1b[31m${result.stderr.trimEnd()}\x1b[0m\r\n` : "") +
           `Process exited with code ${result.exitCode} in ${result.durationMs}ms.\r\n`;
-        tab._vt.write(header + body);
+        ptyWrite(tab, header + body);
         syncPtyView(tab);
         return;
       }

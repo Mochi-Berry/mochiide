@@ -134,6 +134,13 @@ function base64ToBytes(b64) {
   return new Uint8Array(out);
 }
 
+/* mbjs std file write requires a plain ArrayBuffer, not a Uint8Array. */
+function arrayBufferOf(bytes) {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (view.byteOffset === 0 && view.byteLength === view.buffer.byteLength) return view.buffer;
+  return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
+}
+
 function ensureFolderAncestors(folderList, rawFolderPath) {
   const clean = normalizeCleanPath(rawFolderPath);
   if (!clean) return;
@@ -269,7 +276,22 @@ function fileEntry(path, lang, badge, content) {
   return { path, lang, badge, content };
 }
 
+function normalizeGitRemoteUrl(rawUrl) {
+  const clean = String(rawUrl || "").trim().replace(/["`$\\]/g, "");
+  if (!clean) return "";
+  // Support GitHub shorthand like "owner/repo"
+  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/.test(clean) && !clean.startsWith("./") && !clean.startsWith("../")) {
+    return clean.endsWith(".git") ? `https://github.com/${clean}` : `https://github.com/${clean}.git`;
+  }
+  return clean;
+}
+
 export const STARTER_KITS = {
+  "Zero Template (Empty)": () => ({
+    folders: [],
+    files: {}
+  }),
+
   "Vue + Crystallium UI": (projectName, setup) => ({
     folders: ["src", "native"],
     files: {
@@ -564,6 +586,42 @@ export function createWorkspaceStore({
     ]
   };
 
+  const STATE_FILE =
+    projectsRoot === OWNER_PROJECTS_ROOT
+      ? "E:/mochiide/ide/.mbbide-workspace.json"
+      : `${projectsRoot}/.mbbide-workspace.json`;
+
+  function saveWorkspaceState() {
+    try {
+      const payload = {
+        lastDiskWorkspaceRoot: state.diskWorkspaceRoot || "",
+        lastProjectName: state.projectName,
+        lastProjectOpen: state.projectOpen,
+        savedProjects: state.savedProjects,
+        recentHistory: state.recentHistory
+      };
+      mkdirp(STATE_FILE.slice(0, STATE_FILE.lastIndexOf("/")));
+      const f = std.open(STATE_FILE, "w");
+      if (f) {
+        f.puts(JSON.stringify(payload));
+        f.close();
+      }
+    } catch {
+      /* persistence is best-effort */
+    }
+  }
+
+  function readWorkspaceState() {
+    try {
+      const raw = std.loadFile(STATE_FILE);
+      if (!raw) return null;
+      const data = JSON.parse(String(raw));
+      return data && typeof data === "object" ? data : null;
+    } catch {
+      return null;
+    }
+  }
+
   function recordSnapshot(description) {
     const nextId = (state.history[0]?.id || 0) + 1;
     state.history.unshift({ id: nextId, title: `Snapshot #${nextId} — Just now`, description });
@@ -581,8 +639,14 @@ export function createWorkspaceStore({
     return state.recentHistory;
   }
 
-  function registerSavedProject(name, starterKit, source) {
-    const entry = { name, starterKit: starterKit || "Vue + Crystallium UI", source: source || `local://${name}`, lastOpenedAt: new Date().toISOString() };
+  function registerSavedProject(name, starterKit, source, diskPath = "") {
+    const entry = {
+      name,
+      starterKit: starterKit || "Vue + Crystallium UI",
+      source: source || `local://${name}`,
+      ...(diskPath ? { diskPath } : {}),
+      lastOpenedAt: new Date().toISOString()
+    };
     const idx = state.savedProjects.findIndex((p) => p.name === name);
     if (idx >= 0) state.savedProjects[idx] = entry;
     else state.savedProjects.unshift(entry);
@@ -603,6 +667,35 @@ export function createWorkspaceStore({
   function projectRootFor(name) {
     if (state.diskWorkspaceRoot) return state.diskWorkspaceRoot;
     return `${projectsRoot}/${safeProjectDirName(name)}`;
+  }
+
+  function activeDiskRoot() {
+    return state.diskWorkspaceRoot || `${projectsRoot}/${safeProjectDirName(state.projectName)}`;
+  }
+
+  function removeRecursive(absPath) {
+    const clean = normalizeCleanPath(absPath);
+    if (!clean) return;
+    const st = statEntry(clean);
+    if (!st.exists) return;
+    if (st.isDir) {
+      let entries = [];
+      try {
+        const res = os.readdir(clean);
+        entries = Array.isArray(res) && Array.isArray(res[0]) ? res[0] : Array.isArray(res) ? res : [];
+      } catch {
+        entries = [];
+      }
+      for (const name of entries) {
+        if (!name || name === "." || name === "..") continue;
+        removeRecursive(`${clean}/${name}`);
+      }
+    }
+    try {
+      os.remove(clean);
+    } catch {
+      /* best effort */
+    }
   }
 
   function inferFullMeta(filePath) {
@@ -702,7 +795,7 @@ export function createWorkspaceStore({
       const bytes = base64ToBytes(base64);
       const f = std.open(fullPath, "wb");
       if (f) {
-        f.write(bytes, 0, bytes.length);
+        f.write(arrayBufferOf(bytes), 0, bytes.length);
         f.close();
       }
     } else {
@@ -813,12 +906,42 @@ export function createWorkspaceStore({
   function renameFile(key, newPath) {
     const existing = state.files[key];
     const cleanPath = String(newPath || "").trim().replace(/^\/+/, "");
-    if (!existing || !cleanPath) return null;
+    if (!existing || !cleanPath || cleanPath.includes("..")) return null;
     const oldPath = existing.path;
     const { lang, badge } = inferMeta(cleanPath);
+
+    const root = activeDiskRoot();
+    const oldFull = existing.diskPath || `${root}/${normalizeCleanPath(oldPath)}`;
+    const newFull = `${root}/${cleanPath}`;
+    const st = statEntry(oldFull);
+    if (st.exists) {
+      try {
+        mkdirp(newFull.slice(0, newFull.lastIndexOf("/")));
+        if (st.isDir) {
+          /* directory disk-move is best-effort: rescan after in-memory rename */
+          loadDiskTreeIntoState(root);
+        } else {
+          const text = String(std.loadFile(oldFull) ?? "");
+          os.remove(oldFull);
+          const f = std.open(newFull, "w");
+          if (f) {
+            f.puts(text);
+            f.close();
+          }
+        }
+      } catch {
+        /* disk rename is best-effort; in-memory rename still proceeds */
+      }
+    }
+
     existing.path = cleanPath;
     existing.lang = lang;
     existing.badge = badge;
+    existing.diskPath = newFull;
+    if (cleanPath.includes("/")) {
+      const folder = cleanPath.slice(0, cleanPath.lastIndexOf("/"));
+      if (folder && !state.folders.includes(folder)) state.folders.push(folder);
+    }
     recordSnapshot(`Renamed ${oldPath} to ${cleanPath}.`);
     recordRecent("file", cleanPath);
     return { key, file: existing };
@@ -826,10 +949,43 @@ export function createWorkspaceStore({
 
   function deleteFile(key) {
     if (!state.files[key]) return false;
-    const removedPath = state.files[key].path;
+    const removed = state.files[key];
+    const root = activeDiskRoot();
+    const full = removed.diskPath || `${root}/${normalizeCleanPath(removed.path)}`;
+    if (statEntry(full).exists) {
+      try {
+        removeRecursive(full);
+      } catch {
+        /* best effort */
+      }
+    }
     delete state.files[key];
-    recordSnapshot(`Removed file ${removedPath}.`);
+    recordSnapshot(`Removed file ${removed.path}.`);
     return true;
+  }
+
+  function deletePathOnDisk(rawPath) {
+    const rel = normalizeCleanPath(rawPath);
+    if (!rel || rel.includes("..")) return null;
+    const root = activeDiskRoot();
+    const full = `${root}/${rel}`;
+    const st = statEntry(full);
+    if (!st.exists) return null;
+
+    removeRecursive(full);
+
+    const prefix = `${rel}/`;
+    for (const [key, f] of Object.entries({ ...state.files })) {
+      const fPath = normalizeCleanPath(f.path);
+      if (fPath === rel || fPath.startsWith(prefix)) {
+        delete state.files[key];
+      }
+    }
+    state.folders = state.folders.filter(
+      (folder) => normalizeCleanPath(folder) !== rel && !normalizeCleanPath(folder).startsWith(prefix)
+    );
+    recordSnapshot(`Deleted ${st.isDir ? "folder" : "file"} ${rel}.`);
+    return { ok: true, deletedPath: rel, workspace: state };
   }
 
   function applySetup(setupInput) {
@@ -856,22 +1012,56 @@ export function createWorkspaceStore({
     return state;
   }
 
-  function createProject({ projectName: rawName, starterKit }) {
+  function createProject({ projectName: rawName, starterKit, initGit = false }) {
     const safeName = String(rawName || "berry-pastel-app").trim() || "berry-pastel-app";
     const kitName = starterKit && STARTER_KITS[starterKit] ? starterKit : "Vue + Crystallium UI";
-    const kit = STARTER_KITS[kitName](safeName, state.setup);
+    // Never reuse an existing folder for "New Project": it used to inherit the
+    // previous project's files (rspack.config.js, package.json, .git, ...).
+    const baseDirName = safeProjectDirName(safeName);
+    let folderName = baseDirName;
+    let counter = 2;
+    while (statEntry(`${projectsRoot}/${folderName}`).exists) {
+      folderName = `${baseDirName}-${counter}`;
+      counter += 1;
+    }
+    const kit = STARTER_KITS[kitName](folderName, state.setup);
+    const targetRoot = `${projectsRoot}/${folderName}`;
+
+    mkdirp(targetRoot);
+    if (kitName === "Zero Template (Empty)") {
+      const existing = loadDiskTreeIntoState(targetRoot);
+      state.folders = existing.folders;
+      state.files = existing.files;
+    } else {
+      state.folders = [...kit.folders];
+      state.files = kit.files;
+    }
 
     state.projectOpen = true;
-    state.projectName = safeName;
-    state.projectSource = `local://${safeName}`;
-    state.diskWorkspaceRoot = "";
-    state.folders = [...kit.folders];
-    state.files = kit.files;
+    state.projectName = folderName;
+    state.projectSource = targetRoot;
+    state.diskWorkspaceRoot = targetRoot;
 
-    persistBundle(safeName, kit);
-    registerSavedProject(safeName, kitName, state.projectSource);
-    recordSnapshot(`Created project "${safeName}" (${kitName}).`);
-    recordRecent("project", safeName, safeName);
+    if (kitName !== "Zero Template (Empty)") {
+      persistBundle(folderName, kit);
+    }
+
+    // Ensure the project has an isolated empty git repo (or stays isolated without inheriting parent .git)
+    if (initGit && !statEntry(`${targetRoot}/.git`).exists) {
+      try {
+        let initOut = exec(`git -C "${targetRoot}" init -b main`, { mergeStderr: true });
+        if (!initOut.ok) {
+          exec(`git -C "${targetRoot}" init`, { mergeStderr: true });
+        }
+      } catch {
+        /* git optional */
+      }
+    }
+
+    registerSavedProject(folderName, kitName, targetRoot, targetRoot);
+    recordSnapshot(`Created project "${folderName}" (${kitName}).`);
+    recordRecent("project", folderName, folderName);
+    saveWorkspaceState();
     return state;
   }
 
@@ -928,6 +1118,7 @@ export function createWorkspaceStore({
 
     recordSnapshot(`Opened folder "${clean}" (${fileCount} file(s)).`);
     recordRecent("project", dirName, dirName);
+    saveWorkspaceState();
     return state;
   }
 
@@ -938,101 +1129,132 @@ export function createWorkspaceStore({
   function closeProject() {
     state.projectOpen = false;
     recordSnapshot(`Returned to Main launcher from "${state.projectName}".`);
+    saveWorkspaceState();
     return state;
   }
 
-  function cloneGitRepo({ repoUrl, branch }) {
+  function gitFailTail(out) {
+    const text = String((out && (out.stderr || out.stdout)) || "").trim();
+    return text.split(/\r?\n/).filter(Boolean).slice(-4).join("\n") || "Unknown git error";
+  }
+
+  function cloneGitRepo({ repoUrl, branch, targetDir: rawTargetDir }) {
     const cleanUrl = String(repoUrl || "").trim();
-    if (!cleanUrl) return null;
+    if (!cleanUrl) return { ok: false, error: "Repository URL is required." };
+    const safeUrl = normalizeGitRemoteUrl(cleanUrl);
+    if (!safeUrl) return { ok: false, error: "Invalid repository URL." };
+    const safeBranch = branch ? String(branch).replace(/[^A-Za-z0-9._/-]/g, "") : "";
     const repoName =
-      cleanUrl.replace(/\.git$/i, "").split(/[\\/]/).filter(Boolean).pop() || "cloned-berry-repo";
-    const reposBase = projectsRoot === OWNER_PROJECTS_ROOT ? "E:/mochiide/ide/repos" : projectsRoot;
+      safeUrl.replace(/\.git$/i, "").split(/[\\/]/).filter(Boolean).pop() || "cloned-berry-repo";
+    const isOwnerStore = projectsRoot === OWNER_PROJECTS_ROOT;
+    /* Optional parent folder for the clone (owner only; guests stay inside
+     * their isolated projects root). */
+    const customBase = isOwnerStore ? normalizeCleanPath(rawTargetDir || "") : "";
+    if (customBase && (customBase.includes("..") || /["`$]/.test(customBase))) {
+      return { ok: false, error: "Invalid target folder." };
+    }
+    const reposBase = customBase || (isOwnerStore ? "E:/mochiide/ide/repos" : projectsRoot);
     const targetDir = `${reposBase}/${safeProjectDirName(repoName)}`;
-    let cloneInfo = "Imported repository template (git binary offline or skipped)";
-    let clonedRealDisk = false;
+    const envPrefix = [
+      'set "GIT_TERMINAL_PROMPT=0"',
+      'set "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"',
+      'set "GIT_HTTP_LOW_SPEED_LIMIT=1000"',
+      'set "GIT_HTTP_LOW_SPEED_TIME=15"'
+    ].join(" && ") + " && ";
+    const stdinNul = "<nul";
+
+    let checkGit;
+    try {
+      checkGit = exec("git --version", { mergeStderr: true });
+    } catch (err) {
+      return { ok: false, error: `Git is unavailable: ${String(err && err.message ? err.message : err)}` };
+    }
+    if (!checkGit.ok) return { ok: false, error: "Git binary is not available on this system." };
 
     try {
-      const checkGit = exec("git --version", { mergeStderr: true });
-      if (checkGit.ok) {
-        mkdirp(reposBase);
-        const alreadyExists = statEntry(`${targetDir}/.git`).exists;
-        if (alreadyExists) {
-          const pullRes = exec(`git -C "${targetDir}" pull --ff-only`, { mergeStderr: true });
-          cloneInfo = pullRes.ok
-            ? `Updated existing clone in ${targetDir}`
-            : `Opened existing clone ${targetDir}`;
-          clonedRealDisk = true;
-        } else {
-          const branchFlag = branch ? `-b "${String(branch).replace(/"/g, "")}"` : "";
-          const res = exec(`git clone --depth 1 ${branchFlag} "${cleanUrl}" "${targetDir}"`, { mergeStderr: true });
-          if (res.ok && statEntry(targetDir).isDir) {
-            cloneInfo = `Cloned ${cleanUrl} into ${targetDir}`;
-            clonedRealDisk = true;
-          } else {
-            cloneInfo = `Git clone fallback (${res.stdout.trim().slice(0, 140)})`;
-          }
-        }
+      mkdirp(reposBase);
+      const alreadyExists = statEntry(`${targetDir}/.git`).exists;
+      if (alreadyExists) {
+        const pullRes = exec(`${envPrefix}git -C "${targetDir}" pull --ff-only ${stdinNul}`, { mergeStderr: true });
+        if (!pullRes.ok) return { ok: false, error: gitFailTail(pullRes) };
+        return finalizeCloneWorkspace({ state, targetDir, repoName, cleanUrl, branch: safeBranch, cloneInfo: `Updated existing clone in ${targetDir}` });
       }
-    } catch {
-      /* keep graceful fallback metadata */
+
+      const branchFlag = safeBranch ? `-b "${safeBranch}"` : "";
+      const res = exec(`${envPrefix}git clone --depth 1 ${branchFlag} "${safeUrl}" "${targetDir}" ${stdinNul}`, { mergeStderr: true });
+      if (!res.ok || !statEntry(targetDir).isDir) return { ok: false, error: gitFailTail(res) };
+      return finalizeCloneWorkspace({ state, targetDir, repoName, cleanUrl, branch: safeBranch, cloneInfo: `Cloned ${cleanUrl} into ${targetDir}` });
+    } catch (err) {
+      return { ok: false, error: `Clone failed: ${String(err && err.message ? err.message : err)}` };
     }
+  }
 
-    if (clonedRealDisk) {
-      const { folders, files } = loadDiskTreeIntoState(targetDir);
-      state.projectOpen = true;
-      state.projectName = repoName;
-      state.projectSource = cleanUrl;
-      state.diskWorkspaceRoot = targetDir;
-      state.folders = folders;
-      state.files = files;
-
-      const entry = {
-        name: repoName,
-        starterKit: "Git Repository",
-        source: cleanUrl,
-        diskPath: targetDir,
-        lastOpenedAt: new Date().toISOString()
-      };
-      const idx = state.savedProjects.findIndex((p) => p.name === repoName || p.diskPath === targetDir);
-      if (idx >= 0) state.savedProjects[idx] = entry;
-      else state.savedProjects.unshift(entry);
-
-      recordSnapshot(`Cloned Git repository "${repoName}" into ${targetDir}.`);
-      recordRecent("project", repoName, repoName);
-      return { workspace: state, cloneInfo };
-    }
-
+  function finalizeCloneWorkspace({ state, targetDir, repoName, cleanUrl, branch, cloneInfo }) {
+    const { folders, files } = loadDiskTreeIntoState(targetDir);
     state.projectOpen = true;
     state.projectName = repoName;
     state.projectSource = cleanUrl;
-    state.diskWorkspaceRoot = "";
-    state.folders = ["src"];
-    state.files = {
-      "README.md": fileEntry("README.md", "MD", "MD", `# ${repoName}\n\nRepository URL: ${cleanUrl}\nStatus: ${cloneInfo}\n`),
-      "main.js": fileEntry("src/main.js", "MBJS", "JS", `// Cloned workspace entry for ${repoName}\nconsole.log("Running ${repoName} from ${cleanUrl}");\n`),
-      "berry.json": fileEntry(
-        "berry.json",
-        "JSON",
-        "SETUP",
-        JSON.stringify(
-          {
-            name: repoName,
-            repository: cleanUrl,
-            branch: branch || "main",
-            entry: "src/main.js",
-            mode: state.setup.execMode,
-            target: state.setup.targetOs,
-            packages: state.setup.packages
-          },
-          null,
-          2
-        )
-      )
+    state.diskWorkspaceRoot = targetDir;
+    state.folders = folders;
+    state.files = files;
+
+    const entry = {
+      name: repoName,
+      starterKit: "Git Repository",
+      source: cleanUrl,
+      branch: branch || "main",
+      diskPath: targetDir,
+      lastOpenedAt: new Date().toISOString()
     };
-    registerSavedProject(repoName, "Git Repository", cleanUrl);
-    recordSnapshot(`Cloned repository "${repoName}" from ${cleanUrl}.`);
+    const idx = state.savedProjects.findIndex((p) => p.name === repoName || p.diskPath === targetDir);
+    if (idx >= 0) state.savedProjects[idx] = entry;
+    else state.savedProjects.unshift(entry);
+
+    recordSnapshot(`Cloned Git repository "${repoName}" into ${targetDir}.`);
     recordRecent("project", repoName, repoName);
-    return { workspace: state, cloneInfo };
+    saveWorkspaceState();
+    return { ok: true, workspace: state, cloneInfo };
+  }
+
+  /* Boot into an empty window (no folder open) and restore the previous
+   * session's project list + recent history, so the launcher can reopen them
+   * — like VSCode's Welcome page "Recent" list. Set MBBIDE_RESTORE_LAST=1 to
+   * auto-reopen the last folder instead. */
+  try {
+    const savedState = readWorkspaceState();
+    if (savedState) {
+      if (Array.isArray(savedState.savedProjects) && savedState.savedProjects.length) {
+        state.savedProjects = savedState.savedProjects.filter(
+          (p) => p && p.name && (!p.diskPath || statEntry(p.diskPath).isDir)
+        );
+      }
+      if (Array.isArray(savedState.recentHistory)) {
+        state.recentHistory = savedState.recentHistory;
+      }
+    }
+    const lastRoot = savedState && savedState.lastDiskWorkspaceRoot;
+    const restoreLast = String((typeof std.getenv === "function" && std.getenv("MBBIDE_RESTORE_LAST")) || "") === "1";
+    if (restoreLast && lastRoot && statEntry(lastRoot).isDir) {
+      openFolderOnDisk({ folderPath: lastRoot });
+    } else if (projectsRoot === OWNER_PROJECTS_ROOT) {
+      if (lastRoot && statEntry(lastRoot).isDir &&
+          !state.savedProjects.some((p) => p.diskPath === lastRoot)) {
+        state.savedProjects.unshift({
+          name: savedState.lastProjectName || lastRoot.split("/").pop(),
+          starterKit: "Local Folder",
+          source: lastRoot,
+          diskPath: lastRoot,
+          lastOpenedAt: new Date().toISOString()
+        });
+      }
+      state.projectOpen = false;
+      state.projectName = "";
+      state.diskWorkspaceRoot = "";
+      state.folders = [];
+      state.files = {};
+    }
+  } catch {
+    /* ignore persistence errors on boot */
   }
 
   return {
@@ -1046,6 +1268,7 @@ export function createWorkspaceStore({
     dropFilesToStorage,
     renameFile,
     deleteFile,
+    deletePathOnDisk,
     applySetup,
     createProject,
     loadProject,
@@ -1066,6 +1289,7 @@ export const createFolder = (path) => workspaceStore.createFolder(path);
 export const dropFilesToStorage = (payload) => workspaceStore.dropFilesToStorage(payload);
 export const renameFile = (key, newPath) => workspaceStore.renameFile(key, newPath);
 export const deleteFile = (key) => workspaceStore.deleteFile(key);
+export const deletePathOnDisk = (path) => workspaceStore.deletePathOnDisk(path);
 export const applySetup = (setupInput) => workspaceStore.applySetup(setupInput);
 export const createProject = (payload) => workspaceStore.createProject(payload);
 export const loadProject = (payload) => workspaceStore.loadProject(payload);

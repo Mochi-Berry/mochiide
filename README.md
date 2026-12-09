@@ -1,88 +1,235 @@
-# MochiBerry BundleIDE (MBBIDE) — Pure HVM Stack
+# MochiBerry BundleIDE (MBBIDE)
 
-![Mochi IDE](public/assets/logos/mochiide-logo-3.png)
+MBBIDE is a pastel, browser-based IDE for MochiBerry projects. This folder (`ide/`)
+contains the **frontend and the UI server**. The explorer is backed by the real
+filesystem: opening a folder shows the actual files on disk and edits are written
+back to disk.
 
-## Brand Logos (6 Variants)
+**Version: v0.0.2_alpha** (`src/version.js`, shown in the status bar and at `/api/version`).
 
-Synced on startup into `public/assets/logos/` (and root `../assets/logos/`), with Logo 1 wired as the browser favicon:
+### New in v0.0.2_alpha
 
-| Logo 1 | Logo 2 | Logo 3 | Logo 4 | Logo 5 | Logo 6 |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| <img src="./public/assets/logos/mochiide-logo-1.png" width="90" alt="Logo 1" /> | <img src="./public/assets/logos/mochiide-logo-2.png" width="90" alt="Logo 2" /> | <img src="./public/assets/logos/mochiide-logo-3.png" width="90" alt="Logo 3" /> | <img src="./public/assets/logos/mochiide-logo-4.png" width="90" alt="Logo 4" /> | <img src="./public/assets/logos/mochiide-logo-5.png" width="90" alt="Logo 5" /> | <img src="./public/assets/logos/mochiide-logo-6.png" width="90" alt="Logo 6" /> |
+- **Kotlin Multiplatform hosts** in [`kmp/`](kmp/README.md): Windows / Linux / macOS launcher,
+  Android app with an **Alpine Linux** (minirootfs, ~10 MB) terminal under **proot**, and an iOS
+  client that uses a remote host's terminal over the hotspot (iOS forbids local shells).
+- **Delete cache / flush build**: the 🧹 button in the status bar shows "Flushing build…",
+  rebuilds the server's frontend bundle and reloads. From a shell: `npm run flush`
+  (`npm run flush -- 8090`, `npm run flush:all`). Tabs left on an old build (8080 / 8090 / 9000+)
+  show "⟳ New build — reload".
+- The mbjs HTTP loop now serves connections concurrently and survives aborted requests, so a
+  refresh no longer stalls the server.
+- Hermes agent: resumes an interrupted turn after a page reload and retries dropped streams.
+- Node backend: terminal API (`/api/terminal/*`, PTY via `script`) and `MBBIDE_UI=public` to
+  serve the full workbench — used on Linux/macOS and inside Alpine on Android.
 
-Modular, maintainable Vue 3 conversion of `gemini-code-1795694315903.html` running **100% on MochiBerry (`mbjs.exe`)**, **Hono**, and **VueJS 3** — with **no Node.js, no npm, and no bundler required**:
+The project uses the **HVM stack**:
 
-- **H**ono (`src/server.js`, `src/server/honoServer.js`) — Runs directly inside `mbjs.exe`; `honoServer.js` bridges SEVM's `mochinode_net.dll` into Hono's web-standard `app.fetch`, and keeps the route code in the familiar `get/post/use` style.
-- **V**ueJS 3 (`public/`) — Modular native browser ES modules (`public/src/components/**`, `public/src/composables/**`, `public/src/services/**`) + offline Vue 3 bundle (`vue.global.prod.js`), completely in English.
-- **M**ochiBerry (`E:/bcf/mochiberry/build_manual/mbjs.exe`) — Hosts the HTTP server and executes workspace scripts via `mbjs.exe --std`.
+- **H**ono — HTTP/API layer for the Node UI server and the embedded MochiBerry server.
+- **V**ueJS 3 — component-based frontend built with Rspack.
+- **M**ochiBerry (`mbjs`) — script execution runtime and embedded host.
 
-## Project Structure
+## Features
 
-```text
-ide/
-├── package.json                          # MochiBerry manifest (mbjs -m src/server.js)
-├── src/
-│   ├── server.js                         # Hono server entry point for mbjs.exe
-│   └── server/
-│       ├── honoServer.js                 # Hono bridge + Fetch primitives for mbjs
-│       ├── routes.js                     # /api/engine/* and /api/workspace/* routes
-│       ├── mochiberryService.js          # Executes mbjs.exe for status & script runs
-│       └── workspaceService.js           # Workspace files, starter kits & snapshots
-└── public/
-    ├── index.html                        # Vue 3 SPA shell (full English)
-    ├── styles/
-    │   ├── tokens.css                    # Pastel design tokens & starry/city backdrop
-    │   └── workbench.css                 # Layout, spiral notebook, modals & 4 breakpoints
-    └── src/
-        ├── main.js                       # Vue 3 mount entry
-        ├── App.js                        # Root application shell
-        ├── constants/ideDefaults.js      # Starter kits & configuration options
-        ├── services/apiClient.js         # Fetch client for Hono endpoints
-        ├── composables/                  # useWorkspace, useMochiEngine, useMascots, useModals
-        └── components/
-            ├── layout/                   # TitleBar, ActionToolbar, ActivityBar, StatusBar
-            ├── workbench/                # NotebookSpread, ExplorerSidebar, MascotPolaroids,
-            │                             # SpiralSpine, EditorTabs, EditorBreadcrumbs, CodeEditor
-            └── modals/                   # BaseModal, MochiSetupModal, NewFileModal,
-                                          # NewProjectModal, HistoryModal, SettingsModal, RunOutputModal
-```
+- Real disk-backed workspace explorer with nested folders, expand/collapse,
+  create file/folder, rename, delete, and refresh.
+- **Load Folder** in the New Project dialog, plus an **Open Folder** toolbar button.
+- Server-side folder picker that browses the machine running the UI server.
+- Automatic save with debounce, plus explicit save with `Ctrl+S`.
+- Quick Open (`Ctrl+P`), shortcuts help (`F1`), and VS Code-style workspace keys.
+- Starter projects written to disk under `MBBIDE_PROJECTS_ROOT`.
+- MochiBerry engine status and sample execution through `mbjs`.
+- Optional hotspot/remote-workspace mode hosted by the embedded mbjs server.
 
-## Running with MochiBerry (`mbjs.exe`)
+## Requirements
 
-From `E:\mochiide\ide` (or `E:\bcf\sevm`):
+- Node.js 20+ and npm for the UI server and Rspack build.
+- Optional: MochiBerry `mbjs` binary for the Run engine.
+- The default paths are Windows-oriented and can be overridden with environment
+  variables (see [Configuration](#configuration)).
+
+## Quick Start
 
 ```sh
-E:/bcf/mochiberry/build_manual/mbjs.exe -m E:/mochiide/ide/src/server.js
+npm install
+npm run build
+npm start
 ```
 
-Then open:
+Open `http://127.0.0.1:3001`.
 
-- `http://127.0.0.1:8080`
+For development with hot reload:
 
-> **Note:** `src/server.js` loads SEVM's `fs` and `mochinode` modules from `E:/bcf/sevm`, and `honoServer.js` wraps SEVM's `net` shim (`mochinode_net.dll`). Hono itself comes from `node_modules/hono`. `vue.global.prod.js` is served locally from `E:/bcf/sevm/examples/sevm-app/public/vue.global.prod.js` (or `public/vendor/vue.global.prod.js` if placed there).
+```sh
+npm run dev
+```
 
-## HVM (Rspack) and the Hotspot Remote Workspace
+This starts the Hono UI server on `:3001` and the Rspack dev server on `:5173`.
+Open `http://127.0.0.1:5173`; `/api` is proxied to the UI server.
 
-- **SPA build (this repo)** — the root `index.html` + `src/**` Vue SFC app uses
-  **Rspack** only (`rspack.config.js`): `npm install`, then `npm run dev`
-  (Rspack dev server on `:5173`, `/api` proxied to `:3001`) or `npm run build`
-  → `dist/index.html` + `main.js` + `main.css`. Rspack is the only bundler.
-- **HVM stack** — **H**ono + **V**ueJS 3 + **M**ochiBerry. The built-in HVM
-  project template uses Vue 3 compiled by **Rspack**, output `dist/main.js` +
-  `dist/main.css` (plain ESM, no bundler runtime). New Project offers
-  `🌱 HVM (Rspack + Vue 3)` and `📦 SHVM (static bundle)`; both are written to
-  disk ready for `npm install && npm run build`. On Node, the optional dev
-  server (`server/`) runs the same Hono app through `@hono/node-server`.
-  Rspack **cannot** run on mbjs (its core is a Node-API addon). The supported
-  path is Node-hosted: `src/server/rspackService.js` + the 🧱 card in Remote
-  Explorer, or `node_modules/@rspack/cli` from the terminal. Measurement, the
-  exact engine error and the shim matrix: `docs/HVM-RSPACK.md`,
-  `mochi_modules/rspack_compat/README.md`.
-- **Hotspot Remote Workspace** — admin on `:8080`; with `MBBIDE_HOTSPOT=1` the
-  lobby is `:9000` and each device gets its own port (`:9001`, `:9002`, …,
-  skipping taken ones). Every device has its own state directory under
-  `E:/mochiide/.mbbide/hotspot/devices/<id>/`. The QR button in Remote Explorer
-  shows the reachable LAN/hotspot address.
-  State: `E:/mochiide/.mbbide/hotspot/{registry.json, owner.token, devices/}`.
-  Test: `node tests/hotspot-isolation.mjs` (two concurrent devices, port skip,
-  owner-tree hash unchanged, owner exclusivity 409).
+To run only the frontend dev server:
+
+```sh
+npm run dev:web
+```
+
+The legacy embedded UI served by `mbjs` remains available:
+
+```sh
+npm run start:mbjs
+```
+
+Open `http://127.0.0.1:8080`. That UI is served from `public/` and uses the Hono
+adapter in `src/server/`; it is separate from the SFC app in `src/` that is built
+into `dist/` and served by the Node UI server.
+
+## Opening a Real Workspace
+
+1. Start the UI server (`npm start` or `npm run dev`).
+2. Use **Open Folder** in the toolbar, or **New Project → Load Folder from Disk**.
+3. Navigate the folder picker or paste an absolute path such as
+   `E:/mochiide/projects/berry-pastel-app`.
+4. Select **Open This Folder**. The explorer now lists the real files.
+5. Use the hover actions on a tree row to rename or delete. Use the header
+   buttons to create a file/folder or refresh.
+
+On startup, the Node workspace service automatically opens the first available
+project from `MBBIDE_PROJECTS_ROOT`, preferring `berry-pastel-app`, then
+`mochiberry-app`, then any child folder containing `berry.json`.
+
+Paths typed into the picker are resolved on the **server machine**, not on the
+browser machine. The picker is intended for local or trusted remote access.
+
+## Keyboard Shortcuts
+
+| Action | Shortcut |
+| --- | --- |
+| Save active file now | `Ctrl+S` |
+| New file | `Ctrl+N` |
+| New project | `Ctrl+Shift+N` |
+| Open folder on disk | `Ctrl+O` |
+| Quick Open file | `Ctrl+P` |
+| Toggle explorer drawer | `Ctrl+B` |
+| Focus explorer | `Ctrl+Shift+E` |
+| Refresh workspace tree | `Ctrl+Shift+R` |
+| Close active tab | `Ctrl+W` |
+| Show keyboard shortcuts | `F1` |
+| Close dialog or drawer | `Esc` |
+
+`Cmd` works in place of `Ctrl` on macOS. Full details: [docs/SHORTCUTS.md](docs/SHORTCUTS.md).
+
+## Architecture
+
+```text
+Browser
+  |
+  |  http://127.0.0.1:5173 (dev)  or  :3001 (production)
+  v
+Vue 3 SFC app (src/, built to dist/)
+  |
+  |  /api/*
+  v
+Hono UI server (server/, @hono/node-server)
+  |-- workspaceService.js   real filesystem access, scanning, snapshots
+  |-- mochiberryService.js  mbjs status and process execution
+  `-- engine/workspace routes
+
+Embedded/legacy path (separate):
+mbjs.exe -> src/server.js -> Hono adapter -> public/ legacy UI + hotspot server
+```
+
+- `src/` — primary Vue 3 SFC frontend, bundled by Rspack into `dist/`.
+- `server/` — Node UI server (Hono), API routes, workspace and engine services.
+- `src/server/` — Hono adapter and routes that run inside `mbjs`.
+- `public/` — legacy native ES-module UI served by `mbjs`.
+- `tests/` — bundle and hotspot isolation checks.
+
+Rspack is a Node-API addon and cannot run inside `mbjs`; frontend builds are a
+Node-side concern. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Workspace API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/workspace` | Current workspace metadata, files, folders |
+| `PUT` | `/api/workspace/files` | Save file by `{ key, content }` |
+| `POST` | `/api/workspace/files` | Create file by `{ path }` |
+| `DELETE` | `/api/workspace/file?key=...` | Delete file or folder, including nested paths |
+| `DELETE` | `/api/workspace/files/:key` | Delete a single-segment key (legacy) |
+| `PUT` | `/api/workspace/files/rename` | Rename by `{ key, newPath }` |
+| `POST` | `/api/workspace/folders` | Create folder by `{ path }` |
+| `GET` | `/api/workspace/browse-folders?path=...` | List subfolders for the picker |
+| `POST` | `/api/workspace/open-folder` | Open a disk folder by `{ folderPath }` |
+| `GET` | `/api/workspace/read-disk-file?path=...` | Read a disk file inside the open workspace |
+| `POST` | `/api/workspace/project` | Create a starter project on disk |
+| `POST` | `/api/workspace/project/load` | Load a known/saved project |
+| `POST` | `/api/workspace/project/close` | Close the current project |
+| `POST` | `/api/workspace/setup` | Update Mochi Setup and `berry.json` |
+| `GET` | `/api/engine/status` | MochiBerry engine availability |
+| `POST` | `/api/engine/run` | Run code through `mbjs` |
+| `GET` | `/healthz` | UI server health and stack name |
+
+Full API and explorer behavior: [docs/EXPLORER.md](docs/EXPLORER.md).
+
+## Configuration
+
+| Variable | Default | Used by |
+| --- | --- | --- |
+| `HOST` | `127.0.0.1` | Node UI server bind address |
+| `PORT` | `3001` | Node UI server port |
+| `MBBIDE_PROJECTS_ROOT` | `E:/mochiide/projects` | Default picker/project root |
+| `MBJS_PATH` | First existing candidate under `E:/bcf/mochiberry` | Engine binary |
+| `RSPACK_API_TARGET` | `http://localhost:3001` | Dev-server API proxy target |
+| `RSPACK_DEV_PORT` | `5173` | Rspack dev-server port |
+| `MBBIDE_HOTSPOT` | disabled | Enables embedded hotspot mode |
+| `ADMIN_PORT` / `MBBIDE_PORT` | `8080` | Embedded mbjs UI port |
+
+The workspace service skips common heavy/generated directories while scanning:
+`.git`, `node_modules`, `dist`, `build`, `build_manual`, `.ide`, `.rspack`,
+`repos`, `__pycache__`, `target`, and `.cache`.
+
+## Tests
+
+```sh
+npm run build
+node tests/bundle-check.mjs
+node tests/hotspot-isolation.mjs
+```
+
+`bundle-check` validates the mbjs bundle and API surface. `hotspot-isolation`
+starts isolated embedded servers and verifies device ports, owner exclusivity,
+and that owner workspaces are not modified.
+
+## Security and Limits
+
+- The UI server has full filesystem access with the permissions of its process.
+  It binds to `127.0.0.1` by default. Do not expose it to an untrusted network
+  without authentication, a reverse proxy, or a private overlay such as Tailscale.
+- The folder picker lists directories on the server. Paths containing `..` are
+  rejected when opening a workspace.
+- There is no filesystem watcher yet. External changes appear after
+  `Ctrl+Shift+R` / the explorer refresh button.
+- Binary and media files are listed with metadata but are not text-editable.
+- Rename and delete currently use browser `prompt`/`confirm` dialogs.
+- The Node UI server and the embedded mbjs UI are separate processes with
+  separate in-memory project metadata. Do not edit the same workspace through
+  both at once without refreshing.
+- Optional hotspot mode and owner tokens are documented in
+  [docs/HVM-RSPACK.md](docs/HVM-RSPACK.md); keep `.ide/` private.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Explorer and folder workflow](docs/EXPLORER.md)
+- [Keyboard shortcuts](docs/SHORTCUTS.md)
+- [Android backend on Alpine Linux aarch64](docs/BACKEND-ALPINE-AARCH64.md)
+- [HVM/Rspack compatibility notes](docs/HVM-RSPACK.md)
+- [Roadmap and task list](TODO.md)
+
+## Brand Logos
+
+Logo variants live in `public/assets/logos/` and are also synced to root
+`../assets/logos/`. Logo 1 is used as the favicon.
+
+## License
+
+MIT

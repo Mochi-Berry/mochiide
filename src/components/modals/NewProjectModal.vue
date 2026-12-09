@@ -14,6 +14,9 @@
         placeholder="berry-pastel-app"
         @keydown.enter="submit"
       />
+      <p v-if="starterKit === 'Zero Template (Empty)'" class="load-folder-hint" style="margin-top:6px">
+        Project kosongan tanpa file template — cocok untuk mulai dari nol atau pull repo GitHub/Git remote.
+      </p>
     </div>
 
     <div class="setup-section">
@@ -30,6 +33,23 @@
           {{ kit.label }}
         </button>
       </div>
+    </div>
+
+    <div class="setup-section">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px">
+        <input v-model="initGit" type="checkbox" />
+        <span>Initialize clean empty Git repository (0 commit, 0 remote)</span>
+      </label>
+    </div>
+
+    <div class="load-folder-section">
+      <span class="setup-label">Already have a project?</span>
+      <p class="load-folder-hint">
+        Open an existing folder from disk and edit its real files in the explorer.
+      </p>
+      <button type="button" class="tool-pill pill-load-folder" @click="$emit('load-folder')">
+        📂 Load Folder from Disk
+      </button>
     </div>
 
     <template #footer>
@@ -52,16 +72,18 @@ const props = defineProps({
   open: { type: Boolean, default: false }
 });
 
-const emit = defineEmits(["close", "create"]);
+const emit = defineEmits(["close", "create", "load-folder"]);
 
 const projectName = ref("berry-pastel-app");
-const starterKit = ref("Vue + Crystallium UI");
+const starterKit = ref("Zero Template (Empty)");
+const initGit = ref(true);
 
 watch(
   () => props.open,
   (isOpen) => {
     if (isOpen) {
       projectName.value = "berry-pastel-app";
+      initGit.value = true;
     }
   }
 );
@@ -69,8 +91,35 @@ watch(
 function submit() {
   emit("create", {
     name: projectName.value.trim() || "berry-pastel-app",
-    starterKit: starterKit.value
+    starterKit: starterKit.value,
+    initGit: initGit.value
   });
   emit("close");
 }
 </script>
+
+<style scoped>
+.load-folder-section {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1.5px dashed var(--ink);
+  border-radius: 9px;
+  background: var(--cream-100);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.load-folder-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ink-soft);
+  line-height: 1.35;
+}
+
+.pill-load-folder {
+  margin-top: 2px;
+  align-self: flex-start;
+  background: var(--blue-100);
+}
+</style>

@@ -424,8 +424,11 @@ window.__MBB.define("components/workbench/ExplorerSidebar", (require, _exports, 
             <button type="button" class="launcher-btn primary" @click="$emit('open-modal', 'newProject')">
               ✨ New Project
             </button>
+            <button type="button" class="launcher-btn blue" @click="$emit('open-modal', 'folderPicker')">
+              📂 Open Folder…
+            </button>
             <button type="button" class="launcher-btn blue" @click="$emit('open-modal', 'loadProject')">
-              📂 Load Project
+              🗂️ Load Project
             </button>
             <button type="button" class="launcher-btn lavender" @click="$emit('open-modal', 'gitClone')">
               🔗 Git Clone URL
@@ -436,7 +439,7 @@ window.__MBB.define("components/workbench/ExplorerSidebar", (require, _exports, 
           </div>
 
           <div v-if="savedProjects.length" class="launcher-card">
-            <div class="launcher-title">🕒 Saved Projects</div>
+            <div class="launcher-title">🕒 Recent</div>
             <div class="saved-proj-list">
               <button
                 v-for="proj in savedProjects"

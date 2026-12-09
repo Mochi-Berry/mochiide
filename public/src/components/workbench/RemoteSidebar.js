@@ -1,5 +1,5 @@
 window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, module) => {
-  const { defineComponent, onMounted, ref } = window.Vue;
+  const { defineComponent, onBeforeUnmount, onMounted, ref } = window.Vue;
   const { apiClient } = require("services/apiClient");
   const QrCodeModal = require("components/modals/QrCodeModal");
   const HvmBuildModal = require("components/modals/HvmBuildModal");
@@ -39,8 +39,131 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
         sshConfigPath: "",
         sshHosts: [],
         wsl: { available: false, distros: [], error: "" },
-        docker: { available: false, containers: [], error: "" }
+        docker: { available: false, containers: [], error: "" },
+        git: { initialized: false, branch: "", remotes: [], ahead: 0, behind: 0 },
+        remoteRepos: []
       });
+
+      const gitPullUrl = ref("");
+      const gitPullBranch = ref("");
+      const gitBusy = ref(false);
+
+      async function pullGitRemoteIntoProject() {
+        const url = gitPullUrl.value.trim();
+        const hasRemotes = Array.isArray(info.value?.git?.remotes) && info.value.git.remotes.length > 0;
+        if (!url && !hasRemotes) {
+          statusNote.value = "Masukkan URL GitHub / Git Remote (mis. https://github.com/user/repo.git atau user/repo).";
+          return;
+        }
+        gitBusy.value = true;
+        statusNote.value = "";
+        try {
+          const res = await apiClient.syncScmRepo({
+            action: "pull",
+            remote: "origin",
+            url,
+            branch: gitPullBranch.value.trim()
+          });
+          if (res && res.ok === false) {
+            statusNote.value = res.error || "Git pull gagal.";
+            return;
+          }
+          statusNote.value = (res && res.output) || "Berhasil tarik dari Git remote.";
+          window.dispatchEvent(new CustomEvent("mbbide:workspace-reload", { detail: { workspace: res?.workspace || null, freshOpen: false } }));
+          await loadInfo();
+        } catch (err) {
+          statusNote.value = String(err && err.message ? err.message : "Git pull gagal.");
+        } finally {
+          gitBusy.value = false;
+        }
+      }
+
+      async function cloneGitRemoteWorkspace() {
+        const url = gitPullUrl.value.trim();
+        if (!url) {
+          statusNote.value = "Masukkan URL repo untuk di-clone.";
+          return;
+        }
+        gitBusy.value = true;
+        statusNote.value = "";
+        try {
+          const res = await apiClient.cloneGitRepository({
+            repoUrl: url,
+            branch: gitPullBranch.value.trim()
+          });
+          if (res && res.ok === false) {
+            statusNote.value = res.error || "Git clone gagal.";
+            return;
+          }
+          statusNote.value = (res && res.cloneInfo) || "Clone selesai.";
+          window.dispatchEvent(new CustomEvent("mbbide:workspace-reload", { detail: { workspace: res?.workspace || null, freshOpen: true } }));
+          await loadInfo();
+        } catch (err) {
+          statusNote.value = String(err && err.message ? err.message : "Git clone gagal.");
+        } finally {
+          gitBusy.value = false;
+        }
+      }
+
+      async function syncGitAction(action) {
+        gitBusy.value = true;
+        statusNote.value = "";
+        try {
+          const res = await apiClient.syncScmRepo({
+            action,
+            remote: "origin",
+            branch: gitPullBranch.value.trim()
+          });
+          if (res && res.ok === false) {
+            statusNote.value = res.error || `Git ${action} gagal.`;
+            return;
+          }
+          statusNote.value = (res && res.output) || `Git ${action} selesai.`;
+          if (action === "pull") {
+            window.dispatchEvent(new CustomEvent("mbbide:workspace-reload", { detail: { workspace: res?.workspace || null, freshOpen: false } }));
+          } else {
+            window.dispatchEvent(new CustomEvent("mbbide:scm-refresh"));
+          }
+          await loadInfo();
+        } catch (err) {
+          statusNote.value = String(err && err.message ? err.message : `Git ${action} gagal.`);
+        } finally {
+          gitBusy.value = false;
+        }
+      }
+
+      async function removeGitRemote(name) {
+        gitBusy.value = true;
+        statusNote.value = "";
+        try {
+          await apiClient.manageScmRemote({ action: "remove", name });
+          statusNote.value = `Remote "${name}" dihapus.`;
+          window.dispatchEvent(new CustomEvent("mbbide:scm-refresh"));
+          await loadInfo();
+        } catch (err) {
+          statusNote.value = String(err && err.message ? err.message : "Hapus remote gagal.");
+        } finally {
+          gitBusy.value = false;
+        }
+      }
+
+      async function openClonedRepo(dir) {
+        if (!dir || !dir.path) return;
+        gitBusy.value = true;
+        statusNote.value = "";
+        try {
+          const res = await apiClient.openWorkspaceFolder(dir.path);
+          if (res && res.workspace) {
+            window.dispatchEvent(new CustomEvent("mbbide:workspace-reload", { detail: { workspace: res.workspace, freshOpen: true } }));
+            statusNote.value = `Opened ${dir.name}`;
+            await loadInfo();
+          }
+        } catch (err) {
+          statusNote.value = String(err && err.message ? err.message : "Gagal membuka repo.");
+        } finally {
+          gitBusy.value = false;
+        }
+      }
 
       async function loadInfo() {
         loading.value = true;
@@ -163,9 +286,22 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
         statusNote.value = `Copied: ${cmd}`;
       }
 
+      function handleExternalRefresh() {
+        loadInfo();
+      }
+
       onMounted(() => {
         loadInfo();
         loadHotspot();
+        if (typeof window !== "undefined") {
+          window.addEventListener("mbbide:scm-refresh", handleExternalRefresh);
+        }
+      });
+
+      onBeforeUnmount(() => {
+        if (typeof window !== "undefined") {
+          window.removeEventListener("mbbide:scm-refresh", handleExternalRefresh);
+        }
       });
 
       return {
@@ -178,6 +314,14 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
         sshPort,
         statusNote,
         info,
+        gitPullUrl,
+        gitPullBranch,
+        gitBusy,
+        pullGitRemoteIntoProject,
+        cloneGitRemoteWorkspace,
+        syncGitAction,
+        removeGitRemote,
+        openClonedRepo,
         loadInfo,
         saveSshHost,
         copySshCommand,
@@ -207,12 +351,95 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
         <div class="sidebar-scroll">
           <select v-model="targetFilter" class="search-subinput">
             <option>All Providers</option>
+            <option>Git &amp; GitHub</option>
             <option>Hotspot Workspace</option>
             <option>Dev Containers</option>
             <option>SSH</option>
             <option>WSL Targets</option>
             <option>Local Host</option>
           </select>
+
+          <div
+            v-if="targetFilter === 'All Providers' || targetFilter === 'Git & GitHub'"
+            class="launcher-card"
+          >
+            <div class="scm-branch-row">
+              <div class="launcher-title">🐙 Git &amp; GitHub Remote</div>
+              <button
+                type="button"
+                class="mini-icon-btn"
+                title="Open Git · Remote Workspace Modal"
+                @click="$emit('open-modal', 'gitClone')"
+              >⇄</button>
+            </div>
+
+            <div class="meta-kv-row">
+              <span>Workspace</span>
+              <strong :title="info.workspaceRoot">{{ (info.workspaceRoot || '').split('/').pop() || 'root' }}</strong>
+            </div>
+            <div class="meta-kv-row">
+              <span>Git Status</span>
+              <strong>{{ info.git && info.git.initialized ? ('🌿 ' + (info.git.branch || 'main')) : 'kosong / uninitialized' }}</strong>
+            </div>
+
+            <div class="search-filters-area" style="margin-top:6px">
+              <input
+                v-model="gitPullUrl"
+                type="text"
+                class="search-subinput"
+                placeholder="GitHub URL / user/repo (e.g. octocat/Hello-World)"
+                @keydown.enter="pullGitRemoteIntoProject"
+              />
+              <input
+                v-model="gitPullBranch"
+                type="text"
+                class="search-subinput"
+                placeholder="Branch (optional, auto default HEAD)"
+                @keydown.enter="pullGitRemoteIntoProject"
+              />
+              <div class="search-input-row" style="gap:4px">
+                <button
+                  type="button"
+                  class="launcher-btn blue"
+                  :disabled="gitBusy"
+                  title="Tarik repo dari GitHub/Remote langsung ke project aktif"
+                  @click="pullGitRemoteIntoProject"
+                ><span>{{ gitBusy ? '⏳ Pulling…' : '↓ Pull ke Project' }}</span></button>
+                <button
+                  type="button"
+                  class="launcher-btn"
+                  :disabled="gitBusy || !gitPullUrl.trim()"
+                  title="Clone ke folder repo baru & buka"
+                  @click="cloneGitRemoteWorkspace"
+                ><span>🔗 Clone Baru</span></button>
+              </div>
+            </div>
+
+            <div v-if="info.git && info.git.initialized" style="margin-top:6px">
+              <div class="search-input-row" style="gap:4px;margin-bottom:4px">
+                <button type="button" class="mini-icon-btn" :disabled="gitBusy" @click="syncGitAction('fetch')">⇓ Fetch</button>
+                <button type="button" class="mini-icon-btn" :disabled="gitBusy" @click="syncGitAction('pull')">↓ Pull</button>
+                <button type="button" class="mini-icon-btn" :disabled="gitBusy" @click="syncGitAction('push')">↑ Push</button>
+              </div>
+              <div v-if="info.git.remotes && info.git.remotes.length">
+                <div v-for="r in info.git.remotes" :key="r.name" class="scm-remote-item">
+                  <span class="scm-remote-name">{{ r.name }}</span>
+                  <span class="scm-remote-url" :title="r.fetchUrl || r.url">{{ r.fetchUrl || r.url }}</span>
+                  <button type="button" class="scm-ghost-btn danger" title="Remove remote" @click="removeGitRemote(r.name)">✕</button>
+                </div>
+              </div>
+              <p v-else class="launcher-desc" style="margin:2px 0 0">Git kosong — belum ada remote terpasang.</p>
+            </div>
+
+            <div v-if="info.remoteRepos && info.remoteRepos.length" style="margin-top:8px">
+              <div class="search-section-title" style="margin-bottom:4px">CLONED REPOS ({{ info.remoteRepos.length }})</div>
+              <div v-for="repo in info.remoteRepos" :key="repo.path" class="scm-remote-item">
+                <span class="scm-remote-name">{{ repo.hasGit ? '🌿' : '📁' }}</span>
+                <span class="scm-remote-url" :title="repo.path">{{ repo.name }}</span>
+                <button type="button" class="mini-icon-btn" :disabled="gitBusy" @click="openClonedRepo(repo)">Open</button>
+              </div>
+            </div>
+          </div>
 
           <div
             v-if="targetFilter === 'All Providers' || targetFilter === 'Hotspot Workspace'"
@@ -372,7 +599,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
           </div>
         </div>
         <QrCodeModal :open="qrOpen" :title="qrTitle" :urls="qrUrls" :note="qrNote" @close="qrOpen = false" />
-        <HvmBuildModal :open="buildOpen" @close="buildOpen = false" />
+        <HvmBuildModal :open="buildOpen" :project-dir="info.workspaceRoot || ''" @close="buildOpen = false" />
       </aside>
     `
   });

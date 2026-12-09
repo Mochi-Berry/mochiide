@@ -1,0 +1,105 @@
+name: Mochi IDE (KMP)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Web + hermesjs tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: hermesjs agent loop tests
+        run: node tests/hermesjs/agent_test.cjs
+      - name: Node backend terminal smoke test (PTY via script)
+        run: |
+          MBBIDE_UI=public PORT=3077 node server/index.js &
+          for i in $(seq 1 40); do curl -fs http://127.0.0.1:3077/api/version && break; sleep 0.5; done
+          SID=$(curl -fs -X POST -H 'content-type: application/json' -d '{"shell":"sh"}' http://127.0.0.1:3077/api/terminal/mbjs/start | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).sessionId))")
+          curl -fs -X POST -H 'content-type: application/json' -d "{\"sessionId\":\"$SID\",\"data\":\"echo pty-\$((6*7))\n\"}" http://127.0.0.1:3077/api/terminal/mbjs/send > /dev/null
+          sleep 1
+          curl -fs -X POST -H 'content-type: application/json' -d "{\"sessionId\":\"$SID\",\"waitMs\":800}" http://127.0.0.1:3077/api/terminal/mbjs/poll | grep -q "pty-42"
+
+  desktop:
+    name: Desktop (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: kmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test shared core + build desktop launcher
+        run: ./gradlew --no-configuration-cache :shared:jvmTest :desktopApp:installDist
+      - name: Package
+        shell: bash
+        run: |
+          cd desktopApp/build/install
+          if [ "$RUNNER_OS" = "Windows" ]; then 7z a ../../../mochi-ide-desktop-${RUNNER_OS}.zip mochi-ide >/dev/null; else zip -qr ../../../mochi-ide-desktop-${RUNNER_OS}.zip mochi-ide; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mochi-ide-desktop-${{ runner.os }}
+          path: kmp/mochi-ide-desktop-*.zip
+
+  ios:
+    name: iOS framework (macOS)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: kmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build MochiShared framework + iOS simulator tests
+        run: ./gradlew --no-configuration-cache :shared:linkReleaseFrameworkIosArm64 :shared:iosSimulatorArm64Test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MochiShared-ios-framework
+          path: kmp/shared/build/bin/iosArm64/releaseFramework/
+
+  android:
+    name: Android APK (Alpine + proot)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Fetch proot (Termux packages) + bundle the IDE
+        run: bash scripts/ci/prepare-android-assets.sh
+      - name: Assemble debug APK
+        working-directory: kmp
+        run: ./gradlew --no-configuration-cache -Pmochi.android=true :androidApp:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mochi-ide-android-debug
+          path: kmp/androidApp/build/outputs/apk/debug/*.apk

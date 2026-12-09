@@ -58,6 +58,13 @@ function normalizeSlashes(p) {
   return String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
 }
 
+/* mbjs std file read/write require a plain ArrayBuffer, not a Uint8Array. */
+function arrayBufferOf(bytes) {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (view.byteOffset === 0 && view.byteLength === view.buffer.byteLength) return view.buffer;
+  return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
+}
+
 function statSafe(target) {
   try {
     const st = os.stat(normalizeSlashes(target));
@@ -90,8 +97,9 @@ function readBinaryBytes(filePath) {
     const size = Number(f.tell());
     f.seek(0, std.SEEK_SET);
     if (!Number.isFinite(size) || size <= 0 || size > 10 * 1024 * 1024) return null;
-    const buf = new Uint8Array(size);
-    const read = f.read(buf, 0, size);
+    const ab = new ArrayBuffer(size);
+    const read = f.read(ab, 0, size);
+    const buf = new Uint8Array(ab);
     return read > 0 ? buf.subarray(0, read) : null;
   } catch {
     return null;
@@ -104,7 +112,7 @@ function writeBinaryBytes(filePath, bytes) {
   const f = std.open(filePath, "wb");
   if (!f) return false;
   try {
-    f.write(bytes, 0, bytes.length);
+    f.write(arrayBufferOf(bytes), 0, bytes.length);
     return true;
   } catch {
     return false;

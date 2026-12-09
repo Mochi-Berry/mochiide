@@ -9,7 +9,8 @@ import {
   sendMbjsInput,
   startMbjsSession,
   stopMbjsSession,
-  triggerChromeZoom
+  triggerChromeZoom,
+  execBounded
 } from "./mbjsReplService.js";
 import {
   applySetup,
@@ -19,6 +20,7 @@ import {
   createFolder,
   createProject,
   deleteFile,
+  deletePathOnDisk,
   dropFilesToStorage,
   getWorkspace,
   listDirectoriesAt,
@@ -254,11 +256,11 @@ function readBinaryBytesSafe(filePath, maxBytes = 32 * 1024 * 1024) {
     if (size > maxBytes) {
       throw new Error(`Media file exceeds ${Math.round(maxBytes / (1024 * 1024))}MB limit.`);
     }
-    const buf = new Uint8Array(size);
+    const ab = new ArrayBuffer(size);
     if (size > 0) {
-      f.read(buf, 0, size);
+      f.read(ab, 0, size);
     }
-    return buf;
+    return new Uint8Array(ab);
   } finally {
     f.close();
   }
@@ -362,12 +364,12 @@ function walkWorkspaceFiles({
   return results;
 }
 
-function resolveWorkspaceMediaPath(relOrName, customRoot = "") {
+function resolveWorkspaceMediaPath(relOrName, customRoot = "", { fallbackLegacy = false } = {}) {
   const clean = String(relOrName || "").replace(/\\/g, "/").replace(/^\/+/, "");
   if (!clean || clean.includes("..")) return null;
-  const candidates = customRoot
-    ? [`${String(customRoot).replace(/\/+$/, "")}/${clean}`]
-    : [`E:/mochiide/${clean}`, `E:/mochiide/ide/${clean}`];
+  const candidates = [];
+  if (customRoot) candidates.push(`${String(customRoot).replace(/\/+$/, "")}/${clean}`);
+  if (!customRoot || fallbackLegacy) candidates.push(`E:/mochiide/${clean}`, `E:/mochiide/ide/${clean}`);
   for (const c of candidates) {
     const info = isDirEntryStat(c);
     if (info.exists && !info.isDir) {
@@ -377,9 +379,12 @@ function resolveWorkspaceMediaPath(relOrName, customRoot = "") {
   return null;
 }
 
-function scanDiskMediaFiles() {
+/* Media listing is scoped to the open workspace folder only; scanning all of
+ * E:/mochiide leaked the IDE's own assets into every project's explorer. */
+function scanDiskMediaFiles(rootDir) {
+  if (!rootDir) return [];
   return walkWorkspaceFiles({
-    rootDir: "E:/mochiide",
+    rootDir,
     maxFiles: 240,
     maxDepth: 4,
     mediaOnly: true
@@ -427,6 +432,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     start: replStart,
     send: replSend,
     poll: replPoll,
+    attach: replAttach,
     resize: replResize,
     stop: replStop
   } = ctx.repl;
@@ -438,6 +444,8 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   const startMbjsSession = (payload) => replStart(payload);
   const sendMbjsInput = (payload) => replSend(payload);
   const pollMbjsSession = (payload) => replPoll(payload);
+  const attachMbjsSession = (payload) =>
+    typeof replAttach === "function" ? replAttach(payload) : { ok: false, alive: false, data: "" };
   const resizeMbjsSession = (payload) => replResize(payload);
   const stopMbjsSession = (sessionId) => replStop(sessionId);
 
@@ -452,59 +460,181 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     return clean || "E:/mochiide";
   };
 
+  function gitQuote(value) {
+    return '"' + String(value == null ? "" : value).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+  }
+
+  function sanitizeGitPaths(paths) {
+    const list = Array.isArray(paths) ? paths : [];
+    return list
+      .map((p) => String(p || "").trim().replace(/\\/g, "/").replace(/^\/+/, ""))
+      .filter((p) => p && !p.includes(".."));
+  }
+
+  function parseStatusLine(line) {
+    const code = line.slice(0, 2);
+    const rawPath = line.slice(3).trim();
+    const x = code[0] || " ";
+    const y = code[1] || " ";
+    const untracked = x === "?" && y === "?";
+    const staged = x !== " " && x !== "?";
+    let path = rawPath;
+    let originalPath = "";
+    let renamed = false;
+    const rm = /^(.*?)\s*->\s*(.*)$/.exec(rawPath);
+    if ((x === "R" || x === "C") && rm) {
+      originalPath = rm[1].trim().replace(/\\/g, "/");
+      path = rm[2].trim().replace(/\\/g, "/");
+      renamed = true;
+    }
+    let status = "modified";
+    if (untracked) status = "untracked";
+    else if (renamed) status = "renamed";
+    else if (x === "A" || (x === " " && y === "A")) status = "added";
+    else if (x === "D" || (x === " " && y === "D")) status = "deleted";
+    else if (x === "U" || y === "U") status = "conflicted";
+    else if (x === "M" || y === "M") status = "modified";
+    return {
+      code: code.trim() || (untracked ? "??" : "M"),
+      path: path.replace(/\\/g, "/"),
+      originalPath,
+      staged,
+      untracked,
+      renamed,
+      status
+    };
+  }
+
+  function readRemotes(repoRoot) {
+    const res = exec(`git -C ${gitQuote(repoRoot)} remote -v`, { mergeStderr: true });
+    const map = new Map();
+    if (res.ok) {
+      for (const line of String(res.stdout || "").split(/\r?\n/)) {
+        const m = /^(\S+)\s+(\S+)\s+\((fetch|push)\)/.exec(line.trim());
+        if (!m) continue;
+        const existing = map.get(m[1]) || { name: m[1], url: m[2], fetchUrl: "", pushUrl: "" };
+        if (m[3] === "fetch") existing.fetchUrl = m[2];
+        else existing.pushUrl = m[2];
+        existing.url = existing.url || m[2];
+        map.set(m[1], existing);
+      }
+    }
+    return Array.from(map.values());
+  }
+
+  function readBranches(repoRoot) {
+    const res = exec(`git -C ${gitQuote(repoRoot)} branch --list --format=%(refname:short)`, { mergeStderr: true });
+    if (!res.ok) return [];
+    return String(res.stdout || "")
+      .split(/\r?\n/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+  }
+
+  function normalizeGitRemoteUrl(rawUrl) {
+    const clean = String(rawUrl || "").trim().replace(/["`$\\]/g, "");
+    if (!clean) return "";
+    if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/.test(clean) && !clean.startsWith("./") && !clean.startsWith("../")) {
+      return clean.endsWith(".git") ? `https://github.com/${clean}` : `https://github.com/${clean}.git`;
+    }
+    return clean;
+  }
+
+  function gitNetEnvPrefix() {
+    const isWin = String((typeof std.getenv === "function" && std.getenv("OS")) || "").toLowerCase().includes("windows") || os.platform === "win32";
+    if (!isWin) {
+      return 'GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15" ';
+    }
+    return [
+      'set "GIT_TERMINAL_PROMPT=0"',
+      'set "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"',
+      'set "GIT_HTTP_LOW_SPEED_LIMIT=1000"',
+      'set "GIT_HTTP_LOW_SPEED_TIME=15"'
+    ].join(" && ") + " && ";
+  }
+
+  function gitStdinNul() {
+    const isWin = String((typeof std.getenv === "function" && std.getenv("OS")) || "").toLowerCase().includes("windows") || os.platform === "win32";
+    return isWin ? "<nul" : "</dev/null";
+  }
+
   function readGitMetadata(repoRoot) {
+    const empty = {
+      initialized: false,
+      unborn: false,
+      repoRoot,
+      branch: "",
+      branches: [],
+      remotes: [],
+      changes: [],
+      staged: [],
+      unstaged: [],
+      untracked: [],
+      clean: true,
+      ahead: 0,
+      behind: 0,
+      upstream: ""
+    };
     try {
-      const check = exec(`git -C "${repoRoot}" rev-parse --is-inside-work-tree`, { mergeStderr: true });
-      if (!check.ok || !String(check.stdout || "").trim().startsWith("true")) {
-        return { initialized: false, repoRoot, branch: "", branches: [], remotes: [], changes: [], clean: true };
+      const check = exec(`git -C ${gitQuote(repoRoot)} rev-parse --show-toplevel`, { mergeStderr: true });
+      if (!check.ok) {
+        return { ...empty };
       }
-      const st = exec(`git -C "${repoRoot}" status --porcelain=v1 -b`, { mergeStderr: true });
+      const cleanRoot = String(repoRoot || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+      const topLevel = String(check.stdout || "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+      if (!topLevel) return { ...empty };
+      const ownGit = isDirEntryStat(`${cleanRoot}/.git`);
+      // Never inherit parent monorepo .git inside isolated project folders when the folder has no .git of its own
+      if (!ownGit.exists && topLevel !== cleanRoot && (cleanRoot.includes("/projects/") || (topLevel === "e:/mochiide" && cleanRoot !== "e:/mochiide" && cleanRoot !== "e:/mochiide/ide"))) {
+        return { ...empty };
+      }
+
+      const st = exec(`git -C ${gitQuote(repoRoot)} status --porcelain=v1 -b -unormal`, { mergeStderr: true });
       const lines = String(st.stdout || "").split(/\r?\n/).filter(Boolean);
-      const branchLine = lines[0] && lines[0].startsWith("##") ? lines[0].replace(/^##\s*/, "") : "main";
-      const changes = lines
-        .filter((line) => !line.startsWith("##"))
-        .map((line) => ({
-          code: line.slice(0, 2).trim() || "M",
-          path: line.slice(3).trim()
-        }));
-
-      const remRes = exec(`git -C "${repoRoot}" remote -v`, { mergeStderr: true });
-      const remotesMap = new Map();
-      if (remRes.ok) {
-        for (const rLine of String(remRes.stdout || "").split(/\r?\n/)) {
-          const m = /^(\S+)\s+(\S+)\s+\((\w+)\)/.exec(rLine.trim());
-          if (m && !remotesMap.has(m[1])) {
-            remotesMap.set(m[1], { name: m[1], url: m[2] });
-          }
-        }
+      const branchLine = lines.find((l) => l.startsWith("##")) || "";
+      let branch = "main";
+      let upstream = "";
+      let ahead = 0;
+      let behind = 0;
+      let unborn = false;
+      const rawBranch = branchLine.replace(/^##\s*/, "").trim();
+      if (/^(No commits yet on|Initial commit on)\s+/i.test(rawBranch)) {
+        unborn = true;
       }
-
-      const brRes = exec(`git -C "${repoRoot}" branch --list`, { mergeStderr: true });
-      const branches = brRes.ok
-        ? String(brRes.stdout || "")
-            .split(/\r?\n/)
-            .map((b) => b.replace(/^\*?\s*/, "").trim())
-            .filter(Boolean)
-        : [];
-
+      const normalizedBranchLine = rawBranch.replace(/^(No commits yet on|Initial commit on)\s+/i, "");
+      const bm = /^(.*?)(?:\s*\.\.\.(\S+))?(?:\s*\[(.+)\])?$/.exec(normalizedBranchLine);
+      if (bm) {
+        branch = (bm[1] || "main").trim();
+        upstream = (bm[2] || "").trim();
+        const rest = bm[3] || "";
+        const am = /ahead (\d+)/.exec(rest);
+        const b2 = /behind (\d+)/.exec(rest);
+        ahead = am ? Number(am[1]) : 0;
+        behind = b2 ? Number(b2[1]) : 0;
+      }
+      const changes = lines.filter((l) => !l.startsWith("##")).map(parseStatusLine);
+      const staged = changes.filter((c) => c.staged && !c.untracked);
+      const unstaged = changes.filter((c) => !c.staged && !c.untracked);
+      const untracked = changes.filter((c) => c.untracked);
       return {
         initialized: true,
+        unborn,
         repoRoot,
-        branch: branchLine,
-        branches,
-        remotes: Array.from(remotesMap.values()),
+        branch,
+        branches: readBranches(repoRoot),
+        remotes: readRemotes(repoRoot),
         changes,
-        clean: changes.length === 0
+        staged,
+        unstaged,
+        untracked,
+        clean: changes.length === 0,
+        ahead,
+        behind,
+        upstream
       };
     } catch (err) {
       return {
-        initialized: false,
-        repoRoot,
-        branch: "",
-        branches: [],
-        remotes: [],
-        changes: [],
-        clean: true,
+        ...empty,
         error: String(err && err.message ? err.message : err)
       };
     }
@@ -554,15 +684,25 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     res.json(result);
   });
 
-  app.post("/api/terminal/exec", (req, res) => {
+  app.post("/api/terminal/exec", async (req, res) => {
     const body = readJsonBody(req);
     if (typeof body.command !== "string") {
       res.status(400).json({ ok: false, output: "Command must be a string." });
       return;
     }
+    const shellMode = body.shellMode || "mbjs";
+    // Shell commands: bounded, non-blocking execution (stdin closed, timeout, tree kill).
+    if (shellMode !== "mbjs" && body.command.trim()) {
+      const timeoutMs = Math.min(Math.max(Number(body.timeoutMs) || 60000, 1000), 10 * 60 * 1000);
+      const bounded = await execBounded(body.command, { cwd: body.cwd || defaultCwd(), timeoutMs });
+      if (bounded) {
+        res.json(bounded);
+        return;
+      }
+    }
     const result = runTerminalCommand({
       command: body.command,
-      shellMode: body.shellMode || "mbjs",
+      shellMode,
       cwd: body.cwd || defaultCwd()
     });
     res.json(result);
@@ -626,6 +766,12 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
         error: String(err && err.message ? err.message : err)
       });
     }
+  });
+
+  /* Re-attach a terminal tab to its running session after a page reload. */
+  app.post("/api/terminal/mbjs/attach", (req, res) => {
+    const body = readJsonBody(req);
+    res.json(attachMbjsSession({ sessionId: body.sessionId || null }));
   });
 
   app.post("/api/terminal/mbjs/poll", (req, res) => {
@@ -719,10 +865,25 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   app.delete("/api/workspace/files/:key", (req, res) => {
     const removed = deleteFile(req.params.key);
     if (!removed) {
-      res.status(400).json({ error: "Cannot delete missing file." });
+      res.status(404).json({ ok: false, error: "File not found." });
       return;
     }
     res.json({ ok: true });
+  });
+
+  app.post("/api/workspace/delete-path", (req, res) => {
+    const body = readJsonBody(req);
+    const rel = String(body.path || "").trim();
+    if (!rel) {
+      res.status(400).json({ ok: false, error: "A path is required." });
+      return;
+    }
+    const result = deletePathOnDisk(rel);
+    if (!result) {
+      res.status(404).json({ ok: false, error: `Cannot delete missing path: ${rel}` });
+      return;
+    }
+    res.json(result);
   });
 
   app.post("/api/workspace/setup", (req, res) => {
@@ -732,7 +893,11 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
 
   app.post("/api/workspace/project", (req, res) => {
     const body = readJsonBody(req);
-    res.json(createProject(body));
+    const workspace = createProject(body);
+    res.json({
+      ...workspace,
+      scm: readGitMetadata(getActiveGitRoot())
+    });
   });
 
   app.post("/api/workspace/project/load", (req, res) => {
@@ -787,8 +952,8 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   app.post("/api/workspace/clone", (req, res) => {
     const body = readJsonBody(req);
     const result = cloneGitRepo(body);
-    if (!result) {
-      res.status(400).json({ error: "A valid repository URL is required." });
+    if (!result || result.ok === false) {
+      res.status(400).json({ ok: false, error: (result && result.error) || "A valid repository URL is required." });
       return;
     }
     res.json(result);
@@ -806,8 +971,16 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   app.post("/api/scm/init", (_req, res) => {
     try {
       const repoRoot = getActiveGitRoot();
-      const out = exec(`git -C "${repoRoot}" init`, { mergeStderr: true });
-      res.json({ ok: out.ok, repoRoot, output: String(out.stdout || "").trim() });
+      let out = exec(`git -C ${gitQuote(repoRoot)} init -b main`, { mergeStderr: true });
+      if (!out.ok) {
+        out = exec(`git -C ${gitQuote(repoRoot)} init`, { mergeStderr: true });
+      }
+      res.json({
+        ok: out.ok,
+        repoRoot,
+        output: String(out.stdout || "").trim() || `Initialized git in ${repoRoot}`,
+        scm: readGitMetadata(repoRoot)
+      });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
     }
@@ -821,18 +994,160 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
       return;
     }
     const safeMsg = rawMsg.replace(/["`$\\]/g, "'");
+    const commitAll = Boolean(body.all);
     const repoRoot = getActiveGitRoot();
     try {
-      const addOut = exec(`git -C "${repoRoot}" add -A`, { mergeStderr: true });
-      if (!addOut.ok) {
-        res.status(500).json({ ok: false, error: String(addOut.stdout || "git add failed") });
+      const meta = readGitMetadata(repoRoot);
+      if (!meta.initialized) {
+        res.status(400).json({ ok: false, error: "No git repository in the active workspace." });
         return;
       }
-      const commitOut = exec(`git -C "${repoRoot}" commit -m "${safeMsg}"`, { mergeStderr: true });
+      if (commitAll) {
+        const addOut = exec(`git -C ${gitQuote(repoRoot)} add -A`, { mergeStderr: true });
+        if (!addOut.ok) {
+          res.status(500).json({ ok: false, error: String(addOut.stderr || addOut.stdout || "git add failed") });
+          return;
+        }
+      } else if (!meta.staged.length) {
+        res.status(400).json({
+          ok: false,
+          error: "Nothing staged. Stage changes first or use Commit All."
+        });
+        return;
+      }
+      const commitOut = exec(`git -C ${gitQuote(repoRoot)} commit -m ${gitQuote(safeMsg)}`, { mergeStderr: true });
       res.json({
         ok: commitOut.ok,
         repoRoot,
-        output: String(commitOut.stdout || "").trim()
+        output: String(commitOut.stdout || commitOut.stderr || "").trim(),
+        scm: readGitMetadata(repoRoot)
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  app.post("/api/scm/stage", (req, res) => {
+    const body = readJsonBody(req);
+    const paths = sanitizeGitPaths(body.paths);
+    const repoRoot = getActiveGitRoot();
+    try {
+      const args = paths.length ? paths.map(gitQuote).join(" ") : "-A";
+      const out = exec(`git -C ${gitQuote(repoRoot)} add -- ${args}`, { mergeStderr: true });
+      res.json({ ok: out.ok, output: String(out.stdout || "").trim(), scm: readGitMetadata(repoRoot) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  app.post("/api/scm/unstage", (req, res) => {
+    const body = readJsonBody(req);
+    const paths = sanitizeGitPaths(body.paths);
+    const repoRoot = getActiveGitRoot();
+    try {
+      const cmd = paths.length
+        ? `git -C ${gitQuote(repoRoot)} restore --staged -- ${paths.map(gitQuote).join(" ")}`
+        : `git -C ${gitQuote(repoRoot)} reset`;
+      const out = exec(cmd, { mergeStderr: true });
+      res.json({ ok: out.ok, output: String(out.stdout || "").trim(), scm: readGitMetadata(repoRoot) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  app.post("/api/scm/discard", (req, res) => {
+    const body = readJsonBody(req);
+    const paths = sanitizeGitPaths(body.paths);
+    const repoRoot = getActiveGitRoot();
+    if (!paths.length) {
+      res.status(400).json({ ok: false, error: "At least one path is required." });
+      return;
+    }
+    try {
+      const out = exec(`git -C ${gitQuote(repoRoot)} checkout -- ${paths.map(gitQuote).join(" ")}`, { mergeStderr: true });
+      res.json({ ok: out.ok, output: String(out.stdout || "").trim(), scm: readGitMetadata(repoRoot) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  app.get("/api/scm/diff", (req, res) => {
+    const staged = req.query?.staged === "1" || req.query?.staged === "true";
+    const filePath = String(req.query?.path || "").trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    const repoRoot = getActiveGitRoot();
+    try {
+      let cmd = `git -C ${gitQuote(repoRoot)} diff --no-color --ignore-submodules`;
+      if (staged) cmd += " --cached";
+      if (filePath && !filePath.includes("..")) cmd += ` -- ${gitQuote(filePath)}`;
+      const out = exec(cmd, { mergeStderr: true });
+      let diff = String(out.stdout || "").replace(/\r\n/g, "\n");
+      /* Untracked files have no index entry, so plain `git diff` is empty.
+       * Diff them against the null device to show the whole file as added. */
+      if (!staged && filePath && !filePath.includes("..") && !/^@@|\n@@/.test(diff)) {
+        const st = exec(`git -C ${gitQuote(repoRoot)} status --porcelain -- ${gitQuote(filePath)}`, { mergeStderr: true });
+        if (/^\?\?/m.test(String(st.stdout || ""))) {
+          const osName = String((typeof std.getenv === "function" && std.getenv("OS")) || "").toLowerCase();
+          const nul = osName.includes("windows") ? "NUL" : "/dev/null";
+          const untracked = exec(
+            `git -C ${gitQuote(repoRoot)} diff --no-color --no-index -- ${nul} ${gitQuote(filePath)}`,
+            { mergeStderr: true }
+          );
+          diff = String(untracked.stdout || "").replace(/\r\n/g, "\n");
+        }
+      }
+      res.json({ ok: true, diff });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  app.get("/api/scm/log", (req, res) => {
+    const limit = Math.min(Math.max(Number(req.query?.limit) || 20, 1), 100);
+    const repoRoot = getActiveGitRoot();
+    try {
+      const out = exec(
+        `git -C ${gitQuote(repoRoot)} log -n${limit} --pretty=format:%h%x01%an%x01%ar%x01%s`,
+        { mergeStderr: true }
+      );
+      if (!out.ok) {
+        res.json({ ok: false, commits: [], error: String(out.stderr || "").trim() });
+        return;
+      }
+      const commits = String(out.stdout || "")
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => {
+          const [hash, author, date, subject] = line.split("\u0001");
+          return { hash, author, date, subject };
+        });
+      res.json({ ok: true, commits });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  app.post("/api/scm/branch", (req, res) => {
+    const body = readJsonBody(req);
+    const action = String(body.action || "create").toLowerCase();
+    const name = String(body.name || "").trim().replace(/[^A-Za-z0-9._/-]/g, "");
+    const force = Boolean(body.force);
+    const checkout = body.checkout !== false;
+    const repoRoot = getActiveGitRoot();
+    if (!name || name.includes("..")) {
+      res.status(400).json({ ok: false, error: "Branch name is required." });
+      return;
+    }
+    try {
+      let cmd = "";
+      if (action === "delete") cmd = `git -C ${gitQuote(repoRoot)} branch ${force ? "-D" : "-d"} ${gitQuote(name)}`;
+      else if (action === "checkout") cmd = `git -C ${gitQuote(repoRoot)} checkout ${gitQuote(name)}`;
+      else cmd = `git -C ${gitQuote(repoRoot)} checkout ${checkout ? "-b" : ""} ${gitQuote(name)}`.replace("checkout  ", "checkout ");
+      const out = exec(cmd, { mergeStderr: true });
+      res.json({
+        ok: out.ok,
+        action,
+        output: String(out.stdout || out.stderr || "").trim() || `${action} ${name}`,
+        scm: readGitMetadata(repoRoot)
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -843,36 +1158,49 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     const body = readJsonBody(req);
     const action = String(body.action || "add").toLowerCase();
     const remoteName = String(body.name || "origin").trim().replace(/[^A-Za-z0-9._-]/g, "");
-    const remoteUrl = String(body.url || "").trim().replace(/["`$\\]/g, "");
+    const remoteUrl = normalizeGitRemoteUrl(body.url || "");
     const repoRoot = getActiveGitRoot();
     if (!remoteName) {
       res.status(400).json({ ok: false, error: "Remote name is required." });
       return;
     }
     try {
+      const curMeta = readGitMetadata(repoRoot);
+      if (!curMeta.initialized && action !== "remove") {
+        let initOut = exec(`git -C ${gitQuote(repoRoot)} init -b main`, { mergeStderr: true });
+        if (!initOut.ok) exec(`git -C ${gitQuote(repoRoot)} init`, { mergeStderr: true });
+      }
       let cmd = "";
       if (action === "remove") {
-        cmd = `git -C "${repoRoot}" remote remove "${remoteName}"`;
+        cmd = `git -C ${gitQuote(repoRoot)} remote remove ${gitQuote(remoteName)}`;
       } else if (action === "set-url") {
         if (!remoteUrl) {
           res.status(400).json({ ok: false, error: "Remote URL is required." });
           return;
         }
-        cmd = `git -C "${repoRoot}" remote set-url "${remoteName}" "${remoteUrl}"`;
+        cmd = `git -C ${gitQuote(repoRoot)} remote set-url ${gitQuote(remoteName)} ${gitQuote(remoteUrl)}`;
       } else {
         if (!remoteUrl) {
           res.status(400).json({ ok: false, error: "Remote URL is required." });
           return;
         }
-        const check = exec(`git -C "${repoRoot}" remote get-url "${remoteName}"`, { mergeStderr: true });
+        const check = exec(`git -C ${gitQuote(repoRoot)} remote get-url ${gitQuote(remoteName)}`, { mergeStderr: true });
         cmd = check.ok
-          ? `git -C "${repoRoot}" remote set-url "${remoteName}" "${remoteUrl}"`
-          : `git -C "${repoRoot}" remote add "${remoteName}" "${remoteUrl}"`;
+          ? `git -C ${gitQuote(repoRoot)} remote set-url ${gitQuote(remoteName)} ${gitQuote(remoteUrl)}`
+          : `git -C ${gitQuote(repoRoot)} remote add ${gitQuote(remoteName)} ${gitQuote(remoteUrl)}`;
       }
       const out = exec(cmd, { mergeStderr: true });
+      if (!out.ok) {
+        res.status(400).json({
+          ok: false,
+          error: String(out.stderr || out.stdout || `${action} remote failed`).trim(),
+          scm: readGitMetadata(repoRoot)
+        });
+        return;
+      }
       res.json({
-        ok: out.ok,
-        output: String(out.stdout || "").trim() || `${action} ${remoteName}`,
+        ok: true,
+        output: String(out.stdout || "").trim() || `${action} ${remoteName} (${remoteUrl})`,
         scm: readGitMetadata(repoRoot)
       });
     } catch (err) {
@@ -883,22 +1211,171 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   app.post("/api/scm/sync", (req, res) => {
     const body = readJsonBody(req);
     const action = String(body.action || "fetch").toLowerCase();
-    const remote = String(body.remote || "origin").trim().replace(/[^A-Za-z0-9._-]/g, "");
+    const remote = String(body.remote || "origin").trim().replace(/[^A-Za-z0-9._-]/g, "") || "origin";
     const branch = String(body.branch || "").trim().replace(/[^A-Za-z0-9._/-]/g, "");
+    const rawUrl = normalizeGitRemoteUrl(body.url || "");
     const repoRoot = getActiveGitRoot();
-    try {
-      let cmd = `git -C "${repoRoot}" fetch --all --prune`;
-      if (action === "pull") {
-        cmd = branch ? `git -C "${repoRoot}" pull "${remote}" "${branch}"` : `git -C "${repoRoot}" pull`;
-      } else if (action === "push") {
-        cmd = branch ? `git -C "${repoRoot}" push -u "${remote}" "${branch}"` : `git -C "${repoRoot}" push`;
+    const envPrefix = gitNetEnvPrefix();
+    const stdinNul = gitStdinNul();
+
+    function detectRemoteDefaultBranch() {
+      const sym = exec(`${envPrefix}git -C ${gitQuote(repoRoot)} ls-remote --symref ${gitQuote(remote)} HEAD ${stdinNul}`, { mergeStderr: true });
+      if (sym.ok) {
+        const m = /ref:\s*refs\/heads\/(\S+)\s+HEAD/.exec(String(sym.stdout || ""));
+        if (m && m[1]) return m[1];
       }
-      const out = exec(cmd, { mergeStderr: true });
+      const refsRes = exec(`git -C ${gitQuote(repoRoot)} for-each-ref --format=%(refname:short) refs/remotes/${remote}`, { mergeStderr: true });
+      if (refsRes.ok) {
+        const candidates = String(refsRes.stdout || "")
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter((s) => s && !s.endsWith("/HEAD"))
+          .map((s) => s.replace(new RegExp(`^${remote}/`), ""));
+        if (candidates.includes("main")) return "main";
+        if (candidates.includes("master")) return "master";
+        if (candidates.length) return candidates[0];
+      }
+      return "";
+    }
+
+    try {
+      let meta = readGitMetadata(repoRoot);
+      if (rawUrl) {
+        if (!meta.initialized) {
+          let initOut = exec(`git -C ${gitQuote(repoRoot)} init -b ${gitQuote(branch || "main")}`, { mergeStderr: true });
+          if (!initOut.ok) exec(`git -C ${gitQuote(repoRoot)} init`, { mergeStderr: true });
+        }
+        const checkRemote = exec(`git -C ${gitQuote(repoRoot)} remote get-url ${gitQuote(remote)}`, { mergeStderr: true });
+        const remoteCmd = checkRemote.ok
+          ? `git -C ${gitQuote(repoRoot)} remote set-url ${gitQuote(remote)} ${gitQuote(rawUrl)}`
+          : `git -C ${gitQuote(repoRoot)} remote add ${gitQuote(remote)} ${gitQuote(rawUrl)}`;
+        const setRemoteOut = exec(remoteCmd, { mergeStderr: true });
+        if (!setRemoteOut.ok) {
+          res.status(400).json({ ok: false, error: String(setRemoteOut.stderr || setRemoteOut.stdout || "Failed to configure remote").trim() });
+          return;
+        }
+        meta = readGitMetadata(repoRoot);
+      }
+
+      if (!meta.initialized) {
+        res.status(400).json({ ok: false, error: "Workspace has no Git repository yet. Initialize Git or enter a remote URL first." });
+        return;
+      }
+
+      if (action === "fetch") {
+        const out = exec(`${envPrefix}git -C ${gitQuote(repoRoot)} fetch --all --prune ${stdinNul}`, { mergeStderr: true });
+        if (!out.ok) {
+          res.status(400).json({ ok: false, error: String(out.stderr || out.stdout || "Git fetch failed").trim(), scm: readGitMetadata(repoRoot) });
+          return;
+        }
+        res.json({
+          ok: true,
+          action,
+          output: String(out.stdout || "").trim() || "Fetch completed.",
+          scm: readGitMetadata(repoRoot)
+        });
+        return;
+      }
+
+      if (action === "push") {
+        const targetBranch = branch || meta.branch || "main";
+        const cmd = meta.upstream && !branch
+          ? `${envPrefix}git -C ${gitQuote(repoRoot)} push ${stdinNul}`
+          : `${envPrefix}git -C ${gitQuote(repoRoot)} push -u ${gitQuote(remote)} ${gitQuote(targetBranch)} ${stdinNul}`;
+        const out = exec(cmd, { mergeStderr: true });
+        if (!out.ok) {
+          res.status(400).json({ ok: false, error: String(out.stderr || out.stdout || "Git push failed").trim(), scm: readGitMetadata(repoRoot) });
+          return;
+        }
+        res.json({
+          ok: true,
+          action,
+          output: String(out.stdout || "").trim() || `Pushed to ${remote}/${targetBranch}`,
+          scm: readGitMetadata(repoRoot)
+        });
+        return;
+      }
+
+      // action === "pull"
+      const hasRemote = exec(`git -C ${gitQuote(repoRoot)} remote get-url ${gitQuote(remote)}`, { mergeStderr: true });
+      if (!hasRemote.ok) {
+        res.status(400).json({ ok: false, error: `No '${remote}' remote configured. Enter a GitHub / Git remote URL first.` });
+        return;
+      }
+
+      const fetchOut = exec(`${envPrefix}git -C ${gitQuote(repoRoot)} fetch ${gitQuote(remote)} --prune ${stdinNul}`, { mergeStderr: true });
+      if (!fetchOut.ok) {
+        res.status(400).json({
+          ok: false,
+          error: String(fetchOut.stderr || fetchOut.stdout || "Git fetch failed").trim(),
+          scm: readGitMetadata(repoRoot)
+        });
+        return;
+      }
+
+      const headCheck = exec(`git -C ${gitQuote(repoRoot)} rev-parse --verify HEAD`, { mergeStderr: true });
+      const hasHead = Boolean(headCheck.ok);
+      const targetBranch = branch || (!hasHead || !meta.upstream ? detectRemoteDefaultBranch() || meta.branch : meta.branch);
+
+      let pullOut;
+      if (!hasHead) {
+        if (!targetBranch) {
+          res.json({
+            ok: true,
+            action,
+            output: "Connected remote, but the remote repository has no commits/branches yet.",
+            scm: readGitMetadata(repoRoot)
+          });
+          return;
+        }
+        pullOut = exec(
+          `${envPrefix}git -C ${gitQuote(repoRoot)} checkout -B ${gitQuote(targetBranch)} --track ${gitQuote(`${remote}/${targetBranch}`)} ${stdinNul}`,
+          { mergeStderr: true }
+        );
+        if (!pullOut.ok) {
+          pullOut = exec(
+            `${envPrefix}git -C ${gitQuote(repoRoot)} pull ${gitQuote(remote)} ${gitQuote(targetBranch)} ${stdinNul}`,
+            { mergeStderr: true }
+          );
+        }
+      } else if (meta.upstream && !branch && !rawUrl) {
+        pullOut = exec(`${envPrefix}git -C ${gitQuote(repoRoot)} pull ${stdinNul}`, { mergeStderr: true });
+      } else {
+        const pullBranch = targetBranch || "main";
+        pullOut = exec(
+          `${envPrefix}git -C ${gitQuote(repoRoot)} pull ${gitQuote(remote)} ${gitQuote(pullBranch)} ${stdinNul}`,
+          { mergeStderr: true }
+        );
+        if (pullOut.ok && !meta.upstream) {
+          exec(`git -C ${gitQuote(repoRoot)} branch -u ${gitQuote(`${remote}/${pullBranch}`)}`, { mergeStderr: true });
+        }
+      }
+
+      if (!pullOut.ok) {
+        res.status(400).json({
+          ok: false,
+          error: String(pullOut.stderr || pullOut.stdout || "Git pull failed").trim(),
+          scm: readGitMetadata(repoRoot)
+        });
+        return;
+      }
+
+      let refreshedWorkspace = null;
+      const curWs = getWorkspace();
+      if (curWs && curWs.diskWorkspaceRoot) {
+        try {
+          refreshedWorkspace = openFolderOnDisk({ folderPath: repoRoot });
+        } catch {
+          refreshedWorkspace = null;
+        }
+      }
+
       res.json({
-        ok: out.ok,
+        ok: true,
         action,
-        output: String(out.stdout || "").trim() || `${action} completed`,
-        scm: readGitMetadata(repoRoot)
+        output: String(pullOut.stdout || "").trim() || `Pulled ${remote}/${targetBranch || "HEAD"} successfully.`,
+        scm: readGitMetadata(repoRoot),
+        ...(refreshedWorkspace ? { workspace: refreshedWorkspace } : {})
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -1173,8 +1650,11 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
 
   app.get("/api/workspace/read-disk-file", (req, res) => {
     const rawPath = String(req.query?.path || "");
-    const guestRoot = isOwner ? "" : String(ctx.workspaceRoot || "");
-    const located = resolveWorkspaceMediaPath(rawPath, guestRoot);
+    const wsNow = getWorkspace();
+    const readRoot = isOwner
+      ? String((wsNow && wsNow.diskWorkspaceRoot) || "")
+      : String(ctx.workspaceRoot || "");
+    const located = resolveWorkspaceMediaPath(rawPath, readRoot, { fallbackLegacy: isOwner });
     if (!located) {
       res.status(404).json({ ok: false, error: `Disk file not found: ${rawPath}` });
       return;
@@ -1276,9 +1756,55 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     }
   });
 
+  /* Agent Diary: one markdown file the Hermes agent is told to read (guide + shared memory).
+   * Owner: E:/mochiide/.mbbide/diary.md; guests keep theirs inside their own workspace. */
+  const diaryPath = () => {
+    const base = isOwner ? "E:/mochiide" : String(ctx.workspaceRoot || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    return `${base}/.mbbide/diary.md`;
+  };
+
+  app.get("/api/agent/diary", (_req, res) => {
+    const p = diaryPath();
+    let content = "";
+    try {
+      content = isDirEntryStat(p).exists ? String(std.loadFile(p) || "") : "";
+    } catch {
+      content = "";
+    }
+    res.json({ ok: true, path: p, exists: Boolean(content), content });
+  });
+
+  app.put("/api/agent/diary", (req, res) => {
+    const body = readJsonBody(req);
+    if (typeof body.content !== "string") {
+      res.status(400).json({ ok: false, error: "content must be a string" });
+      return;
+    }
+    if (body.content.length > 2 * 1024 * 1024) {
+      res.status(413).json({ ok: false, error: "diary.md is limited to 2 MB" });
+      return;
+    }
+    const p = diaryPath();
+    try {
+      const dir = p.slice(0, p.lastIndexOf("/"));
+      if (!isDirEntryStat(dir).exists) os.mkdir(dir);
+      const f = std.open(p, "wb"); // binary mode: keep LF line endings exactly
+      if (!f) throw new Error(`Unable to write ${p}`);
+      f.puts(body.content);
+      f.close();
+      res.json({ ok: true, path: p, bytes: body.content.length });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
   app.get("/api/media/list", (_req, res) => {
     try {
-      res.json({ files: scanDiskMediaFiles() });
+      const ws = getWorkspace();
+      const root = ws && ws.projectOpen
+        ? String(isOwner ? ws.diskWorkspaceRoot || "" : ctx.workspaceRoot || "")
+        : "";
+      res.json({ files: scanDiskMediaFiles(root) });
     } catch (err) {
       res.status(500).json({ files: [], error: String(err && err.message ? err.message : err) });
     }
@@ -1286,7 +1812,11 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
 
   app.get("/api/media/read", (req, res) => {
     const rawPath = String(req.query?.path || "");
-    const located = resolveWorkspaceMediaPath(rawPath);
+    const ws = getWorkspace();
+    const wsRoot = isOwner
+      ? String((ws && ws.diskWorkspaceRoot) || "")
+      : String(ctx.workspaceRoot || "");
+    const located = resolveWorkspaceMediaPath(rawPath, wsRoot, { fallbackLegacy: isOwner });
     if (!located) {
       res.status(404).json({ ok: false, error: `Media file not found: ${rawPath}` });
       return;

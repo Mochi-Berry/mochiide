@@ -1,15 +1,17 @@
 window.__MBB.define("components/workbench/EditorTabs", (require, _exports, module) => {
   const { FILE_ICON_MAP } = require("constants/ideDefaults");
+  const { tabDragHub } = require("composables/useEditorGroups");
   const { computed, defineComponent, onBeforeUnmount, ref } = window.Vue;
 
   module.exports = defineComponent({
     name: "EditorTabs",
     props: {
       tabs: { type: Array, required: true },
-      activeFileKey: { type: String, default: null }
+      activeFileKey: { type: String, default: null },
+      groupId: { type: String, default: "main" }
     },
     emits: ["select-file", "close-tab", "tab-context", "reorder-tab"],
-    setup(_props, { emit }) {
+    setup(props, { emit }) {
       const tabsRef = ref(null);
       const draggingTab = ref(null);
       const dragX = ref(0);
@@ -60,7 +62,7 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
         const els = document.elementsFromPoint ? document.elementsFromPoint(clientX, clientY) : [];
         for (const el of els) {
           const tabEl = el?.closest ? el.closest(".tab-item[data-tab-key]") : null;
-          if (tabEl) {
+          if (tabEl && tabsRef.value && tabsRef.value.contains(tabEl)) {
             const key = tabEl.getAttribute("data-tab-key") || "";
             const rect = tabEl.getBoundingClientRect();
             const place = clientX >= rect.left + rect.width / 2 ? "after" : "before";
@@ -151,6 +153,7 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
           }
           draggingTab.value = null;
           dropTargetKey.value = "";
+          tabDragHub.end();
           stopDragListeners();
           if (dragArmed || contextOpened) {
             setTimeout(() => { suppressNextClick.value = false; }, 60);
@@ -193,10 +196,22 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
           const hit = detectTabTarget(lastX, lastY);
           dropTargetKey.value = hit.key;
           dropPlace.value = hit.place;
+          if (hit.key) {
+            tabDragHub.clearTarget();
+          } else if (draggingTab.value) {
+            // Outside our own strip: let the hub resolve group drop zones.
+            tabDragHub.update(lastX, lastY, {
+              key: draggingTab.value.key,
+              source: props.groupId,
+              copy: moveEvent.ctrlKey || moveEvent.metaKey
+            });
+          }
         }
 
         function onUp() {
-          if (dragArmed && !contextOpened && draggingTab.value && dropTargetKey.value && dropTargetKey.value !== draggingTab.value.key) {
+          if (dragArmed && !contextOpened && draggingTab.value && !dropTargetKey.value && tabDragHub.hasTarget()) {
+            tabDragHub.drop();
+          } else if (dragArmed && !contextOpened && draggingTab.value && dropTargetKey.value && dropTargetKey.value !== draggingTab.value.key) {
             emit("reorder-tab", {
               fromKey: draggingTab.value.key,
               toKey: dropTargetKey.value,
@@ -224,6 +239,12 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
         };
       }
 
+      const hub = tabDragHub.state;
+      function extDrop(tabKey, place) {
+        return hub.active && hub.zone === "tabs" && hub.targetGroup === props.groupId &&
+          hub.tabKey === tabKey && hub.place === place;
+      }
+
       function onTabClick(tabKey) {
         if (suppressNextClick.value) return;
         emit("select-file", tabKey);
@@ -245,7 +266,9 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
         dropPlace,
         onTabsWheel,
         onTabPointerDown,
-        onTabClick
+        onTabClick,
+        extDrop,
+        hub
       };
     },
     template: `
@@ -264,8 +287,8 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
           :class="{
             active: tab.key === activeFileKey,
             dragging: draggingTab && draggingTab.key === tab.key,
-            'drop-before': dropTargetKey === tab.key && dropPlace === 'before' && draggingTab && draggingTab.key !== tab.key,
-            'drop-after': dropTargetKey === tab.key && dropPlace === 'after' && draggingTab && draggingTab.key !== tab.key
+            'drop-before': (dropTargetKey === tab.key && dropPlace === 'before' && draggingTab && draggingTab.key !== tab.key) || extDrop(tab.key, 'before'),
+            'drop-after': (dropTargetKey === tab.key && dropPlace === 'after' && draggingTab && draggingTab.key !== tab.key) || extDrop(tab.key, 'after')
           }"
           role="tab"
           :aria-selected="tab.key === activeFileKey"
@@ -286,6 +309,7 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
           <div
             v-if="draggingTab"
             class="mbb-paper-ghost"
+            :class="{ 'copy-mode': hub.copy && hub.targetGroup }"
             :style="{ left: dragX + 'px', top: dragY + 'px' }"
             aria-hidden="true"
           >

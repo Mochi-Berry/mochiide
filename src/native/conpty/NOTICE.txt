@@ -1,0 +1,3 @@
+conpty.dll + OpenConsole.exe from NuGet package Microsoft.Windows.Console.ConPTY 1.25.261109001 (x64)
+Copyright (c) Microsoft Corporation. Licensed under the MIT License.
+Source: https://github.com/microsoft/terminal

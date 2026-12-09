@@ -12,6 +12,7 @@ const VENDOR_VUE_CANDIDATES = [
 ];
 
 const CSS_FILES = [
+  "vendor/xterm.css",
   "styles/tokens.css",
   "styles/workbench.css"
 ];
@@ -21,6 +22,9 @@ const BUNDLE_MODULE_FILES = [
   "src/constants/ideDefaults.js",
   "src/data/extensionsCatalog.js",
   "src/services/apiClient.js",
+  "src/services/hermesjs.js",
+  "src/services/hermesProviders.js",
+  "src/services/agentDiary.js",
   "src/services/vscodeThemeEngine.js",
   "src/services/mochicodeShell.js",
   "src/services/vtScreen.js",
@@ -31,6 +35,7 @@ const BUNDLE_MODULE_FILES = [
   "src/composables/useWorkspace.js",
   "src/composables/useExtensions.js",
   "src/composables/useMochiEngine.js",
+  "src/composables/useEditorGroups.js",
   "src/components/common/ContextMenu.js",
   "src/components/layout/TitleBar.js",
   "src/components/layout/ActionToolbar.js",
@@ -46,10 +51,14 @@ const BUNDLE_MODULE_FILES = [
   "src/components/workbench/ExplorerSidebar.js",
   "src/components/workbench/SearchSidebar.js",
   "src/components/workbench/ScmSidebar.js",
+  "src/components/workbench/GitDiffView.js",
+  "src/components/workbench/AgentModelMenu.js",
+  "src/components/workbench/RightPanel.js",
   "src/components/workbench/DebugSidebar.js",
   "src/components/workbench/RemoteSidebar.js",
   "src/components/workbench/ExtensionsSidebar.js",
   "src/components/workbench/EmptyEditorWelcome.js",
+  "src/components/workbench/EditorGroupPane.js",
   "src/components/workbench/NotebookSpread.js",
   "src/components/terminal/TerminalPanel.js",
   "src/components/modals/BaseModal.js",
@@ -59,6 +68,7 @@ const BUNDLE_MODULE_FILES = [
   "src/components/modals/NewProjectModal.js",
   "src/components/modals/LoadProjectModal.js",
   "src/components/modals/GitCloneModal.js",
+  "src/components/modals/FolderPickerModal.js",
   "src/components/modals/RenameModal.js",
   "src/components/modals/HistoryModal.js",
   "src/components/modals/SettingsModal.js",
@@ -84,7 +94,17 @@ function readFirst(fs, candidates) {
   return null;
 }
 
-export function createFrontendCache(fs, { faviconUrl = "/favicon.svg" } = {}) {
+/* Small, fast content hash (FNV-1a 32-bit) used as the build id of the in-memory bundle. */
+function fnv1a(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+export function createFrontendCache(fs, { faviconUrl = "/favicon.svg", version = "dev" } = {}) {
   const fileCache = new Map();
 
   function readPublic(relPath) {
@@ -104,15 +124,40 @@ export function createFrontendCache(fs, { faviconUrl = "/favicon.svg" } = {}) {
     return data;
   }
 
-  // Pre-build CSS and JS bundles once in memory at server boot
-  const cssBundle = CSS_FILES.map((f) => readPublic(f) || "").join("\n");
-  const jsBundle = BUNDLE_MODULE_FILES
-    .map((f) => readPublic(f) || "")
-    .join("\n")
-    .replace(/<\/script/gi, "<\\/script");
+  // CSS and JS bundles are built in memory at boot and rebuilt by flush() (Delete cache /
+  // npm run flush), so an updated IDE is served without restarting 8080 / 8090 / 9000+.
+  let cssBundle = "";
+  let jsBundle = "";
+  let buildId = "";
+  let builtAt = 0;
+  let buildMs = 0;
 
-  // Pre-warm Vue runtime in memory
-  readPublic("vendor/vue.global.prod.js");
+  function build() {
+    const started = Date.now();
+    cssBundle = CSS_FILES.map((f) => readPublic(f) || "").join("\n");
+    jsBundle = BUNDLE_MODULE_FILES
+      .map((f) => readPublic(f) || "")
+      .join("\n")
+      .replace(/<\/script/gi, "<\\/script");
+    readPublic("vendor/vue.global.prod.js"); // pre-warm the Vue runtime
+    buildId = fnv1a(version + "\n" + cssBundle + "\n" + jsBundle);
+    builtAt = Date.now();
+    buildMs = builtAt - started;
+  }
+  build();
+
+  /** Drop every cached file and rebuild the bundles from disk. */
+  function flush() {
+    const before = buildId;
+    const files = fileCache.size;
+    fileCache.clear();
+    build();
+    return { ok: true, version, previousBuildId: before, buildId, changed: before !== buildId, filesDropped: files, buildMs };
+  }
+
+  function buildInfo() {
+    return { version, buildId, builtAt, buildMs };
+  }
 
   function renderHtml(bootstrapPayload) {
     const safeBootstrap = JSON.stringify(bootstrapPayload || {}).replace(/</g, "\\u003c");
@@ -123,16 +168,19 @@ export function createFrontendCache(fs, { faviconUrl = "/favicon.svg" } = {}) {
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MochiBerry BundleIDE (MBBIDE)</title>
+    <title>MochiBerry BundleIDE (MBBIDE) v${version}</title>
+    <meta name="mbbide-build" content="${buildId}" />
     <link rel="icon" type="${iconType}" href="${safeFavicon}" />
     <link rel="shortcut icon" type="${iconType}" href="${safeFavicon}" />
     <style>${cssBundle}</style>
-    <script src="/vendor/vue.global.prod.js"></script>
-    <script src="/vendor/qrcode.js"></script>
+    <script src="/vendor/vue.global.prod.js?v=${buildId}"></script>
+    <script src="/vendor/qrcode.js?v=${buildId}"></script>
+    <script src="/vendor/xterm.js?v=${buildId}"></script>
+    <script src="/vendor/addon-fit.js?v=${buildId}"></script>
   </head>
   <body>
     <div id="app"></div>
-    <script>window.__MBBIDE_BOOTSTRAP__ = ${safeBootstrap};</script>
+    <script>window.__MBBIDE_BOOTSTRAP__ = ${safeBootstrap};window.__MBBIDE_BUILD__ = ${JSON.stringify({ version, buildId })};</script>
     <script>${jsBundle}</script>
   </body>
 </html>`;
@@ -140,6 +188,8 @@ export function createFrontendCache(fs, { faviconUrl = "/favicon.svg" } = {}) {
 
   return {
     readPublic,
-    renderHtml
+    renderHtml,
+    flush,
+    buildInfo
   };
 }

@@ -18,6 +18,7 @@ import { getEngineStatus } from "./server/mochiberryService.js";
 import { initMbjsReplService } from "./server/mbjsReplService.js";
 import { getWorkspace } from "./server/workspaceService.js";
 import { createFrontendCache } from "./server/frontendCache.js";
+import { MOCHI_IDE_VERSION } from "./version.js";
 import { getFaviconSvg, syncBrandLogos } from "./server/logoAssets.js";
 import { OWNER_CONTEXT } from "./server/sessionContext.js";
 import { basePortFromEnv, createRegistry, hotspotRootFromEnv } from "./server/hotspot/registry.js";
@@ -190,7 +191,8 @@ async function main() {
   const initialEngineStatus = getEngineStatus(true);
   await initMbjsReplService();
   const brandAssets = syncBrandLogos();
-  const frontend = createFrontendCache(fs, { faviconUrl: brandAssets.faviconUrl });
+  const frontend = createFrontendCache(fs, { faviconUrl: brandAssets.faviconUrl, version: MOCHI_IDE_VERSION });
+  const serverStartedAt = Date.now();
 
   /* ---------------- hotspot service ---------------- */
   const registry = createRegistry({ stateRoot: hotspotRootFromEnv(), basePort: basePortFromEnv() });
@@ -372,6 +374,22 @@ async function main() {
     });
   });
 
+  /* Version / build info: the web UI polls this to notice it is running a stale build
+   * (e.g. a tab left open on 8080 / 8090 / 9000 across an update) and offers a flush. */
+  app.get("/api/version", (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json({ ok: true, name: "Mochi IDE", ...frontend.buildInfo(), serverStartedAt });
+  });
+
+  /* Delete cache: drop the in-memory frontend cache and rebuild the bundle from disk.
+   * Shared by the owner server and every hotspot device port (same frontend object). */
+  app.post("/api/cache/flush", (_req, res) => {
+    const result = frontend.flush();
+    console.log("[mbbide] cache flushed: build " + result.previousBuildId + " -> " + result.buildId + " in " + result.buildMs + "ms");
+    res.set("Cache-Control", "no-store");
+    res.json(result);
+  });
+
   registerApiRoutes(app, OWNER_CONTEXT);
 
   app.post("/api/hotspot/owner/release", (req, res) => {
@@ -416,7 +434,7 @@ async function main() {
       res.status(404).end("vue.global.prod.js not found");
       return;
     }
-    res.set("Cache-Control", "public, max-age=86400, immutable");
+    res.set("Cache-Control", _req.query && _req.query.v ? "public, max-age=31536000, immutable" : "no-cache");
     res.end(vueJs, "application/javascript; charset=utf-8");
   });
 
@@ -427,7 +445,9 @@ async function main() {
       res.status(404).json({ error: "Not Found", path: req.path });
       return;
     }
-    res.set("Cache-Control", "public, max-age=3600");
+    // Versioned URLs (?v=<buildId>) never change; everything else revalidates so a
+    // flushed / updated build is picked up on the next load instead of up to an hour later.
+    res.set("Cache-Control", req.query && req.query.v ? "public, max-age=31536000, immutable" : "no-cache");
     res.end(data, mimeFor(reqPath));
   });
 

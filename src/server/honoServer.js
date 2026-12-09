@@ -15,6 +15,133 @@
  */
 import { Hono } from "../../node_modules/hono/dist/index.js";
 import { createServer } from "E:/bcf/sevm/node_modules/net/index.js";
+import { loadNative } from "E:/bcf/sevm/node_modules/mochinode/index.js";
+import { parseRequest, makeResponse, wantsKeepAlive } from "E:/bcf/sevm/node_modules/net/lib/http.js";
+import * as hostOs from "mbjs:os";
+
+/* Same native plugin the net shim uses, resolved now (module load runs after chdir(SEVM_ROOT)). */
+let netNative = null;
+try {
+  netNative = await loadNative("mochinode_net.dll");
+} catch {
+  netNative = null; // fall back to the shim's own serve loop
+}
+
+/*
+ * Resilient serve loop. The shim's listen() is ONE async loop over a single thread; any
+ * exception that escapes it (e.g. writing to a socket the browser already dropped on reload,
+ * or a malformed request) ends the loop silently: the port stays bound but nothing is ever
+ * accepted again, which looks like "refresh hangs forever". This copy isolates every
+ * connection in try/catch and bounds each handler, so one bad request can't stop the server.
+ */
+const HANDLER_LIMIT_MS = 120000;
+const KEEPALIVE_IDLE_MS = 2000;
+const MAX_REQ_PER_CONN = 100;
+const tick = (ms) => new Promise((r) => hostOs.setTimeout(r, ms));
+
+function takeRequest(buf) {
+  const i = buf.indexOf("\r\n\r\n");
+  if (i < 0) return null;
+  const bodyStart = i + 4;
+  const cl = /content-length:\s*(\d+)/i.exec(buf.slice(0, i));
+  const need = cl ? parseInt(cl[1], 10) : 0;
+  if (buf.length - bodyStart < need) return null;
+  return { req: parseRequest(buf.slice(0, bodyStart + need)), rest: buf.slice(bodyStart + need) };
+}
+
+function safeWrite(conn, data) {
+  try {
+    netNative.httpWrite(conn, data);
+  } catch {
+    /* client went away (reload / tab closed): nothing to deliver */
+  }
+}
+
+async function serveConnection(conn, handler) {
+  let buf = "";
+  let served = 0;
+  let deadline = Date.now() + 2500;
+  for (;;) {
+    let taken = takeRequest(buf);
+    if (!taken) {
+      const chunk = netNative.httpRead(conn, 16384);
+      if (chunk === undefined) return;
+      if (chunk === -2) {
+        if (Date.now() > deadline) return;
+        await tick(1);
+        continue;
+      }
+      buf += chunk;
+      taken = takeRequest(buf);
+      if (!taken) {
+        if (Date.now() > deadline) return;
+        continue;
+      }
+    }
+    buf = taken.rest;
+    served += 1;
+    const keepAlive = wantsKeepAlive(taken.req) && served < MAX_REQ_PER_CONN;
+    const res = makeResponse(safeWrite, conn, keepAlive);
+    let timer = null;
+    const limit = new Promise((resolve) => {
+      timer = hostOs.setTimeout(() => resolve("timeout"), HANDLER_LIMIT_MS);
+    });
+    let outcome;
+    try {
+      outcome = await Promise.race([Promise.resolve(handler(taken.req, res)).then(() => "ok"), limit]);
+    } catch (err) {
+      outcome = "error";
+      console.error("[mbbide] request failed:", taken.req && taken.req.url, err && err.message ? err.message : err);
+    } finally {
+      try { hostOs.clearTimeout(timer); } catch { /* ignore */ }
+    }
+    if (outcome !== "ok") {
+      if (outcome === "timeout") console.error("[mbbide] request exceeded " + HANDLER_LIMIT_MS + "ms:", taken.req && taken.req.url);
+      try {
+        res.statusCode = outcome === "timeout" ? 504 : 500;
+        res.end(JSON.stringify({ ok: false, error: outcome === "timeout" ? "Request timed out" : "Internal error" }), "application/json; charset=utf-8");
+      } catch { /* already ended */ }
+      return; // drop the connection: a stuck handler may still write to res later
+    }
+    if (!keepAlive) return;
+    deadline = Date.now() + KEEPALIVE_IDLE_MS;
+  }
+}
+
+function resilientListen(port, handler, onListen) {
+  const fd = netNative.httpServer(port);
+  if (fd < 0) return Promise.reject(new Error("net: listen(" + port + ") failed"));
+  if (onListen) onListen();
+  const MAX_ACTIVE_CONNECTIONS = 32;
+  let active = 0;
+  return (async () => {
+    for (;;) {
+      let conn = -1;
+      try {
+        conn = netNative.httpAccept(fd);
+      } catch (err) {
+        console.error("[mbbide] accept failed:", err && err.message ? err.message : err);
+        conn = -1;
+      }
+      if (conn < 0) {
+        await tick(5);
+        continue;
+      }
+      // Serve connections CONCURRENTLY (cooperatively, on the one JS thread). Serving one
+      // connection to completion first let a browser's keep-alive socket (up to 100 polling
+      // requests) starve every other connection — a page reload or another port's tab then
+      // waited minutes. Each connection now advances at its own awaits.
+      active += 1;
+      serveConnection(conn, handler)
+        .catch((err) => console.error("[mbbide] connection error:", err && err.message ? err.message : err))
+        .finally(() => {
+          active -= 1;
+          try { netNative.httpClose(conn); } catch { /* already closed */ }
+        });
+      while (active >= MAX_ACTIVE_CONNECTIONS) await tick(2);
+    }
+  })();
+}
 
 /* ------------------------------------------------------------------ */
 /* Fetch primitives (Headers / Request / Response)                     */
@@ -587,6 +714,7 @@ export function createHttpApp() {
       res.statusCode = status;
       res.end(text);
     });
+    if (netNative) return resilientListen(Number(port), server.handler, callback);
     return server.listen(Number(port), callback);
   };
 

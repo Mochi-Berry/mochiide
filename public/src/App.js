@@ -4,6 +4,7 @@ window.__MBB.define("App", (require, _exports, module) => {
   const ActivityBar = require("components/layout/ActivityBar");
   const StatusBar = require("components/layout/StatusBar");
   const NotebookSpread = require("components/workbench/NotebookSpread");
+  const RightPanel = require("components/workbench/RightPanel");
   const TerminalPanel = require("components/terminal/TerminalPanel");
   const ContextMenu = require("components/common/ContextMenu");
   const MochiSetupModal = require("components/modals/MochiSetupModal");
@@ -12,6 +13,7 @@ window.__MBB.define("App", (require, _exports, module) => {
   const NewProjectModal = require("components/modals/NewProjectModal");
   const LoadProjectModal = require("components/modals/LoadProjectModal");
   const GitCloneModal = require("components/modals/GitCloneModal");
+  const FolderPickerModal = require("components/modals/FolderPickerModal");
   const RenameModal = require("components/modals/RenameModal");
   const HistoryModal = require("components/modals/HistoryModal");
   const SettingsModal = require("components/modals/SettingsModal");
@@ -26,8 +28,9 @@ window.__MBB.define("App", (require, _exports, module) => {
   const { useModals } = require("composables/useModals");
   const { useContextMenu } = require("composables/useContextMenu");
   const { useTerminal } = require("composables/useTerminal");
+  const { useEditorGroups } = require("composables/useEditorGroups");
 
-  const { defineComponent, onBeforeUnmount, onMounted, ref } = window.Vue;
+  const { computed, defineComponent, onBeforeUnmount, onMounted, ref } = window.Vue;
 
   module.exports = defineComponent({
     name: "App",
@@ -37,6 +40,7 @@ window.__MBB.define("App", (require, _exports, module) => {
       ActivityBar,
       StatusBar,
       NotebookSpread,
+      RightPanel,
       TerminalPanel,
       ContextMenu,
       MochiSetupModal,
@@ -45,6 +49,7 @@ window.__MBB.define("App", (require, _exports, module) => {
       NewProjectModal,
       LoadProjectModal,
       GitCloneModal,
+      FolderPickerModal,
       RenameModal,
       HistoryModal,
       SettingsModal,
@@ -57,8 +62,15 @@ window.__MBB.define("App", (require, _exports, module) => {
       const notebookRef = ref(null);
       const cssZoomPct = ref(100);
       const activeSidebarView = ref("explorer");
+      const rightPanelOpen = ref(true);
+      const primarySidebarVisible = ref(true);
 
       const workspace = useWorkspace();
+      const editorGroups = useEditorGroups({
+        files: workspace.files,
+        openTabKeys: workspace.openTabKeys,
+        activeFileKey: workspace.activeFileKey
+      });
       const extensionsMgr = useExtensions();
       const engine = useMochiEngine();
       const mascots = useMascots();
@@ -107,6 +119,91 @@ window.__MBB.define("App", (require, _exports, module) => {
         modals.closeModal();
         contextMenu.closeMenu();
         workspace.closeExplorerDrawer();
+      }
+
+      const runOutputText = computed(() => {
+        const r = engine.lastRunResult?.value;
+        if (!r) return "";
+        const parts = [];
+        if (typeof r.output === "string") parts.push(r.output);
+        else if (r.output != null) parts.push(String(JSON.stringify(r.output, null, 2)));
+        if (r.stderr) parts.push(`stderr:\n${r.stderr}`);
+        else if (r.error) parts.push(`error:\n${r.error}`);
+        return parts.join("\n").trim() || (r.ok ? "Run finished with no output." : "Run failed.");
+      });
+
+      function togglePrimarySidebar() {
+        primarySidebarVisible.value = !primarySidebarVisible.value;
+      }
+
+      function toggleBottomPanel() {
+        terminal.toggleTerminal();
+      }
+
+      function toggleRightPanel() {
+        rightPanelOpen.value = !rightPanelOpen.value;
+      }
+
+      function handleOpenScm() {
+        activeSidebarView.value = "scm";
+        primarySidebarVisible.value = true;
+      }
+
+      async function handleCloneRequest(payload) {
+        const result = await workspace.cloneRepository(payload || {});
+        if (result && result.ok === false) {
+          window.alert(`Git clone failed:\n${result.error || "Unknown error"}`);
+        }
+        return result;
+      }
+
+      function handleLoadFolder() {
+        modals.closeModal();
+        modals.openModal("folderPicker");
+      }
+
+      async function handleOpenFolderFromDisk(folderPath) {
+        const result = await workspace.openFolderFromDisk(folderPath || "");
+        modals.closeModal();
+        if (result && result.ok === false) {
+          window.alert(`Load Folder failed:\n${result.error || "Unknown error"}`);
+        }
+        return result;
+      }
+
+      async function handleOpenGitDiff(payload) {
+        await workspace.openGitDiff(payload || {});
+        // With split editors, show the diff in the focused group (VSCode-like).
+        const key = workspace.activeFileKey?.value;
+        if (key && String(key).startsWith("__gitdiff__:")) editorGroups.adoptFromMain(key);
+      }
+
+      function handleSelectFile(key) {
+        if (editorGroups.openInFocused(key)) {
+          const f = workspace.files.value[key];
+          if (f && f.diskMedia && !f.mediaUrl) workspace.loadMediaFileContent(key);
+          return;
+        }
+        workspace.selectFile(key);
+      }
+
+      function handleLoadMedia(key) {
+        workspace.loadMediaFileContent(key);
+      }
+
+      function handleCloseGitDiff() {
+        const key = workspace.activeFileKey?.value;
+        if (key && String(key).startsWith("__gitdiff__:")) {
+          workspace.closeTab(key);
+        }
+      }
+
+      function handleRefreshScm() {
+        window.dispatchEvent(new CustomEvent("mbbide:scm-refresh"));
+      }
+
+      function handleOpenRunOutput() {
+        modals.openModal("runOutput");
       }
 
       function handleFocusExplorer() {
@@ -661,6 +758,43 @@ window.__MBB.define("App", (require, _exports, module) => {
           return;
         }
 
+        // VSCode: Ctrl+\ split editor right (Ctrl+Shift+\ = split down).
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === "\\") {
+          event.preventDefault();
+          if (event.shiftKey) editorGroups.splitDown();
+          else editorGroups.splitRight();
+          return;
+        }
+
+        // VSCode: Ctrl+1..8 focus editor group N (row-major order).
+        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && /^[1-8]$/.test(event.key)) {
+          const ids = editorGroups.rows.value.flat();
+          const id = ids[Number(event.key) - 1];
+          if (id) {
+            event.preventDefault();
+            editorGroups.focusGroup(id);
+          }
+          return;
+        }
+
+        if ((event.ctrlKey || event.metaKey) && event.altKey && event.key.toLowerCase() === "b") {
+          event.preventDefault();
+          toggleRightPanel();
+          return;
+        }
+
+        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
+          event.preventDefault();
+          togglePrimarySidebar();
+          return;
+        }
+
+        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "j") {
+          event.preventDefault();
+          terminal.toggleTerminal();
+          return;
+        }
+
         if (event.key === "Escape") {
           if (contextMenu.menuState.open) {
             contextMenu.closeMenu();
@@ -676,20 +810,35 @@ window.__MBB.define("App", (require, _exports, module) => {
         contextMenu.closeMenu();
       }
 
+      async function handleWorkspaceReload(event) {
+        const ws = event?.detail?.workspace;
+        if (ws && ws.files) {
+          workspace.hydrateWorkspace({ ...ws, projectOpen: true }, { freshOpen: Boolean(event?.detail?.freshOpen) });
+        } else {
+          await workspace.loadFromServer();
+        }
+        handleRefreshScm();
+      }
+
       onMounted(() => {
         window.addEventListener("keydown", handleKeyDown);
         window.addEventListener("click", handleGlobalClick);
+        window.addEventListener("mbbide:workspace-reload", handleWorkspaceReload);
         if (!window.__MBBIDE_BOOTSTRAP__) {
           workspace.loadFromServer();
           engine.refreshEngineStatus();
         }
         workspace.syncDiskMediaFiles();
         extensionsMgr.loadExtensions();
+        // Start the first terminal's shell right away (like VSCode) instead of
+        // lazily on the first keystroke, so the banner/prompt shows on open.
+        terminal.ensureInitialTerminalSession();
       });
 
       onBeforeUnmount(() => {
         window.removeEventListener("keydown", handleKeyDown);
         window.removeEventListener("click", handleGlobalClick);
+        window.removeEventListener("mbbide:workspace-reload", handleWorkspaceReload);
       });
 
       return {
@@ -697,6 +846,23 @@ window.__MBB.define("App", (require, _exports, module) => {
         isMinimized,
         notebookRef,
         activeSidebarView,
+        rightPanelOpen,
+        primarySidebarVisible,
+        runOutputText,
+        togglePrimarySidebar,
+        toggleBottomPanel,
+        toggleRightPanel,
+        handleOpenScm,
+        handleOpenGitDiff,
+        handleCloseGitDiff,
+        handleRefreshScm,
+        handleOpenRunOutput,
+        handleLoadFolder,
+        handleOpenFolderFromDisk,
+        handleCloneRequest,
+        handleSelectFile,
+        handleLoadMedia,
+        editorGroups,
         ...workspace,
         ...extensionsMgr,
         ...engine,
@@ -735,23 +901,34 @@ window.__MBB.define("App", (require, _exports, module) => {
 
       <div class="mbb-window" :class="{ maximized: isMaximized, minimized: isMinimized }">
         <TitleBar
+          :primary-sidebar-visible="primarySidebarVisible"
+          :bottom-panel-visible="isTerminalOpen"
+          :right-panel-visible="rightPanelOpen"
+          :status-bar-visible="statusBarVisible"
           @minimize="toggleMinimize"
           @maximize="toggleMaximize"
           @reset="resetWindow"
+          @toggle-primary-sidebar="togglePrimarySidebar"
+          @toggle-panel="toggleBottomPanel"
+          @toggle-right-panel="toggleRightPanel"
+          @toggle-status-bar="handleMenuCommand('toggleStatusBar')"
+          @reset-layout="if (!primarySidebarVisible) togglePrimarySidebar(); if (isTerminalOpen) toggleBottomPanel(); if (!statusBarVisible) handleMenuCommand('toggleStatusBar'); resetWindow()"
         />
 
         <template v-if="!isMinimized">
-          <ActionToolbar
-            :is-running="isRunning"
-            @toggle-drawer="toggleExplorerDrawer"
-            @open-modal="openModal"
-            @run-app="handleRunApp"
-            @return-main="returnToMain"
-            @menu-command="handleMenuCommand"
-            @zoom="handleBrowserZoom"
-          />
+          <div class="workbench-body-shell">
+            <div class="workbench-left-area">
+              <ActionToolbar
+                :is-running="isRunning"
+                @toggle-drawer="toggleExplorerDrawer"
+                @open-modal="openModal"
+                @run-app="handleRunApp"
+                @return-main="returnToMain"
+                @menu-command="handleMenuCommand"
+                @zoom="handleBrowserZoom"
+              />
 
-          <div class="vscode-workbench">
+              <div class="vscode-workbench">
             <ActivityBar
               :active-modal="activeModal"
               :active-sidebar-view="activeSidebarView"
@@ -780,6 +957,7 @@ window.__MBB.define("App", (require, _exports, module) => {
                 :breadcrumb-segments="breadcrumbSegments"
                 :editor-font-size="editorFontSize"
                 :is-drawer-open="isExplorerDrawerOpen"
+                :sidebar-visible="primarySidebarVisible"
                 :is-running="isRunning"
                 :last-run-result="lastRunResult"
                 :extensions="extensions"
@@ -798,7 +976,9 @@ window.__MBB.define("App", (require, _exports, module) => {
                 :bubble-berry="bubbleBerry"
                 :bubble-chan="bubbleChan"
                 :custom-images="customImages"
-                @select-file="selectFile"
+                :editor-groups="editorGroups"
+                @select-file="handleSelectFile"
+                @load-media="handleLoadMedia"
                 @open-disk-file="openDiskFile"
                 @close-tab="closeTab"
                 @reorder-tab="reorderTab"
@@ -808,6 +988,9 @@ window.__MBB.define("App", (require, _exports, module) => {
                 @jump-result="handleJumpToSearchResult"
                 @cursor-change="handleCursorChange"
                 @open-modal="openModal"
+                @open-diff="handleOpenGitDiff"
+                @close-diff="handleCloseGitDiff"
+                @refresh-scm="handleRefreshScm"
                 @load-project="loadProject"
                 @import-media="importMediaFiles"
                 @drop-files="handleDropFilesToExplorer"
@@ -854,6 +1037,9 @@ window.__MBB.define("App", (require, _exports, module) => {
                 @resize="(h, maxH) => setTerminalHeight(h, maxH)"
                 @close-panel="closeTerminalPanel"
                 @toggle-maximize="toggleTerminalMaximize"
+                :shell-profiles="shellProfiles"
+                @refresh-profiles="loadShellProfiles(true)"
+                @switch-mode="setTabShellMode($event.id, $event.shell)"
                 @create-tab="createTerminalTab"
                 @select-tab="selectTerminalTab"
                 @close-tab="closeTerminalTab"
@@ -867,6 +1053,21 @@ window.__MBB.define("App", (require, _exports, module) => {
                 @terminal-context="openTerminalContextMenu"
               />
             </div>
+
+              </div>
+            </div>
+
+            <RightPanel
+              v-if="rightPanelOpen"
+              :run-output="runOutputText"
+              :is-running="isRunning"
+              @close="rightPanelOpen = false"
+              @toggle-primary-sidebar="togglePrimarySidebar"
+              @toggle-panel="toggleBottomPanel"
+              @open-scm="handleOpenScm"
+              @open-diff="handleOpenGitDiff"
+              @open-run-output="handleOpenRunOutput"
+            />
           </div>
 
           <StatusBar
@@ -915,6 +1116,13 @@ window.__MBB.define("App", (require, _exports, module) => {
           :open="isModalOpen('newProject')"
           @close="closeModal"
           @create="createNewProject"
+          @load-folder="handleLoadFolder"
+        />
+
+        <FolderPickerModal
+          :open="isModalOpen('folderPicker')"
+          @close="closeModal"
+          @open="handleOpenFolderFromDisk"
         />
 
         <LoadProjectModal
@@ -928,8 +1136,8 @@ window.__MBB.define("App", (require, _exports, module) => {
 
         <GitCloneModal
           :open="isModalOpen('gitClone')"
+          :on-clone="handleCloneRequest"
           @close="closeModal"
-          @clone="cloneRepository"
         />
 
         <RenameModal

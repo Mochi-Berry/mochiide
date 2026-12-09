@@ -24,6 +24,13 @@
       </button>
       <button
         type="button"
+        class="tool-pill pill-open-folder"
+        @click="$emit('load-folder')"
+      >
+        📂 Open Folder
+      </button>
+      <button
+        type="button"
         class="tool-pill pill-history"
         @click="$emit('open-modal', 'history')"
       >
@@ -66,7 +73,7 @@ defineProps({
   }
 });
 
-defineEmits(["toggle-drawer", "open-modal", "run-app"]);
+defineEmits(["toggle-drawer", "open-modal", "run-app", "load-folder"]);
 </script>
 
 <style scoped>

@@ -59,6 +59,13 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
       });
     },
 
+    attachMbjsRepl(sessionId) {
+      return request("/api/terminal/mbjs/attach", {
+        method: "POST",
+        body: JSON.stringify({ sessionId })
+      });
+    },
+
     resizeMbjsRepl(sessionId, cols, rows) {
       return request("/api/terminal/mbjs/resize", {
         method: "POST",
@@ -125,6 +132,13 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
       });
     },
 
+    deleteWorkspacePath(path) {
+      return request("/api/workspace/delete-path", {
+        method: "POST",
+        body: JSON.stringify({ path })
+      });
+    },
+
     applyWorkspaceSetup(setup) {
       return request("/api/workspace/setup", {
         method: "POST",
@@ -188,10 +202,49 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
       });
     },
 
-    commitScmChanges(message) {
+    commitScmChanges(message, all = false) {
       return request("/api/scm/commit", {
         method: "POST",
-        body: JSON.stringify({ message })
+        body: JSON.stringify({ message, all })
+      });
+    },
+
+    stageScmPaths(paths) {
+      return request("/api/scm/stage", {
+        method: "POST",
+        body: JSON.stringify({ paths })
+      });
+    },
+
+    unstageScmPaths(paths) {
+      return request("/api/scm/unstage", {
+        method: "POST",
+        body: JSON.stringify({ paths })
+      });
+    },
+
+    discardScmPaths(paths) {
+      return request("/api/scm/discard", {
+        method: "POST",
+        body: JSON.stringify({ paths })
+      });
+    },
+
+    getScmDiff({ staged = false, path = "" } = {}) {
+      const params = new URLSearchParams();
+      if (staged) params.set("staged", "1");
+      if (path) params.set("path", path);
+      return request(`/api/scm/diff?${params.toString()}`);
+    },
+
+    getScmLog(limit = 20) {
+      return request(`/api/scm/log?limit=${limit}`);
+    },
+
+    scmBranchAction(action, name, opts = {}) {
+      return request("/api/scm/branch", {
+        method: "POST",
+        body: JSON.stringify({ action, name, ...opts })
       });
     },
 

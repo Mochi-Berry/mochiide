@@ -10,3 +10,23 @@ _execprobe.js
 .env.local
 Thumbs.db
 .DS_Store
+
+# local IDE / editor state (paths, tokens, personal notes)
+.claude/
+.mbbide-workspace.json
+.mbbide/
+TODO.md
+
+# native build leftovers (the active mochiproc.dll is tracked)
+src/native/*.old-*.dll
+src/native/*.new.dll
+
+# Kotlin Multiplatform / Gradle
+kmp/.gradle/
+kmp/.kotlin/
+kmp/build/
+kmp/*/build/
+kmp/local.properties
+kmp/androidApp/src/main/jniLibs/
+kmp/androidApp/src/main/assets/mochi-ide.zip
+kmp/iosApp/*.xcodeproj/

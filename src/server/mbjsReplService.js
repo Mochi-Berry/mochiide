@@ -66,13 +66,94 @@ function compileNativeProcIfNeeded() {
   }
 }
 
+/* Which pseudo-console implementation mochiproc picked (see mochiproc.c). */
+/*
+ * One-shot shell command with a hard time limit, for /api/terminal/exec (Host Exec and the
+ * Hermes `terminal` tool). The old path (mochinode exec = synchronous popen through
+ * `cmd /v:on`) had three failure modes that froze the whole single-threaded server:
+ *   - stdin was never closed, so `findstr`, `more`, `set /p`, a bare `python`... waited forever;
+ *   - no timeout, so a long-running command (dev server, `ping -t`) never returned;
+ *   - `/v:on` delayed expansion ate `^` and `!` (findstr "^" lost its argument -> read stdin).
+ * Here the command runs in a pipe-mode child (no ConPTY), stdin is closed right away, output is
+ * polled without blocking the event loop, and the whole process tree is killed on timeout.
+ */
+const sleepMs = (ms) => new Promise((resolve) => os.setTimeout(resolve, ms));
+
+export async function execBounded(command, { cwd = "", timeoutMs = 60000, maxBytes = 1024 * 1024 } = {}) {
+  if (!nativeProc || typeof nativeProc.closeStdin !== "function") {
+    return null; // caller falls back to the legacy path
+  }
+  const comspec = toNativePath(envVar("COMSPEC") || "C:/Windows/System32/cmd.exe");
+  const useCwd = toNativePath(resolveValidCwd(cwd, DEFAULT_REPL_CWD));
+  const startedAt = Date.now();
+  let id;
+  try {
+    // /d: skip AutoRun; /s + outer quotes: the command line is passed through verbatim.
+    id = nativeProc.spawn(`"${comspec}" /d /s /c "${command}"`, useCwd, 200, 50, 1);
+  } catch (err) {
+    return { ok: false, exitCode: 1, output: String(err && err.message ? err.message : err), durationMs: 0 };
+  }
+  nativeProc.closeStdin(id);
+
+  let output = "";
+  let timedOut = false;
+  let truncated = false;
+  // Phase 1 (fast path): most commands finish in well under a second, so wait for them
+  // synchronously in short native waits — instant responses, bounded to ~1.5 s of blocking.
+  // Phase 2 (long commands): yield to the event loop between polls so other requests are
+  // served. Timers inside the HTTP loop only fire when the loop wakes (can be ~2 s), which is
+  // fine for long-running commands but would add needless latency to quick ones.
+  const FAST_PHASE_MS = 1500;
+  for (;;) {
+    const fast = Date.now() - startedAt < FAST_PHASE_MS;
+    const chunk = nativeProc.waitOutput(id, fast ? 50 : 20);
+    if (chunk) output += chunk;
+    if (output.length > maxBytes) {
+      output = output.slice(0, maxBytes);
+      truncated = true;
+    }
+    if (!nativeProc.alive(id)) {
+      output += nativeProc.read(id) || "";
+      break;
+    }
+    if (Date.now() - startedAt > timeoutMs) {
+      timedOut = true;
+      break;
+    }
+    if (!fast) await sleepMs(100); // yield to the event loop so other requests keep being served
+  }
+
+  let exitCode = timedOut ? 124 : nativeProc.exitCode(id);
+  if (timedOut) {
+    const pid = nativeProc.pid(id);
+    try {
+      if (pid) exec(`taskkill /F /T /PID ${pid}`, { mergeStderr: true });
+    } catch {
+      /* best effort */
+    }
+  }
+  try {
+    nativeProc.kill(id);
+  } catch {
+    /* already gone */
+  }
+  if (truncated) output += "\n[output truncated]";
+  if (timedOut) output += `\n[stopped: command exceeded ${Math.round(timeoutMs / 1000)}s — it may be waiting for input or running forever]`;
+  return { ok: exitCode === 0, exitCode, output: output.replace(/\r\n/g, "\n"), durationMs: Date.now() - startedAt, timedOut };
+}
+
+export function conptyBackendName() {
+  const code = nativeProc && typeof nativeProc.conptyBackend === "function" ? nativeProc.conptyBackend() : -1;
+  return code === 2 ? "bundled conpty.dll (OpenConsole)" : code === 1 ? "inbox Windows ConPTY" : code === 0 ? "pipes (no ConPTY)" : "unknown";
+}
+
 export async function initMbjsReplService() {
   if (nativeProc) return { ok: true };
   try {
     compileNativeProcIfNeeded();
     nativeProc = await import(DLL_PATH);
     initError = "";
-    console.log(`[mbbide] mochiproc.dll loaded (ConPTY PTY ready)`);
+    console.log(`[mbbide] mochiproc.dll loaded (ConPTY backend: ${conptyBackendName()})`);
     return { ok: true };
   } catch (err) {
     initError = err instanceof Error ? err.message : String(err);
@@ -326,6 +407,17 @@ export function detectShellProfiles(force = false) {
   return profiles;
 }
 
+/* Like VSCode/node-pty: hand CreateProcess native Windows paths. cmd.exe
+ * parses its own command line, so "C:/Windows/system32/cmd.exe" is read as
+ * switches ("/Windows", ...) and fails at startup. */
+function toNativePath(p) {
+  const clean = String(p || "");
+  if (os.platform !== "win32") return clean;
+  let win = clean.replace(/\//g, "\\");
+  if (/^[A-Za-z]:$/.test(win)) win += "\\";
+  return win;
+}
+
 function resolveValidCwd(requestedCwd, fallbackCwd) {
   const candidates = [requestedCwd, fallbackCwd, DEFAULT_REPL_CWD, "E:/mochiide"];
   for (const c of candidates) {
@@ -336,9 +428,37 @@ function resolveValidCwd(requestedCwd, fallbackCwd) {
   return DEFAULT_REPL_CWD;
 }
 
+/* Persistent terminal sessions (like VSCode): a page reload re-attaches to the running
+ * shell and replays its recent output instead of spawning a new one. Sessions nobody polls
+ * for IDLE_REAP_MS are reaped so reloads/closed tabs never leak processes or PTY slots. */
+const REPLAY_CAP = 200 * 1024;
+const IDLE_REAP_MS = 10 * 60 * 1000;
+const SLOT_SOFT_LIMIT = 24; // mochiproc has 32 slots; keep headroom for one-shot commands
+const BOOT_ID = Date.now().toString(36); // ids from a previous server boot never collide
+
 export function createReplService({ defaultCwd = DEFAULT_REPL_CWD, idPrefix = "mbjs" } = {}) {
   const sessions = new Map();
   let nextSessionSeq = 1;
+
+  function record(session, data) {
+    session.lastSeen = Date.now();
+    if (!data) return;
+    session.replay = (session.replay || "") + data;
+    if (session.replay.length > REPLAY_CAP) session.replay = session.replay.slice(-REPLAY_CAP);
+  }
+
+  function reap() {
+    const now = Date.now();
+    for (const sess of [...sessions.values()]) {
+      if (now - (sess.lastSeen || 0) > IDLE_REAP_MS) stop(sess.id);
+    }
+    if (sessions.size >= SLOT_SOFT_LIMIT) {
+      const idle = [...sessions.values()]
+        .filter((x) => now - (x.lastSeen || 0) > 30000)
+        .sort((a, b) => (a.lastSeen || 0) - (b.lastSeen || 0));
+      for (const sess of idle.slice(0, sessions.size - SLOT_SOFT_LIMIT + 1)) stop(sess.id);
+    }
+  }
 
   function status() {
     /* `available`/`mode` are what /api/remote/info reports (it always read those
@@ -347,6 +467,7 @@ export function createReplService({ defaultCwd = DEFAULT_REPL_CWD, idPrefix = "m
       ready: Boolean(nativeProc),
       available: Boolean(nativeProc),
       mode: nativeProc ? "pty" : "pipe",
+      conpty: conptyBackendName(),
       error: initError,
       activeSessions: sessions.size
     };
@@ -385,11 +506,12 @@ export function createReplService({ defaultCwd = DEFAULT_REPL_CWD, idPrefix = "m
 
     const cliArgs = shellId === "mbjs" ? buildCliArgs(options) : (profile?.args ? ` ${profile.args}` : "");
     const startupDirectives = shellId === "mbjs" ? buildStartupDirectives(options) : [];
-    const id = `${idPrefix}_${nextSessionSeq++}`;
+    reap();
+    const id = `${idPrefix}_${BOOT_ID}_${nextSessionSeq++}`;
 
     let procId;
     try {
-      procId = nativeProc.spawn(`"${binaryPath}"${cliArgs}`, useCwd, Number(cols || 100), Number(rows || 28));
+      procId = nativeProc.spawn(`"${toNativePath(binaryPath)}"${cliArgs}`, toNativePath(useCwd), Number(cols || 100), Number(rows || 28));
     } catch (err) {
       return {
         ok: false,
@@ -403,18 +525,20 @@ export function createReplService({ defaultCwd = DEFAULT_REPL_CWD, idPrefix = "m
     }
 
     const isPty = typeof nativeProc.isPty === "function" ? Boolean(nativeProc.isPty(procId)) : false;
-    sessions.set(id, { id, shell: shellId, label: profile?.label || shellId, procId, isPty, cwd: useCwd, options: options || null });
+    sessions.set(id, { id, shell: shellId, label: profile?.label || shellId, procId, isPty, cwd: useCwd, options: options || null, replay: "", lastSeen: Date.now() });
 
+    // Non-blocking start: never park the single-threaded server waiting for a banner — the
+    // client polls right away. (This used to block every page load for ~0.5-0.7 s.)
     let initialData = "";
     try {
-      initialData = nativeProc.waitOutput(procId, 500);
+      initialData = nativeProc.waitOutput(procId, 0);
       if (startupDirectives.length > 0 && nativeProc.alive(procId)) {
         nativeProc.write(procId, `${startupDirectives.join("\r")}\r`);
-        initialData += nativeProc.waitOutput(procId, 160);
       }
     } catch {
       /* non-fatal initial wait */
     }
+    record(sessions.get(id), initialData);
 
     const alive = Boolean(nativeProc.alive(procId));
     const exitCode = nativeProc.exitCode(procId);
@@ -466,7 +590,8 @@ export function createReplService({ defaultCwd = DEFAULT_REPL_CWD, idPrefix = "m
       typeof data === "string" ? data : `${String(input ?? "").replace(/\r?\n$/, "")}\r`;
     if (payload.length > 0) nativeProc.write(session.procId, payload);
 
-    const chunk = nativeProc.waitOutput(session.procId, 80);
+    const chunk = nativeProc.waitOutput(session.procId, 30);
+    record(session, chunk);
     return {
       ok: true,
       sessionId: session.id,
@@ -482,7 +607,8 @@ export function createReplService({ defaultCwd = DEFAULT_REPL_CWD, idPrefix = "m
     if (!nativeProc || !sessionId) return { ok: false, data: "", alive: false, exitCode: -1 };
     const session = sessions.get(sessionId);
     if (!session) return { ok: false, data: "", alive: false, exitCode: -1 };
-    const chunk = nativeProc.waitOutput(session.procId, Number(waitMs || 0));
+    const chunk = nativeProc.waitOutput(session.procId, Math.min(Number(waitMs || 0), 50));
+    record(session, chunk);
     return {
       ok: true,
       sessionId: session.id,
@@ -491,6 +617,19 @@ export function createReplService({ defaultCwd = DEFAULT_REPL_CWD, idPrefix = "m
       alive: Boolean(nativeProc.alive(session.procId)),
       exitCode: nativeProc.exitCode(session.procId)
     };
+  }
+
+  /** Re-attach after a page reload: replay recent output; drop dead sessions. */
+  function attach({ sessionId } = {}) {
+    reap();
+    const session = sessionId ? sessions.get(sessionId) : null;
+    if (!nativeProc || !session) return { ok: false, alive: false, data: "", error: "session not found" };
+    const pending = nativeProc.waitOutput(session.procId, 0);
+    record(session, pending);
+    const alive = Boolean(nativeProc.alive(session.procId));
+    const out = { ok: true, sessionId: session.id, shell: session.shell, label: session.label, isPty: session.isPty, alive, exitCode: nativeProc.exitCode(session.procId), data: session.replay || "" };
+    if (!alive) stop(session.id);
+    return out;
   }
 
   function resize({ sessionId, cols = 100, rows = 28 } = {}) {
@@ -523,7 +662,7 @@ export function createReplService({ defaultCwd = DEFAULT_REPL_CWD, idPrefix = "m
     return detectShellProfiles(force);
   }
 
-  return { kind: "repl-service", defaultCwd, status, profiles, start, send, poll, resize, stop, stopAll };
+  return { kind: "repl-service", defaultCwd, status, profiles, start, send, poll, attach, resize, stop, stopAll };
 }
 
 /* Owner context — the module-level exports routes.js has always used. */
@@ -537,6 +676,9 @@ export function getShellProfiles(force = false) {
 }
 export function startMbjsSession(payload = {}) {
   return ownerRepl.start(payload);
+}
+export function attachMbjsSession(payload = {}) {
+  return ownerRepl.attach(payload);
 }
 export function sendMbjsInput(payload = {}) {
   return ownerRepl.send(payload);

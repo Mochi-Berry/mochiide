@@ -425,15 +425,33 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       apiClient.recordRecentActivity({ kind, name, projectName: proj }).catch(() => {});
     }
 
-    function hydrateWorkspace(data) {
+    function pickInitialTabs(fileMap) {
+      // VSCode-like: opening a folder does not open every file. Only show a
+      // README (if any) so the editor isn't empty-handed.
+      const readmeKey = Object.keys(fileMap).find((k) => {
+        const p = normalizeCleanPath(fileMap[k]?.path || k);
+        return !p.includes("/") && /^readme(\.|$)/i.test(p);
+      });
+      return readmeKey ? [readmeKey] : [];
+    }
+
+    function hydrateWorkspace(data, { freshOpen = false } = {}) {
       if (!data?.files) return;
       projectOpen.value = data.projectOpen !== false;
       projectName.value = data.projectName || "mochiberry-app";
       projectSource.value = data.diskWorkspaceRoot || data.projectSource || `local://${projectName.value}`;
       folders.value = Array.isArray(data.folders) ? [...data.folders] : [];
       files.value = data.files;
-      const allKeys = Object.keys(data.files);
-      openTabKeys.value = projectOpen.value ? allKeys.slice(0, 8) : [];
+      if (freshOpen) {
+        // A different folder was opened: reset tree expansion so the explorer
+        // reflects the new root, with every folder collapsed like VSCode.
+        for (const k of Object.keys(collapsedFolders)) delete collapsedFolders[k];
+        for (const f of folders.value) collapsedFolders[f] = true;
+        isExplorerDrawerOpen.value = false;
+      }
+      openTabKeys.value = projectOpen.value
+        ? (freshOpen ? pickInitialTabs(data.files) : Object.keys(data.files).slice(0, 8))
+        : [];
       activeFileKey.value = openTabKeys.value[0] || null;
 
       if (data.setup) {
@@ -444,6 +462,9 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       if (Array.isArray(data.savedProjects)) savedProjects.value = data.savedProjects;
       if (Array.isArray(data.recentHistory)) recentHistory.value = data.recentHistory;
       if (Array.isArray(data.history)) historyItems.value = data.history;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("mbbide:scm-refresh"));
+      }
     }
 
     async function loadFromServer() {
@@ -672,6 +693,10 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       const cleanSet = new Set(pathList.map(normalizeCleanPath).filter(Boolean));
       if (!cleanSet.size) return;
 
+      for (const p of cleanSet) {
+        apiClient.deleteWorkspacePath(p).catch(() => {});
+      }
+
       for (const [key, f] of Object.entries({ ...files.value })) {
         const fPath = normalizeCleanPath(f.path);
         const shouldRemove =
@@ -680,7 +705,6 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
         if (shouldRemove) {
           closeTab(key);
           delete files.value[key];
-          apiClient.deleteWorkspaceFile(key).catch(() => {});
         }
       }
 
@@ -695,11 +719,39 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       react("Deleted!", `${cleanSet.size} item(s)`);
     }
 
+    async function openGitDiff({ path, staged = false } = {}) {
+      const cleanPath = normalizeCleanPath(path);
+      if (!cleanPath) return;
+      const key = `__gitdiff__:${staged ? "staged" : "wt"}:${cleanPath}`;
+      let content = "";
+      try {
+        const res = await apiClient.getScmDiff({ path: cleanPath, staged });
+        content = res.diff || "";
+      } catch (err) {
+        content = `// Unable to load diff\n// ${String(err && err.message ? err.message : err)}\n`;
+      }
+      files.value[key] = {
+        path: `${cleanPath}${staged ? " (Staged)" : " (Working Tree)"}`,
+        lang: "DIFF",
+        badge: "DIFF",
+        isGitDiff: true,
+        diffPath: cleanPath,
+        diffStaged: Boolean(staged),
+        content
+      };
+      if (!openTabKeys.value.includes(key)) {
+        openTabKeys.value.push(key);
+      }
+      activeFileKey.value = key;
+      isExplorerDrawerOpen.value = false;
+      pushRecent("file", cleanPath);
+    }
+
     function closeTab(key) {
       const idx = openTabKeys.value.indexOf(key);
       if (idx === -1) return;
       openTabKeys.value.splice(idx, 1);
-      if (files.value[key]?.isExtensionTab) {
+      if (files.value[key]?.isExtensionTab || files.value[key]?.isGitDiff) {
         delete files.value[key];
       }
       if (activeFileKey.value === key) {
@@ -762,6 +814,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
     function updateActiveContent(nextContent) {
       const key = activeFileKey.value;
       if (!key || !files.value[key]) return;
+      if (files.value[key].isGitDiff || files.value[key].isExtensionTab) return;
       files.value[key].content = nextContent;
 
       clearTimeout(syncTimer);
@@ -772,6 +825,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
 
     function updateFileContentByKey(key, nextContent) {
       if (!key || !files.value[key]) return;
+      if (files.value[key].isGitDiff || files.value[key].isExtensionTab) return;
       files.value[key].content = nextContent;
       apiClient.saveFileContent(key, nextContent).catch(() => {});
     }
@@ -964,7 +1018,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       addSnapshot(`Deleted ${removedPath}.`);
       react("Deleted!", "Clean ♪");
 
-      apiClient.deleteWorkspaceFile(key).catch(() => {});
+      apiClient.deleteWorkspacePath(removedPath).catch(() => {});
       return true;
     }
 
@@ -1069,6 +1123,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
         deleteWorkspaceFile(k);
       }
       folders.value = folders.value.filter((f) => f !== folderName);
+      apiClient.deleteWorkspacePath(folderName).catch(() => {});
       addSnapshot(`Deleted folder ${folderName}/.`);
       react("Removed!", `${folderName}/`);
     }
@@ -1111,9 +1166,10 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       else savedProjects.value.unshift(item);
     }
 
-    async function createNewProject({ name, starterKit }) {
+    async function createNewProject({ name, starterKit, initGit = false }) {
       const cleanName = String(name || "").trim() || "berry-app";
-      const bundle = createStarterBundle(cleanName, starterKit, setupState);
+      const kitName = starterKit || "Zero Template (Empty)";
+      const bundle = createStarterBundle(cleanName, kitName, setupState);
 
       projectOpen.value = true;
       projectName.value = cleanName;
@@ -1123,14 +1179,23 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       activeFileKey.value = openTabKeys.value[0] || null;
       isExplorerDrawerOpen.value = false;
 
-      registerLocalProject(cleanName, starterKit);
-      addSnapshot(`Created project "${cleanName}" (${starterKit}).`);
+      registerLocalProject(cleanName, kitName);
+      addSnapshot(`Created project "${cleanName}" (${kitName}).`);
       pushRecent("project", cleanName, cleanName);
       react("Ready!", "Yay! ♪");
 
-      apiClient
-        .createWorkspaceProject({ projectName: cleanName, starterKit })
-        .catch(() => {});
+      try {
+        const res = await apiClient.createWorkspaceProject({ projectName: cleanName, starterKit: kitName, initGit: Boolean(initGit) });
+        if (res?.files) {
+          hydrateWorkspace({ ...res, projectOpen: true }, { freshOpen: true });
+        } else if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("mbbide:scm-refresh"));
+        }
+      } catch {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("mbbide:scm-refresh"));
+        }
+      }
     }
 
     async function loadProject(name) {
@@ -1158,7 +1223,14 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       pushRecent("project", saved.name, saved.name);
       react("Loaded! ★", saved.name);
 
-      apiClient.loadWorkspaceProject(saved.name).catch(() => {});
+      try {
+        const res = await apiClient.loadWorkspaceProject(saved.name);
+        if (res?.files) hydrateWorkspace({ ...res, projectOpen: true }, { freshOpen: true });
+      } catch {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("mbbide:scm-refresh"));
+        }
+      }
     }
 
     async function openDiskProjectFolder(folderPath) {
@@ -1167,7 +1239,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       try {
         const res = await apiClient.openWorkspaceFolder(clean);
         if (res?.workspace) {
-          hydrateWorkspace(res.workspace);
+          hydrateWorkspace({ ...res.workspace, projectOpen: true }, { freshOpen: true });
           isExplorerDrawerOpen.value = false;
           react("Opened! 📂", res.workspace.projectName || "Folder");
           return { ok: true, workspace: res.workspace };
@@ -1247,9 +1319,9 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       react("Opened! 📂", rootFolderName);
     }
 
-    async function cloneRepository({ repoUrl, branch }) {
+    async function cloneRepository({ repoUrl, branch, targetDir }) {
       const cleanUrl = String(repoUrl || "").trim();
-      if (!cleanUrl) return;
+      if (!cleanUrl) return { ok: false, error: "Repository URL is required." };
 
       const repoName =
         cleanUrl
@@ -1258,72 +1330,35 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
           .filter(Boolean)
           .pop() || "cloned-berry-repo";
 
-      let cloneStatus = "Imported into MBBIDE workspace";
       try {
-        const response = await apiClient.cloneGitRepository({ repoUrl: cleanUrl, branch });
+        const response = await apiClient.cloneGitRepository({ repoUrl: cleanUrl, branch, targetDir });
         if (response?.workspace?.files) {
-          projectOpen.value = true;
-          projectName.value = response.workspace.projectName;
-          folders.value = [...(response.workspace.folders || ["src"])];
-          files.value = response.workspace.files;
-          openTabKeys.value = Object.keys(files.value);
-          activeFileKey.value = openTabKeys.value[0] || null;
-          cloneStatus = response.cloneInfo || cloneStatus;
-          if (Array.isArray(response.workspace.savedProjects)) {
-            savedProjects.value = response.workspace.savedProjects;
-          }
-          if (Array.isArray(response.workspace.recentHistory)) {
-            recentHistory.value = response.workspace.recentHistory;
-          }
+          hydrateWorkspace({ ...response.workspace, projectOpen: true }, { freshOpen: true });
           react("Cloned! ★", repoName);
-          return cloneStatus;
+          return { ok: true, cloneInfo: response.cloneInfo || "Cloned!" };
         }
-      } catch {
-        /* offline fallback below */
+        return { ok: false, error: "Clone returned an empty workspace." };
+      } catch (err) {
+        const message = String(err && err.message ? err.message : "Clone failed.");
+        react("Clone failed", repoName);
+        return { ok: false, error: message };
       }
+    }
 
-      projectOpen.value = true;
-      projectName.value = repoName;
-      folders.value = ["src"];
-      files.value = {
-        "README.md": {
-          path: "README.md",
-          lang: "MD",
-          badge: "MD",
-          content: `# ${repoName}\n\nRepository URL: ${cleanUrl}\nBranch: ${branch || "main"}\n`
-        },
-        "main.js": {
-          path: "src/main.js",
-          lang: "MBJS",
-          badge: "JS",
-          content: `// Cloned workspace entry for ${repoName}\nconsole.log("Running ${repoName}");\n`
-        },
-        "berry.json": {
-          path: "berry.json",
-          lang: "JSON",
-          badge: "SETUP",
-          content: JSON.stringify(
-            {
-              name: repoName,
-              repository: cleanUrl,
-              branch: branch || "main",
-              entry: "src/main.js",
-              mode: setupState.execMode,
-              target: setupState.targetOs,
-              packages: setupState.packages
-            },
-            null,
-            2
-          )
+    async function openFolderFromDisk(folderPath) {
+      const clean = String(folderPath || "").trim();
+      if (!clean) return { ok: false, error: "Folder path is required." };
+      try {
+        const response = await apiClient.openWorkspaceFolder(clean);
+        if (response?.workspace?.files) {
+          hydrateWorkspace({ ...response.workspace, projectOpen: true }, { freshOpen: true });
+          react("Folder opened ★", projectName.value);
+          return { ok: true, projectName: projectName.value };
         }
-      };
-      openTabKeys.value = Object.keys(files.value);
-      activeFileKey.value = "README.md";
-      registerLocalProject(repoName, "Pure MBJS Script", cleanUrl);
-      addSnapshot(`Cloned repository "${repoName}" from ${cleanUrl}.`);
-      pushRecent("project", repoName, repoName);
-      react("Cloned! ★", repoName);
-      return cloneStatus;
+        return { ok: false, error: "Folder opened but returned no files." };
+      } catch (err) {
+        return { ok: false, error: String(err && err.message ? err.message : "Open folder failed.") };
+      }
     }
 
     function returnToMain() {
@@ -1334,7 +1369,11 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       addSnapshot(`Returned to Main launcher from "${projectName.value}".`);
       react("Main Hub", "Pick project!");
 
-      apiClient.closeWorkspaceProject().catch(() => {});
+      apiClient.closeWorkspaceProject().finally(() => {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("mbbide:scm-refresh"));
+        }
+      });
     }
 
     function openRecentItem(item) {
@@ -1405,7 +1444,9 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       handleDropFilesToExplorer,
       handleDropToEditor,
       selectFile,
+      loadMediaFileContent,
       openDiskFile,
+      openGitDiff,
       openExtensionTab,
       openMultipleFilesByPath,
       deleteExplorerPaths,
@@ -1434,6 +1475,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       openDiskProjectFolder,
       loadPickedBrowserFolder,
       cloneRepository,
+      openFolderFromDisk,
       returnToMain,
       openRecentItem,
       toggleExplorerDrawer,

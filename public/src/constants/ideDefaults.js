@@ -23,6 +23,7 @@ window.__MBB.define("constants/ideDefaults", (_require, exports) => {
   ];
 
   const STARTER_KIT_OPTIONS = [
+    { value: "Zero Template (Empty)", label: "🫙 No Use Template (Kosongan)" },
     { value: "Vue + Crystallium UI", label: "🌸 Vue + Crystallium UI" },
     { value: "HVM (Rspack + Vue 3)", label: "🌱 HVM (Rspack + Vue 3)" },
     { value: "SHVM (static bundle)", label: "📦 SHVM (static bundle)" },
@@ -78,6 +79,13 @@ window.__MBB.define("constants/ideDefaults", (_require, exports) => {
   };
 
   function createStarterBundle(projectName, starterKit, setup) {
+    if (starterKit === "Zero Template (Empty)") {
+      return {
+        folders: [],
+        files: {}
+      };
+    }
+
     const mode = setup?.execMode || "JIT Fast";
     const target = setup?.targetOs || "UBerryNix";
     const packages = setup?.packages || ["berry:ui", "mochi:fs"];

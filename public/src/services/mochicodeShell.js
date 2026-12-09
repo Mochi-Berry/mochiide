@@ -278,11 +278,14 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
           modals.openModal("gitClone");
           return "Opened Git Clone dialog.";
         }
-        const status = await workspace.cloneRepository({
+        const result = await workspace.cloneRepository({
           repoUrl: String(repoUrl).trim(),
           branch: String(branch || "main")
         });
-        return `Cloned repository into "${workspace.projectName.value}" (${status}).`;
+        if (result && result.ok === false) {
+          throw new Error(result.error || "Clone failed.");
+        }
+        return `Cloned repository into "${workspace.projectName.value}" (${result && result.cloneInfo ? result.cloneInfo : "ok"}).`;
       },
 
       async setup(opts) {

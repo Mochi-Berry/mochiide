@@ -44,6 +44,13 @@ function base64ToBytes(b64) {
   return new Uint8Array(out);
 }
 
+/* mbjs std file read/write require a plain ArrayBuffer, not a Uint8Array. */
+function arrayBufferOf(bytes) {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (view.byteOffset === 0 && view.byteLength === view.buffer.byteLength) return view.buffer;
+  return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
+}
+
 function bytesToBase64(bytes) {
   let out = "";
   for (let i = 0; i < bytes.length; i += 3) {
@@ -583,7 +590,7 @@ export function uploadThemeZipPackage({ filename = "custom-theme.zip", base64 = 
   const bytes = base64ToBytes(base64);
   const f = std.open(destZip, "wb");
   if (!f) throw new Error(`Unable to write uploaded zip: ${destZip}`);
-  f.write(bytes, 0, bytes.length);
+  f.write(arrayBufferOf(bytes), 0, bytes.length);
   f.close();
 
   const baseName = safeName.replace(/\.(vsix|zip)$/i, "") || `theme-${Date.now()}`;
@@ -647,13 +654,13 @@ export function exportThemeZipPackage(themeIdOrDir = "") {
     f.seek(0, std.SEEK_END);
     const size = Number(f.tell());
     f.seek(0, std.SEEK_SET);
-    const buf = new Uint8Array(size);
-    if (size > 0) f.read(buf, 0, size);
+    const ab = new ArrayBuffer(size);
+    if (size > 0) f.read(ab, 0, size);
     return {
       ok: true,
       filename: zipName,
       sizeBytes: size,
-      base64: bytesToBase64(buf)
+      base64: bytesToBase64(new Uint8Array(ab))
     };
   } finally {
     f.close();
@@ -689,9 +696,9 @@ function readIconDataUrl(extRoot, relIconPath) {
       const size = Number(f.tell());
       f.seek(0, std.SEEK_SET);
       if (!Number.isFinite(size) || size <= 0 || size > 512 * 1024) return "";
-      const buf = new Uint8Array(size);
-      f.read(buf, 0, size);
-      return `data:${mime};base64,${bytesToBase64(buf)}`;
+      const ab = new ArrayBuffer(size);
+      f.read(ab, 0, size);
+      return `data:${mime};base64,${bytesToBase64(new Uint8Array(ab))}`;
     } finally {
       f.close();
     }
@@ -1008,7 +1015,7 @@ export function uploadExtensionArchive({ filename = "extension.vsix", base64 = "
   const bytes = base64ToBytes(base64);
   const f = std.open(destFile, "wb");
   if (!f) throw new Error(`Unable to write extension archive: ${destFile}`);
-  f.write(bytes, 0, bytes.length);
+  f.write(arrayBufferOf(bytes), 0, bytes.length);
   f.close();
   return installFromArchivePath({ archivePath: destFile, trust });
 }

@@ -57,7 +57,13 @@ typedef struct {
     char *buf;
     size_t len;
     size_t cap;
+    /* Async, coalesced ResizePseudoConsole (it can block ~2 s with the bundled conpty). */
+    volatile LONG resizeBusy;
+    LONG resizeSeq;
+    COORD wantSize;
 } ProcSlot;
+
+static void wait_resize_idle(ProcSlot *p);
 
 static ProcSlot g_procs[MAX_PROCS];
 
@@ -69,6 +75,50 @@ static UpdateProcAttrFn pUpdateAttr = NULL;
 static DeleteProcAttrListFn pDeleteAttrList = NULL;
 static int g_conptyChecked = 0;
 static int g_conptyAvailable = 0;
+/* 2 = bundled conpty.dll + OpenConsole.exe, 1 = inbox kernel32 ConPTY, 0 = none */
+static int g_conptyBackend = 0;
+
+/*
+ * Like VSCode (node-pty "useConptyDll"): prefer the conpty.dll shipped by the
+ * Windows Terminal project (NuGet Microsoft.Windows.Console.ConPTY), placed in
+ * "<dir of mochiproc.dll>\conpty\conpty.dll" next to its OpenConsole.exe.
+ * The inbox ConPTY of older Windows 10 builds swallows mouse-mode requests
+ * (DECSET 1000/1002/1003/1006), so clicks never reach TUI apps; the bundled
+ * OpenConsole passes them through. Set MBBIDE_INBOX_CONPTY=1 to opt out.
+ */
+static HMODULE load_bundled_conpty(void)
+{
+    char flag[8];
+    if (GetEnvironmentVariableA("MBBIDE_INBOX_CONPTY", flag, sizeof(flag)) > 0 && flag[0] == '1')
+        return NULL;
+
+    HMODULE self = NULL;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCSTR)&load_bundled_conpty, &self))
+        return NULL;
+
+    char path[MAX_PATH];
+    DWORD n = GetModuleFileNameA(self, path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH)
+        return NULL;
+    char *bs = strrchr(path, '\\');
+    char *fs = strrchr(path, '/');
+    char *slash = (bs > fs) ? bs : fs;
+    if (!slash)
+        return NULL;
+    slash[1] = '\0';
+    static const char rel[] = "conpty\\conpty.dll";
+    if (strlen(path) + sizeof(rel) >= MAX_PATH)
+        return NULL;
+    strcat(path, rel);
+    for (char *c = path; *c; ++c)
+        if (*c == '/')
+            *c = '\\';
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        return NULL;
+    /* Altered search path: conpty.dll resolves OpenConsole.exe/deps from its own folder. */
+    return LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+}
 
 static void init_conpty_api(void)
 {
@@ -78,14 +128,35 @@ static void init_conpty_api(void)
     HMODULE k32 = GetModuleHandleA("kernel32.dll");
     if (!k32)
         return;
-    pCreatePseudoConsole = (CreatePseudoConsoleFn)GetProcAddress(k32, "CreatePseudoConsole");
-    pResizePseudoConsole = (ResizePseudoConsoleFn)GetProcAddress(k32, "ResizePseudoConsole");
-    pClosePseudoConsole = (ClosePseudoConsoleFn)GetProcAddress(k32, "ClosePseudoConsole");
+
+    HMODULE bundled = load_bundled_conpty();
+    if (bundled) {
+        CreatePseudoConsoleFn c = (CreatePseudoConsoleFn)GetProcAddress(bundled, "ConptyCreatePseudoConsole");
+        ResizePseudoConsoleFn r = (ResizePseudoConsoleFn)GetProcAddress(bundled, "ConptyResizePseudoConsole");
+        ClosePseudoConsoleFn x = (ClosePseudoConsoleFn)GetProcAddress(bundled, "ConptyClosePseudoConsole");
+        if (c && r && x) {
+            pCreatePseudoConsole = c;
+            pResizePseudoConsole = r;
+            pClosePseudoConsole = x;
+            g_conptyBackend = 2;
+        } else {
+            FreeLibrary(bundled);
+        }
+    }
+    if (g_conptyBackend != 2) {
+        pCreatePseudoConsole = (CreatePseudoConsoleFn)GetProcAddress(k32, "CreatePseudoConsole");
+        pResizePseudoConsole = (ResizePseudoConsoleFn)GetProcAddress(k32, "ResizePseudoConsole");
+        pClosePseudoConsole = (ClosePseudoConsoleFn)GetProcAddress(k32, "ClosePseudoConsole");
+    }
     pInitAttrList = (InitProcAttrListFn)GetProcAddress(k32, "InitializeProcThreadAttributeList");
     pUpdateAttr = (UpdateProcAttrFn)GetProcAddress(k32, "UpdateProcThreadAttribute");
     pDeleteAttrList = (DeleteProcAttrListFn)GetProcAddress(k32, "DeleteProcThreadAttributeList");
     g_conptyAvailable = (pCreatePseudoConsole && pResizePseudoConsole && pClosePseudoConsole &&
                          pInitAttrList && pUpdateAttr && pDeleteAttrList) ? 1 : 0;
+    if (g_conptyAvailable && g_conptyBackend == 0)
+        g_conptyBackend = 1;
+    if (!g_conptyAvailable)
+        g_conptyBackend = 0;
 }
 
 static ProcSlot *get_slot(int id)
@@ -156,6 +227,7 @@ static DWORD WINAPI watcher_proc(LPVOID arg)
         LeaveCriticalSection(&p->lock);
     }
     if (p->isPty && p->hPC && pClosePseudoConsole && !p->closing) {
+        wait_resize_idle(p);
         HPCON_T pc = p->hPC;
         p->hPC = NULL;
         pClosePseudoConsole(pc);
@@ -220,6 +292,14 @@ static int spawn_conpty(ProcSlot *p, char *cmdMutable, const char *cwdOwned, int
     memset(&pi, 0, sizeof(pi));
     siEx.StartupInfo.cb = sizeof(MBJS_STARTUPINFOEXA);
     siEx.lpAttributeList = attrList;
+    /* Same as Windows Terminal / node-pty: with STARTF_USESTDHANDLES and NULL handles the
+     * child always binds to the pseudoconsole. Without it, a server started with redirected
+     * stdio (npm start, a log file, a service) hands ITS std handles to the shell, which then
+     * exits immediately (code 0) — every terminal tab died on such servers. */
+    siEx.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    siEx.StartupInfo.hStdInput = NULL;
+    siEx.StartupInfo.hStdOutput = NULL;
+    siEx.StartupInfo.hStdError = NULL;
 
     BOOL created = CreateProcessA(
         NULL,
@@ -378,9 +458,13 @@ static MBJSValue js_spawn(MBJSContext *ctx, MBJSValueConst this_val,
     double colsNum = 100, rowsNum = 28;
     if (argc >= 3) rt.ToFloat64(ctx, &colsNum, argv[2]);
     if (argc >= 4) rt.ToFloat64(ctx, &rowsNum, argv[3]);
+    /* 5th arg forcePipe: plain stdout/stderr pipes (no ConPTY, no VT escapes) for
+     * one-shot command execution with clean text output. */
+    double forcePipe = 0;
+    if (argc >= 5) rt.ToFloat64(ctx, &forcePipe, argv[4]);
 
     ProcSlot *p = &g_procs[slotIdx];
-    int ok = spawn_conpty(p, cmdMutable, cwdOwned, (int)colsNum, (int)rowsNum);
+    int ok = forcePipe != 0 ? -1 : spawn_conpty(p, cmdMutable, cwdOwned, (int)colsNum, (int)rowsNum);
     if (ok != 0)
         ok = spawn_pipe_fallback(p, cmdMutable, cwdOwned);
 
@@ -491,6 +575,37 @@ static MBJSValue js_wait_output(MBJSContext *ctx, MBJSValueConst this_val,
     }
 }
 
+/* Resize worker: applies the latest requested size; loops while newer requests arrive. Runs off
+ * the JS thread because ResizePseudoConsole can block for seconds, freezing the whole server. */
+static DWORD WINAPI resize_worker(LPVOID arg)
+{
+    ProcSlot *p = (ProcSlot *)arg;
+    for (;;) {
+        EnterCriticalSection(&p->lock);
+        LONG seq = p->resizeSeq;
+        COORD sz = p->wantSize;
+        HPCON_T pc = p->hPC;
+        int closing = p->closing;
+        LeaveCriticalSection(&p->lock);
+        if (pc && !closing && pResizePseudoConsole)
+            pResizePseudoConsole(pc, sz);
+        EnterCriticalSection(&p->lock);
+        if (p->resizeSeq == seq || p->closing || !p->hPC) {
+            p->resizeBusy = 0;
+            LeaveCriticalSection(&p->lock);
+            return 0;
+        }
+        LeaveCriticalSection(&p->lock);
+    }
+}
+
+/* Before closing the pseudoconsole, let an in-flight resize finish (bounded). */
+static void wait_resize_idle(ProcSlot *p)
+{
+    for (int i = 0; i < 400 && p->resizeBusy; i++)
+        Sleep(10);
+}
+
 static MBJSValue js_resize(MBJSContext *ctx, MBJSValueConst this_val,
                            int argc, MBJSValueConst *argv)
 {
@@ -508,8 +623,24 @@ static MBJSValue js_resize(MBJSContext *ctx, MBJSValueConst this_val,
     COORD sz;
     sz.X = (SHORT)(colsNum > 20 && colsNum <= 400 ? colsNum : 100);
     sz.Y = (SHORT)(rowsNum > 5 && rowsNum <= 200 ? rowsNum : 28);
-    HRESULT hr = pResizePseudoConsole(p->hPC, sz);
-    return MBJS_NewInt32(ctx, SUCCEEDED(hr) ? 1 : 0);
+
+    int startWorker = 0;
+    EnterCriticalSection(&p->lock);
+    p->wantSize = sz;
+    p->resizeSeq++;
+    if (!p->resizeBusy && !p->closing) {
+        p->resizeBusy = 1;
+        startWorker = 1;
+    }
+    LeaveCriticalSection(&p->lock);
+    if (startWorker) {
+        HANDLE t = CreateThread(NULL, 0, resize_worker, p, 0, NULL);
+        if (t)
+            CloseHandle(t);
+        else
+            p->resizeBusy = 0;
+    }
+    return MBJS_NewInt32(ctx, 1);
 }
 
 static MBJSValue js_is_pty(MBJSContext *ctx, MBJSValueConst this_val,
@@ -576,6 +707,7 @@ static MBJSValue js_kill(MBJSContext *ctx, MBJSValueConst this_val,
         TerminateProcess(p->hProcess, 0);
     }
     if (p->isPty && p->hPC && pClosePseudoConsole) {
+        wait_resize_idle(p);
         HPCON_T pc = p->hPC;
         p->hPC = NULL;
         pClosePseudoConsole(pc);
@@ -710,10 +842,52 @@ static MBJSValue js_chrome_zoom(MBJSContext *ctx, MBJSValueConst this_val,
     return MBJS_NewInt32(ctx, total == 4 ? 1 : 0);
 }
 
+/* closeStdin(id): close our end of the child's stdin pipe so anything reading stdin
+ * gets EOF immediately instead of waiting forever (pipe-mode processes). */
+static MBJSValue js_close_stdin(MBJSContext *ctx, MBJSValueConst this_val,
+                                int argc, MBJSValueConst *argv)
+{
+    (void)this_val;
+    double idNum = -1;
+    if (argc < 1 || rt.ToFloat64(ctx, &idNum, argv[0]) != 0)
+        return MBJS_NewInt32(ctx, 0);
+    ProcSlot *p = get_slot((int)idNum);
+    if (!p || p->isPty || !p->hStdinWrite)
+        return MBJS_NewInt32(ctx, 0);
+    CloseHandle(p->hStdinWrite);
+    p->hStdinWrite = NULL;
+    return MBJS_NewInt32(ctx, 1);
+}
+
+/* pid(id): OS process id (for killing the whole tree with taskkill /T). */
+static MBJSValue js_pid(MBJSContext *ctx, MBJSValueConst this_val,
+                        int argc, MBJSValueConst *argv)
+{
+    (void)this_val;
+    double idNum = -1;
+    if (argc < 1 || rt.ToFloat64(ctx, &idNum, argv[0]) != 0)
+        return MBJS_NewInt32(ctx, 0);
+    ProcSlot *p = get_slot((int)idNum);
+    if (!p || !p->hProcess)
+        return MBJS_NewInt32(ctx, 0);
+    return MBJS_NewInt32(ctx, (int32_t)GetProcessId(p->hProcess));
+}
+
+/* conptyBackend() -> 2 bundled conpty.dll, 1 inbox ConPTY, 0 pipe fallback only */
+static MBJSValue js_conpty_backend(MBJSContext *ctx, MBJSValueConst this_val,
+                                   int argc, MBJSValueConst *argv)
+{
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+    init_conpty_api();
+    return MBJS_NewInt32(ctx, g_conptyBackend);
+}
+
 static int proc_mod_init(MBJSContext *ctx, MBJSModuleDef *m)
 {
     const MBJSCFunctionListEntry tab[] = {
-        MBJS_CFUNC_DEF("spawn", 4, js_spawn),
+        MBJS_CFUNC_DEF("spawn", 5, js_spawn),
         MBJS_CFUNC_DEF("write", 2, js_write),
         MBJS_CFUNC_DEF("read", 1, js_read),
         MBJS_CFUNC_DEF("waitOutput", 2, js_wait_output),
@@ -723,6 +897,9 @@ static int proc_mod_init(MBJSContext *ctx, MBJSModuleDef *m)
         MBJS_CFUNC_DEF("exitCode", 1, js_exit_code),
         MBJS_CFUNC_DEF("kill", 1, js_kill),
         MBJS_CFUNC_DEF("chromeZoom", 1, js_chrome_zoom),
+        MBJS_CFUNC_DEF("conptyBackend", 0, js_conpty_backend),
+        MBJS_CFUNC_DEF("closeStdin", 1, js_close_stdin),
+        MBJS_CFUNC_DEF("pid", 1, js_pid),
     };
     return rt.SetModuleExportList(ctx, m, tab, (int)(sizeof(tab) / sizeof(tab[0])));
 }
@@ -730,7 +907,7 @@ static int proc_mod_init(MBJSContext *ctx, MBJSModuleDef *m)
 MBJS_MODULE_EXTERN MBJSModuleDef *mbjs_init_module(MBJSContext *ctx, const char *name)
 {
     const MBJSCFunctionListEntry tab[] = {
-        MBJS_CFUNC_DEF("spawn", 4, js_spawn),
+        MBJS_CFUNC_DEF("spawn", 5, js_spawn),
         MBJS_CFUNC_DEF("write", 2, js_write),
         MBJS_CFUNC_DEF("read", 1, js_read),
         MBJS_CFUNC_DEF("waitOutput", 2, js_wait_output),
@@ -740,6 +917,9 @@ MBJS_MODULE_EXTERN MBJSModuleDef *mbjs_init_module(MBJSContext *ctx, const char 
         MBJS_CFUNC_DEF("exitCode", 1, js_exit_code),
         MBJS_CFUNC_DEF("kill", 1, js_kill),
         MBJS_CFUNC_DEF("chromeZoom", 1, js_chrome_zoom),
+        MBJS_CFUNC_DEF("conptyBackend", 0, js_conpty_backend),
+        MBJS_CFUNC_DEF("closeStdin", 1, js_close_stdin),
+        MBJS_CFUNC_DEF("pid", 1, js_pid),
     };
     const char *missing = mbjs_runtime_resolve(&rt);
     MBJSModuleDef *m;

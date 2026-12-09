@@ -1,17 +1,34 @@
 <template>
   <main class="notebook-spread">
+    <SourceControlPanel
+      v-if="activeView === 'scm'"
+      :git="git"
+      :is-drawer-open="isDrawerOpen"
+      @refresh="$emit('refresh-git')"
+      @open-remote="$emit('open-remote')"
+    />
+
     <ExplorerSidebar
+      v-else
       :project-name="projectName"
+      :project-source="projectSource"
+      :disk-root="diskRoot"
       :target-os="setupState.targetOs"
-      :files="files"
+      :tree-groups="treeGroups"
       :active-file-key="activeFileKey"
       :is-drawer-open="isDrawerOpen"
+      :git-status-map="gitStatusMap"
       :bubble-berry="bubbleBerry"
       :bubble-chan="bubbleChan"
       :custom-images="customImages"
       @select-file="$emit('select-file', $event)"
+      @toggle-folder="$emit('toggle-folder', $event)"
       @open-modal="$emit('open-modal', $event)"
       @pick-mascot="$emit('pick-mascot', $event)"
+      @rename-path="$emit('rename-path', $event)"
+      @delete-path="$emit('delete-path', $event)"
+      @refresh="$emit('refresh-workspace')"
+      @load-folder="$emit('load-folder')"
     />
 
     <SpiralSpine />
@@ -43,6 +60,7 @@
 
 <script setup>
 import ExplorerSidebar from "./ExplorerSidebar.vue";
+import SourceControlPanel from "./SourceControlPanel.vue";
 import SpiralSpine from "./SpiralSpine.vue";
 import EditorTabs from "./EditorTabs.vue";
 import EditorBreadcrumbs from "./EditorBreadcrumbs.vue";
@@ -50,14 +68,19 @@ import CodeEditor from "./CodeEditor.vue";
 
 defineProps({
   projectName: { type: String, required: true },
+  projectSource: { type: String, default: "" },
+  diskRoot: { type: String, default: "" },
   setupState: { type: Object, required: true },
-  files: { type: Object, required: true },
+  treeGroups: { type: Object, required: true },
   openTabs: { type: Array, required: true },
   activeFileKey: { type: String, required: true },
   activeFile: { type: Object, default: null },
   breadcrumbSegments: { type: Array, required: true },
   editorFontSize: { type: String, default: "13.5px" },
   isDrawerOpen: { type: Boolean, default: false },
+  activeView: { type: String, default: "explorer" },
+  git: { type: Object, default: null },
+  gitStatusMap: { type: Object, default: () => ({}) },
   bubbleBerry: { type: String, required: true },
   bubbleChan: { type: String, required: true },
   customImages: { type: Object, required: true }
@@ -69,7 +92,14 @@ defineEmits([
   "update-content",
   "cursor-change",
   "open-modal",
-  "pick-mascot"
+  "pick-mascot",
+  "toggle-folder",
+  "rename-path",
+  "delete-path",
+  "refresh-workspace",
+  "refresh-git",
+  "open-remote",
+  "load-folder"
 ]);
 </script>
 

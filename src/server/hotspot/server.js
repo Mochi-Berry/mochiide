@@ -10,7 +10,7 @@
 import { registerApiRoutes } from "../routes.js";
 import { createGuestContext } from "../sessionContext.js";
 import { getFaviconSvg } from "../logoAssets.js";
-import { DEVICE_COOKIE, cookieHeader, makeDeviceCookieToken } from "./identity.js";
+import { DEVICE_COOKIE, cookieHeader, hostOnly, makeDeviceCookieToken, parseCookies, verifyDeviceCookieToken } from "./identity.js";
 import { isPortBusy } from "./registry.js";
 
 const GUEST_MIME_TYPES = {
@@ -54,7 +54,33 @@ export function createDevicePool({ registry, createHttpApp, frontend, engineStat
   function buildApp(ctx) {
     const app = createHttpApp();
     app.use(createHttpApp.json());
+
+    /* One device per port. Cookies are shared by host (not port), so the signed device
+     * cookie is the only thing that tells devices apart: a request whose device is not this
+     * port's owner is sent back to the lobby (which routes it to its OWN port) instead of
+     * being served — and re-cookied as — this device's isolated workspace and terminals. */
+    app.use((req, res, next) => {
+      const p = String(req.path || "/");
+      if (p === "/favicon.svg" || p === "/favicon.ico" || p === "/favicon.png") return next();
+      const cookies = parseCookies(req.headers.cookie);
+      const deviceId = verifyDeviceCookieToken(registry.secret, cookies[DEVICE_COOKIE]);
+      if (deviceId === ctx.id) return next();
+      if (p.startsWith("/api/")) {
+        res.status(403).json({ ok: false, error: "This port belongs to another device. Open the hotspot lobby to get your own." });
+        return;
+      }
+      const lobby = `http://${hostOnly(req.headers.host) || "127.0.0.1"}:${registry.basePort}/`;
+      res.set("Cache-Control", "no-store");
+      res.set("Content-Length", "0");
+      res.redirect(302, lobby);
+    });
+
+    app.get("/api/version", (_req, res) => {
+      res.set("Cache-Control", "no-store");
+      res.json({ ok: true, name: "Mochi IDE", ...frontend.buildInfo(), canFlush: false });
+    });
     registerApiRoutes(app, ctx);
+
 
     app.get("/", (req, res) => {
       res.set("Cache-Control", "no-store");
@@ -92,7 +118,7 @@ export function createDevicePool({ registry, createHttpApp, frontend, engineStat
         res.status(404).end("vue.global.prod.js not found");
         return;
       }
-      res.set("Cache-Control", "public, max-age=86400, immutable");
+      res.set("Cache-Control", _req.query && _req.query.v ? "public, max-age=31536000, immutable" : "no-cache");
       res.end(vueJs, "application/javascript; charset=utf-8");
     });
 
@@ -103,7 +129,7 @@ export function createDevicePool({ registry, createHttpApp, frontend, engineStat
         res.status(404).json({ error: "Not Found", path: req.path });
         return;
       }
-      res.set("Cache-Control", "public, max-age=3600");
+      res.set("Cache-Control", req.query && req.query.v ? "public, max-age=31536000, immutable" : "no-cache");
       res.end(data, guestMimeFor(reqPath));
     });
 

@@ -63,6 +63,14 @@ window.__MBB.define("components/workbench/EmptyEditorWelcome", (require, _export
           >
             📂 Load Project
           </button>
+          <button
+            v-if="!projectOpen"
+            type="button"
+            class="tool-pill pill-loadproj"
+            @click="$emit('open-modal', 'folderPicker')"
+          >
+            📂 Load Folder from Disk…
+          </button>
           <button type="button" class="tool-pill pill-setup" @click="$emit('open-modal', 'mochiSetup')">
             🎀 Mochi Setup
           </button>

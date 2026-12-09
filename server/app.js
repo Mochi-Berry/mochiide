@@ -2,8 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { Hono } from "hono";
 import { DIST_DIR } from "./config/env.js";
+import { MOCHI_IDE_NAME, MOCHI_IDE_VERSION } from "../src/version.js";
 import { registerEngineRoutes } from "./routes/engineRoutes.js";
 import { registerWorkspaceRoutes } from "./routes/workspaceRoutes.js";
+import { registerGitRoutes } from "./routes/gitRoutes.js";
+import { registerTerminalRoutes } from "./routes/terminalRoutes.js";
+import { createFrontendCache } from "../src/server/frontendCache.js";
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -46,6 +50,45 @@ export function createApp() {
 
   registerEngineRoutes(app);
   registerWorkspaceRoutes(app);
+  registerGitRoutes(app);
+  registerTerminalRoutes(app);
+
+  /* MBBIDE_UI=public serves the full workbench (public/src, same UI as the mbjs server) instead
+   * of the dist/ SPA. Used by the KMP hosts (Linux/macOS desktop and Android/Alpine). */
+  const usePublicUi = process.env.MBBIDE_UI === "public";
+  const frontend = usePublicUi
+    ? createFrontendCache({ readFileSync: (p) => fs.readFileSync(p, "utf8") }, { version: MOCHI_IDE_VERSION })
+    : null;
+  const startedAt = Date.now();
+
+  app.get("/api/version", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({ ok: true, name: MOCHI_IDE_NAME, backend: "node", ...(frontend ? frontend.buildInfo() : { version: MOCHI_IDE_VERSION, buildId: "dist" }), serverStartedAt: startedAt });
+  });
+  /* Delete cache: rebuild the in-memory public/ bundle, or (dist/ mode) report the static
+   * build so the client clears browser caches and reloads with a cache-busting query. */
+  app.post("/api/cache/flush", (c) => {
+    c.header("Cache-Control", "no-store");
+    if (!frontend) {
+      const files = fs.existsSync(DIST_DIR) ? fs.readdirSync(DIST_DIR).length : 0;
+      return c.json({ ok: true, mode: "static-dist", version: MOCHI_IDE_VERSION, previousBuildId: "dist", buildId: "dist", changed: false, filesDropped: files, buildMs: 0 });
+    }
+    return c.json(frontend.flush());
+  });
+
+  if (frontend) {
+    app.get("/", (c) => {
+      c.header("Cache-Control", "no-store");
+      return c.html(frontend.renderHtml({ hotspot: { role: "owner", enabled: false } }));
+    });
+    app.get("/*", (c) => {
+      const rel = decodeURIComponent(c.req.path).replace(/^\/+/, "");
+      const data = rel && !rel.startsWith("api/") ? frontend.readPublic(rel) : null;
+      if (data === null) return c.notFound();
+      c.header("Cache-Control", c.req.query("v") ? "public, max-age=31536000, immutable" : "no-cache");
+      return new Response(data, { headers: { "content-type": mimeFor(rel) } });
+    });
+  }
 
   // Serve the built Vue SPA (production mode)
   app.get("*", (c) => {
@@ -54,14 +97,14 @@ export function createApp() {
     const file = resolveDistFile(c.req.path);
     if (file && fs.existsSync(file) && fs.statSync(file).isFile()) {
       return new Response(fs.readFileSync(file), {
-        headers: { "content-type": mimeFor(file) }
+        headers: { "content-type": mimeFor(file), "cache-control": "no-cache" }
       });
     }
 
     const index = path.join(DIST_DIR, "index.html");
     if (fs.existsSync(index)) {
       return new Response(fs.readFileSync(index), {
-        headers: { "content-type": "text/html; charset=utf-8" }
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" }
       });
     }
 

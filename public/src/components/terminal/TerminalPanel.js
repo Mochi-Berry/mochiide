@@ -1,5 +1,28 @@
 window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, module) => {
   const { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } = window.Vue;
+  const { ptySinks } = _require("composables/useTerminal");
+
+  /* Terminal rendering follows VSCode: one xterm.js instance per terminal tab,
+   * fed with the raw ConPTY byte stream. xterm handles alternate screen,
+   * scroll regions, 256/true colour, bracketed paste and mouse reporting, so
+   * full-screen TUIs (opencode, vim, htop...) and clicks inside them work. */
+  function xtermTheme() {
+    const dark = document.body.classList.contains("theme-vscode-100");
+    if (dark) {
+      return {
+        background: "#181818", foreground: "#cccccc", cursor: "#aeafad",
+        selectionBackground: "#264f78"
+      };
+    }
+    return {
+      background: "#fffdfe", foreground: "#2d1e38", cursor: "#ff5ca8", cursorAccent: "#ffffff",
+      selectionBackground: "rgba(255, 92, 168, 0.28)",
+      black: "#2d1e38", red: "#cf222e", green: "#1a7f37", yellow: "#9a6700",
+      blue: "#0969da", magenta: "#8250df", cyan: "#1b7c83", white: "#6e7781",
+      brightBlack: "#57606a", brightRed: "#a40e26", brightGreen: "#116329", brightYellow: "#7d4e00",
+      brightBlue: "#218bff", brightMagenta: "#a475f9", brightCyan: "#3192aa", brightWhite: "#8c959f"
+    };
+  }
 
   module.exports = defineComponent({
     name: "TerminalPanel",
@@ -52,6 +75,208 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
         return Boolean(tab && tab.shellMode !== "mochicode");
       }
 
+      /* ---- xterm.js instances (one per PTY tab) ---- */
+      const useXterm = typeof window.Terminal === "function";
+      const xterms = new Map();
+      const hostRefCallbacks = new Map();
+      const ptyTabs = computed(() => (props.terminals || []).filter((t) => isPtyTab(t)));
+
+      function copySelection(term) {
+        const text = term.getSelection();
+        if (text && navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(() => {});
+        term.clearSelection();
+      }
+
+      function mountXterm(tab, el) {
+        const existing = xterms.get(tab.id);
+        if (existing && existing.el === el) return;
+        if (existing) disposeXterm(tab.id);
+
+        const term = new window.Terminal({
+          fontFamily: 'Consolas, "Cascadia Mono", "JetBrains Mono", Menlo, monospace',
+          fontSize: 13,
+          lineHeight: 1.15,
+          cursorBlink: true,
+          scrollback: 5000,
+          allowProposedApi: true,
+          macOptionIsMeta: true,
+          theme: xtermTheme(),
+          // Same hint VSCode passes so xterm applies ConPTY reflow heuristics.
+          windowsPty: { backend: "conpty", buildNumber: 19045 }
+        });
+        const FitCtor = window.FitAddon && window.FitAddon.FitAddon;
+        const fit = FitCtor ? new FitCtor() : null;
+        if (fit) term.loadAddon(fit);
+        term.open(el);
+        if (tab._raw) term.write(tab._raw);
+
+        const sink = { write: (d) => term.write(d), reset: () => term.reset() };
+        ptySinks.attach(tab.id, sink);
+
+        term.onData((d) => emit("pty-data", tab.id, d));
+        term.onBinary((d) => emit("pty-data", tab.id, d));
+        term.onFocus && term.onFocus(() => { ptyFocused.value = true; });
+        term.onBlur && term.onBlur(() => { ptyFocused.value = false; });
+
+        // VSCode keybindings: Ctrl+C copies when there is a selection (else ^C
+        // goes to the shell), Ctrl+Shift+C always copies, Ctrl+V / Ctrl+Shift+V
+        // paste through the browser's paste event (xterm turns it into input).
+        term.attachCustomKeyEventHandler((ev) => {
+          if (ev.type !== "keydown") return true;
+          const mod = ev.ctrlKey || ev.metaKey;
+          const k = String(ev.key || "").toLowerCase();
+          if (mod && k === "c" && (ev.shiftKey || term.hasSelection())) {
+            copySelection(term);
+            ev.preventDefault();
+            return false;
+          }
+          if (mod && k === "v") return false;
+          return true;
+        });
+
+        attachTouchMouse(term, el);
+
+        const entry = { term, fit, el, sink, ro: null, lastCols: 0, lastRows: 0 };
+        entry.fitNow = () => {
+          if (!fit || !el.isConnected || el.clientWidth < 20 || el.clientHeight < 20) return;
+          try { fit.fit(); } catch { return; }
+          if (term.cols !== entry.lastCols || term.rows !== entry.lastRows) {
+            entry.lastCols = term.cols;
+            entry.lastRows = term.rows;
+            emit("pty-resize", tab.id, term.cols, term.rows);
+          }
+        };
+        if (typeof ResizeObserver === "function") {
+          entry.ro = new ResizeObserver(() => requestAnimationFrame(entry.fitNow));
+          entry.ro.observe(el);
+        }
+        requestAnimationFrame(entry.fitNow);
+        xterms.set(tab.id, entry);
+      }
+
+      /* Touch -> mouse bridge. xterm.js only listens to mouse/wheel events, so on
+       * phones a TUI that enabled mouse tracking never sees taps. Translate:
+       *   tap            -> left click (mousedown + mouseup)
+       *   drag           -> mousemove with the button held ("drag"/"any" modes)
+       *   vertical swipe -> wheel steps (scrolls lists inside the TUI)
+       * Without mouse tracking a tap just focuses the terminal (soft keyboard)
+       * and swipes keep scrolling the scrollback natively. */
+      function attachTouchMouse(term, el) {
+        let start = null;
+        let last = null;
+        let mode = "none"; // "tap" | "drag" | "wheel"
+        const tracking = () => term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== "none";
+        const screen = () => el.querySelector(".xterm-screen") || el;
+
+        function fire(type, t, extra = {}) {
+          const init = {
+            bubbles: true, cancelable: true, view: window,
+            clientX: t.clientX, clientY: t.clientY, screenX: t.screenX, screenY: t.screenY,
+            button: 0, buttons: type === "mouseup" ? 0 : 1, detail: 1, ...extra
+          };
+          // xterm attaches mousedown to the screen and mousemove/up to document.
+          const target = type === "mousedown" ? screen() : (type === "mouseup" || type === "mousemove" ? document : screen());
+          target.dispatchEvent(new MouseEvent(type, init));
+        }
+
+        el.addEventListener("touchstart", (ev) => {
+          if (ev.touches.length !== 1) { start = null; return; }
+          const t = ev.touches[0];
+          start = { x: t.clientX, y: t.clientY, time: Date.now(), t };
+          last = start;
+          mode = "tap";
+          if (tracking()) ev.preventDefault(); // keep the TUI in control, no page scroll
+        }, { passive: false });
+
+        el.addEventListener("touchmove", (ev) => {
+          if (!start || ev.touches.length !== 1) return;
+          const t = ev.touches[0];
+          const dx = t.clientX - start.x;
+          const dy = t.clientY - start.y;
+          if (!tracking()) return; // native scrollback scrolling
+          ev.preventDefault();
+          const mm = term.modes.mouseTrackingMode;
+          if (mode === "tap" && Math.hypot(dx, dy) > 10) {
+            if ((mm === "drag" || mm === "any") && Math.abs(dx) > Math.abs(dy)) {
+              mode = "drag";
+              fire("mousedown", start.t);
+            } else {
+              mode = "wheel";
+            }
+          }
+          if (mode === "drag") {
+            fire("mousemove", t);
+          } else if (mode === "wheel") {
+            const lineH = Math.max(8, el.clientHeight / Math.max(1, term.rows));
+            const steps = Math.trunc((last.y - t.clientY) / lineH);
+            if (steps !== 0) {
+              for (let i = 0; i < Math.abs(steps); i += 1) {
+                screen().dispatchEvent(new WheelEvent("wheel", {
+                  bubbles: true, cancelable: true, clientX: t.clientX, clientY: t.clientY,
+                  deltaY: steps > 0 ? 40 : -40, deltaMode: 0
+                }));
+              }
+              last = { x: t.clientX, y: t.clientY, t };
+            }
+          }
+        }, { passive: false });
+
+        el.addEventListener("touchend", (ev) => {
+          if (!start) return;
+          const t = (ev.changedTouches && ev.changedTouches[0]) || start.t;
+          if (tracking()) {
+            ev.preventDefault();
+            if (mode === "tap") {
+              fire("mousedown", start.t);
+              fire("mouseup", start.t);
+            } else if (mode === "drag") {
+              fire("mouseup", t);
+            }
+          }
+          if (mode === "tap") term.focus();
+          start = null;
+          mode = "none";
+        }, { passive: false });
+
+        el.addEventListener("touchcancel", () => {
+          if (mode === "drag" && last) fire("mouseup", last.t);
+          start = null;
+          mode = "none";
+        });
+      }
+
+      function disposeXterm(tabId) {
+        const entry = xterms.get(tabId);
+        if (!entry) return;
+        ptySinks.detach(tabId, entry.sink);
+        if (entry.ro) entry.ro.disconnect();
+        try { entry.term.dispose(); } catch { /* ignore */ }
+        xterms.delete(tabId);
+      }
+
+      // Stable ref callback per tab: an inline :ref function would be a new
+      // function every render, making Vue unmount/remount the terminal.
+      function hostRefFor(tab) {
+        let cb = hostRefCallbacks.get(tab.id);
+        if (!cb) {
+          cb = (el) => {
+            if (el) mountXterm(tab, el);
+            else disposeXterm(tab.id);
+          };
+          hostRefCallbacks.set(tab.id, cb);
+        }
+        return cb;
+      }
+
+      watch(
+        () => (props.terminals || []).map((t) => t.id).join("|"),
+        () => {
+          const alive = new Set((props.terminals || []).map((t) => t.id));
+          for (const id of Array.from(xterms.keys())) if (!alive.has(id)) disposeXterm(id);
+          for (const id of Array.from(hostRefCallbacks.keys())) if (!alive.has(id)) hostRefCallbacks.delete(id);
+        }
+      );
+
       const activeShellLabel = computed(() => {
         const tab = props.activeTerminal;
         if (!tab) return "mbjs.exe";
@@ -97,6 +322,14 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
 
       function focusInput() {
         if (document.querySelector(".modal-backdrop")) return;
+        if (useXterm && isPtyTab()) {
+          const entry = xterms.get(props.activeTerminalId);
+          if (entry) {
+            entry.fitNow();
+            entry.term.focus();
+          }
+          return;
+        }
         if (isPtyTab()) {
           ptyInputRef.value?.focus({ preventScroll: true });
         } else {
@@ -320,16 +553,48 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
         }
       }
 
+      /* Popovers float above the terminal header (fixed-positioned, opening
+       * upward like VSCode) instead of being laid out inline, which pushed the
+       * header and buttons down. */
+      const popoverStyle = ref({});
+      function computePopoverStyle(anchorEl, alignRight) {
+        const rect = anchorEl?.getBoundingClientRect?.();
+        if (!rect) return {};
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const width = Math.min(300, vw - 16);
+        const spaceAbove = rect.top - 8;
+        const spaceBelow = vh - rect.bottom - 8;
+        const openUp = spaceAbove >= 160 || spaceAbove >= spaceBelow;
+        let left = alignRight ? rect.right - width : rect.left;
+        left = Math.max(8, Math.min(left, vw - width - 8));
+        const style = {
+          position: "fixed",
+          left: left + "px",
+          width: width + "px",
+          maxHeight: Math.max(120, openUp ? spaceAbove : spaceBelow) + "px"
+        };
+        if (openUp) style.bottom = (vh - rect.top + 4) + "px";
+        else style.top = (rect.bottom + 4) + "px";
+        return style;
+      }
+
       function toggleAddMenu() {
         modeMenuOpen.value = false;
         addMenuOpen.value = !addMenuOpen.value;
-        if (addMenuOpen.value) emit("refresh-profiles");
+        if (addMenuOpen.value) {
+          popoverStyle.value = computePopoverStyle(addMenuRef.value, false);
+          emit("refresh-profiles");
+        }
       }
 
       function toggleModeMenu() {
         addMenuOpen.value = false;
         modeMenuOpen.value = !modeMenuOpen.value;
-        if (modeMenuOpen.value) emit("refresh-profiles");
+        if (modeMenuOpen.value) {
+          popoverStyle.value = computePopoverStyle(modeMenuRef.value, true);
+          emit("refresh-profiles");
+        }
       }
 
       function pickNewProfile(profile) {
@@ -368,6 +633,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
       });
 
       onBeforeUnmount(() => {
+        for (const id of Array.from(xterms.keys())) disposeXterm(id);
         document.removeEventListener("mousedown", handleOutsideMenus);
         if (resizeObserver) resizeObserver.disconnect();
       });
@@ -412,6 +678,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
         activeShellLabel,
         tabIcon,
         toggleAddMenu,
+        popoverStyle,
         toggleModeMenu,
         pickNewProfile,
         pickSwitchMode,
@@ -426,7 +693,10 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
         onTerminalDragOver,
         onTerminalDragLeave,
         onTerminalDrop,
-        segmentStyle
+        segmentStyle,
+        useXterm,
+        ptyTabs,
+        hostRefFor
       };
     },
     template: `
@@ -490,7 +760,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
                   >▾</button>
                 </div>
 
-                <div v-if="addMenuOpen" class="term-profile-popover" @click.stop>
+                <div v-if="addMenuOpen" class="term-profile-popover" :style="popoverStyle" @click.stop>
                   <div class="term-popover-title">New Terminal Profile</div>
                   <button
                     v-for="prof in shellProfiles"
@@ -535,7 +805,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
                   @click="toggleModeMenu"
                 >Mode: {{ activeShellLabel }} ▾</button>
 
-                <div v-if="modeMenuOpen" class="term-profile-popover right" @click.stop>
+                <div v-if="modeMenuOpen" class="term-profile-popover right" :style="popoverStyle" @click.stop>
                   <div class="term-popover-title">Switch Active Shell</div>
                   <button
                     v-for="prof in shellProfiles"
@@ -590,7 +860,21 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
           </div>
 
           <div
-            v-if="isPtyTab(activeTerminal)"
+            v-if="isPtyTab(activeTerminal) && useXterm"
+            class="terminal-body xterm-wrap"
+            :class="{ focused: ptyFocused }"
+          >
+            <div
+              v-for="tab in ptyTabs"
+              v-show="tab.id === activeTerminalId"
+              :key="tab.id"
+              :ref="hostRefFor(tab)"
+              class="xterm-host"
+            ></div>
+          </div>
+
+          <div
+            v-else-if="isPtyTab(activeTerminal)"
             ref="ptyLogRef"
             class="terminal-body pty-viewport"
             :class="{ focused: ptyFocused }"

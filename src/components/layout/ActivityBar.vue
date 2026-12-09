@@ -13,6 +13,15 @@
       <button
         type="button"
         class="act-btn"
+        :class="{ active: activeView === 'scm' }"
+        title="Source Control"
+        @click="$emit('open-view', 'scm')"
+      >
+        ⎇
+      </button>
+      <button
+        type="button"
+        class="act-btn"
         :class="{ active: activeModal === 'newFile' }"
         title="New File"
         @click="$emit('open-modal', 'newFile')"
@@ -66,10 +75,14 @@ defineProps({
   activeModal: {
     type: String,
     default: null
+  },
+  activeView: {
+    type: String,
+    default: "explorer"
   }
 });
 
-defineEmits(["focus-explorer", "open-modal"]);
+defineEmits(["focus-explorer", "open-modal", "open-view"]);
 </script>
 
 <style scoped>

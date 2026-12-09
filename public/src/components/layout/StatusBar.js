@@ -1,5 +1,56 @@
 window.__MBB.define("components/layout/StatusBar", (_require, _exports, module) => {
-  const { defineComponent } = window.Vue;
+  const { defineComponent, ref, onMounted, onBeforeUnmount } = window.Vue;
+
+  const BUILD = window.__MBBIDE_BUILD__ || { version: "dev", buildId: "" };
+  const VERSION_POLL_MS = 60000;
+
+  /*
+   * Delete cache / flush build.
+   * 1. server: drop the in-memory frontend cache and rebuild the bundle (owner only; device
+   *    ports on the hotspot share the owner's build, so they skip this step),
+   * 2. browser: Cache Storage + service workers (never localStorage/sessionStorage: those hold
+   *    the user's chats, layout and terminal sessions),
+   * 3. reload onto the fresh build with a cache-busting query.
+   */
+  async function flushBuild(onStep) {
+    const step = (label, state = "run", detail = "") => onStep({ label, state, detail });
+    step("Flushing server build");
+    try {
+      const res = await fetch("/api/cache/flush", { method: "POST", cache: "no-store" });
+      if (res.ok) {
+        const r = await res.json();
+        step("Flushing server build", "done", `${r.previousBuildId} → ${r.buildId} · ${r.buildMs} ms`);
+      } else {
+        step("Flushing server build", "skip", "uses the host's build");
+      }
+    } catch (err) {
+      step("Flushing server build", "fail", String(err && err.message ? err.message : err));
+    }
+
+    step("Clearing browser caches");
+    let cleared = 0;
+    try {
+      if (window.caches && caches.keys) {
+        for (const k of await caches.keys()) {
+          if (await caches.delete(k)) cleared += 1;
+        }
+      }
+      if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+        for (const reg of await navigator.serviceWorker.getRegistrations()) {
+          if (await reg.unregister()) cleared += 1;
+        }
+      }
+      step("Clearing browser caches", "done", cleared ? `${cleared} cleared` : "nothing stale");
+    } catch (err) {
+      step("Clearing browser caches", "fail", String(err && err.message ? err.message : err));
+    }
+
+    step("Reloading fresh build");
+    window.dispatchEvent(new Event("pagehide")); // persist terminals / agent runs first
+    const url = new URL(window.location.href);
+    url.searchParams.set("flush", Date.now().toString(36));
+    window.setTimeout(() => window.location.replace(url.toString()), 350);
+  }
 
   module.exports = defineComponent({
     name: "StatusBar",
@@ -13,6 +64,59 @@ window.__MBB.define("components/layout/StatusBar", (_require, _exports, module) 
       lang: { type: String, default: "MBJS" }
     },
     emits: ["open-modal", "toggle-terminal"],
+    setup() {
+      const version = BUILD.version;
+      const buildId = BUILD.buildId;
+      const flushing = ref(false);
+      const steps = ref([]);
+      const staleBuild = ref("");
+
+      function onStep(s) {
+        const i = steps.value.findIndex((x) => x.label === s.label);
+        if (i >= 0) steps.value.splice(i, 1, s);
+        else steps.value.push(s);
+      }
+
+      function deleteCache() {
+        if (flushing.value) return;
+        flushing.value = true; // the overlay shows immediately, before any request
+        steps.value = [];
+        flushBuild(onStep);
+      }
+
+      async function checkVersion() {
+        if (document.hidden || flushing.value || !buildId) return;
+        try {
+          const res = await fetch("/api/version", { cache: "no-store" });
+          if (!res.ok) return;
+          const v = await res.json();
+          staleBuild.value = v.buildId && v.buildId !== buildId ? `${v.version} (${v.buildId})` : "";
+        } catch (_e) {
+          /* server restarting: check again later */
+        }
+      }
+
+      let timer = null;
+      const onVisible = () => { if (!document.hidden) checkVersion(); };
+      onMounted(() => {
+        // Drop the cache-busting ?flush= marker from the address bar after the reload.
+        const url = new URL(window.location.href);
+        if (url.searchParams.has("flush")) {
+          url.searchParams.delete("flush");
+          window.history.replaceState(window.history.state, "", url.toString());
+        }
+        window.mbbideFlushCache = deleteCache; // also reachable from the devtools console
+        timer = window.setInterval(checkVersion, VERSION_POLL_MS);
+        document.addEventListener("visibilitychange", onVisible);
+        window.setTimeout(checkVersion, 4000);
+      });
+      onBeforeUnmount(() => {
+        window.clearInterval(timer);
+        document.removeEventListener("visibilitychange", onVisible);
+      });
+
+      return { version, buildId, flushing, steps, staleBuild, deleteCache };
+    },
     template: `
       <footer class="vscode-statusbar">
         <div class="status-left">
@@ -39,10 +143,34 @@ window.__MBB.define("components/layout/StatusBar", (_require, _exports, module) 
           <span class="status-ok">✓ 0 Errors · 0 Warnings</span>
         </div>
         <div class="status-right">
+          <button
+            v-if="staleBuild"
+            type="button"
+            class="status-pill status-stale-pill"
+            :title="'This tab runs build ' + buildId + '; the server has ' + staleBuild"
+            @click="deleteCache"
+          >⟳ New build — reload</button>
           <span>Ln {{ cursorLine }}, Col {{ cursorCol }}</span>
           <span>UTF-8</span>
           <span>{{ lang }}</span>
+          <span class="status-version" :title="'Build ' + buildId">v{{ version }}</span>
+          <button type="button" class="status-pill status-flush-pill" title="Delete cache: rebuild and reload the IDE" @click="deleteCache">🧹 Delete cache</button>
         </div>
+        <teleport to="body">
+          <div v-if="flushing" class="mbb-flush-overlay" role="alertdialog" aria-live="assertive">
+            <div class="mbb-flush-card">
+              <div class="mbb-flush-title"><span class="mbb-flush-spinner"></span> Flushing build…</div>
+              <div class="mbb-flush-sub">Mochi IDE v{{ version }}</div>
+              <ul class="mbb-flush-steps">
+                <li v-for="s in steps" :key="s.label" :class="'is-' + s.state">
+                  <span class="mbb-flush-mark">{{ s.state === 'done' ? '✓' : s.state === 'fail' ? '✗' : s.state === 'skip' ? '–' : '…' }}</span>
+                  <span>{{ s.label }}</span>
+                  <small v-if="s.detail">{{ s.detail }}</small>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </teleport>
       </footer>
     `
   });

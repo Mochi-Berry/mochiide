@@ -9,9 +9,11 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
   const EditorTabs = require("components/workbench/EditorTabs");
   const EditorBreadcrumbs = require("components/workbench/EditorBreadcrumbs");
   const CodeEditor = require("components/workbench/CodeEditor");
+  const GitDiffView = require("components/workbench/GitDiffView");
   const MediaViewer = require("components/workbench/MediaViewer");
   const ExtensionDetailView = require("components/workbench/ExtensionDetailView");
   const EmptyEditorWelcome = require("components/workbench/EmptyEditorWelcome");
+  const EditorGroupPane = require("components/workbench/EditorGroupPane");
   const { FILE_ICON_MAP } = require("constants/ideDefaults");
 
   const { computed, defineComponent, ref, watch } = window.Vue;
@@ -31,9 +33,11 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
       EditorTabs,
       EditorBreadcrumbs,
       CodeEditor,
+      GitDiffView,
       MediaViewer,
       ExtensionDetailView,
-      EmptyEditorWelcome
+      EmptyEditorWelcome,
+      EditorGroupPane
     },
     props: {
       activeSidebarView: { type: String, default: "explorer" },
@@ -53,6 +57,7 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
       breadcrumbSegments: { type: Array, required: true },
       editorFontSize: { type: String, default: "13.5px" },
       isDrawerOpen: { type: Boolean, default: false },
+      sidebarVisible: { type: Boolean, default: true },
       isRunning: { type: Boolean, default: false },
       lastRunResult: { type: Object, default: null },
       extensions: { type: Array, default: () => [] },
@@ -70,7 +75,8 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
       activeThemeLabel: { type: String, default: "" },
       bubbleBerry: { type: String, required: true },
       bubbleChan: { type: String, required: true },
-      customImages: { type: Object, required: true }
+      customImages: { type: Object, required: true },
+      editorGroups: { type: Object, default: null }
     },
     emits: [
       "select-file",
@@ -83,6 +89,9 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
       "jump-result",
       "cursor-change",
       "open-modal",
+      "open-diff",
+      "close-diff",
+      "refresh-scm",
       "load-project",
       "import-media",
       "drop-files",
@@ -115,7 +124,8 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
       "folder-context",
       "explorer-context",
       "tab-context",
-      "editor-context"
+      "editor-context",
+      "load-media"
     ],
     setup(props, { emit, expose }) {
       const spreadRef = ref(null);
@@ -123,7 +133,10 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
       const savedWidth = (() => {
         try {
           const n = Number(localStorage.getItem("mbbide_sidebar_width"));
-          return Number.isFinite(n) && n >= 185 && n <= 640 ? n : 270;
+          // Same bounds as the drag handler (185 … window-240). The old hard 640 cap threw away
+          // any wider saved width, so the sidebar "reset" to 270 on every refresh.
+          if (!Number.isFinite(n) || n < 185) return 270;
+          return Math.min(n, Math.max(300, (window.innerWidth || 1280) - 240));
         } catch {
           return 270;
         }
@@ -281,6 +294,109 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
         window.addEventListener("pointercancel", onUp);
       }
 
+      /* ---- Split editor groups (up to 4 x 2) ---- */
+      const eg = computed(() => props.editorGroups);
+      const egRows = computed(() => eg.value?.rows?.value || [["main"]]);
+      const egMulti = computed(() => egRows.value.flat().length > 1);
+      const egFocused = computed(() => eg.value?.focusedGroupId?.value || "main");
+
+      function egGroup(id) {
+        return eg.value?.getGroup(id) || { id, tabKeys: [], activeKey: null };
+      }
+      function egRowFlex(ri) {
+        const v = eg.value?.rowSizes?.value?.[ri] || 1;
+        return { flex: v + " 1 0px" };
+      }
+      function egColFlex(id) {
+        const v = eg.value?.colSizes?.value?.[id] || 1;
+        return { flex: v + " 1 0px" };
+      }
+      function egCanSplitRight(id) {
+        return Boolean(eg.value && eg.value.canSplitRight(id));
+      }
+      function egCanSplitDown() {
+        return Boolean(eg.value && (eg.value.canSplitDown() ||
+          (egRows.value[egRows.value.length - 1] || []).length < 4));
+      }
+      function egDropZone(id) {
+        const st = eg.value?.tabDrag;
+        if (!st || !st.active || st.targetGroup !== id || !st.zone || st.zone === "tabs") return null;
+        return st.zone;
+      }
+      function dropLabel(zone) {
+        const copy = eg.value?.tabDrag?.copy;
+        const verb = copy ? "Copy" : "Move";
+        if (zone === "center") return verb + " here";
+        return "Split " + zone + (copy ? " (copy)" : "");
+      }
+      function setCodeEditorRef(el) {
+        codeEditorRef.value = el;
+      }
+
+      function startSashDrag(event, axis, onDelta, onEnd) {
+        if (event.button && event.button !== 0) return;
+        event.preventDefault();
+        const sash = event.currentTarget;
+        const prev = sash.previousElementSibling;
+        const next = sash.nextElementSibling;
+        if (!prev || !next) return;
+        const prop = axis === "x" ? "width" : "height";
+        const a = prev.getBoundingClientRect()[prop];
+        const b = next.getBoundingClientRect()[prop];
+        const start = axis === "x" ? event.clientX : event.clientY;
+        const prevCursor = document.body.style.cursor;
+        const prevSelect = document.body.style.userSelect;
+        document.body.style.cursor = axis === "x" ? "col-resize" : "row-resize";
+        document.body.style.userSelect = "none";
+        sash.classList.add("dragging");
+        function onMove(ev) {
+          const d = (axis === "x" ? ev.clientX : ev.clientY) - start;
+          const min = 60;
+          const na = Math.max(min, Math.min(a + b - min, a + d));
+          onDelta(na / (a + b), (a + b - na) / (a + b));
+        }
+        function onUp() {
+          document.body.style.cursor = prevCursor;
+          document.body.style.userSelect = prevSelect;
+          sash.classList.remove("dragging");
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
+          if (onEnd) onEnd();
+        }
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
+      }
+
+      function startColSash(event, ri, ci) {
+        const api = eg.value;
+        if (!api) return;
+        const row = egRows.value[ri];
+        const leftId = row[ci - 1];
+        const rightId = row[ci];
+        const total = (api.colSizes.value[leftId] || 1) + (api.colSizes.value[rightId] || 1);
+        startSashDrag(event, "x", (fa, fb) => {
+          api.setColSize(leftId, total * fa);
+          api.setColSize(rightId, total * fb);
+        }, api.persistLayout);
+      }
+
+      function startRowSash(event, ri) {
+        const api = eg.value;
+        if (!api) return;
+        const total = (api.rowSizes.value[ri] || 1) + (api.rowSizes.value[ri + 1] || 1);
+        startSashDrag(event, "y", (fa, fb) => {
+          api.setRowSize(ri, total * fa);
+          api.setRowSize(ri + 1, total * fb);
+        }, api.persistLayout);
+      }
+
+      watch(
+        () => Object.keys(props.files || {}).length,
+        () => eg.value && eg.value.pruneMissing()
+      );
+
       expose({ codeEditorRef });
       return {
         spreadRef,
@@ -305,15 +421,30 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
         onEditorDragOver,
         onEditorDragLeave,
         onEditorDrop,
-        startSidebarResize
+        startSidebarResize,
+        egRows,
+        egMulti,
+        egFocused,
+        egGroup,
+        egRowFlex,
+        egColFlex,
+        egCanSplitRight,
+        egCanSplitDown,
+        setCodeEditorRef,
+        egDropZone,
+        dropLabel,
+        startColSash,
+        startRowSash
       };
     },
     template: `
       <main
         ref="spreadRef"
         class="notebook-spread"
+        :class="{ 'primary-hidden': !sidebarVisible }"
         :style="{ '--sidebar-width': sidebarWidth + 'px' }"
       >
+        <template v-if="sidebarVisible">
         <ExplorerSidebar
           v-if="activeSidebarView === 'explorer'"
           :project-open="projectOpen"
@@ -356,6 +487,7 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
           :project-name="projectName"
           :is-drawer-open="isDrawerOpen"
           @open-modal="$emit('open-modal', $event)"
+          @open-diff="$emit('open-diff', $event)"
         />
         <DebugSidebar
           v-else-if="activeSidebarView === 'debug'"
@@ -410,6 +542,7 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
           title="Drag horizontally to resize left and right panels"
           @pointerdown="startSidebarResize"
         ></div>
+        </template>
 
         <section
           class="editor-page"
@@ -418,8 +551,25 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
           @dragleave="onEditorDragLeave"
           @drop.prevent="onEditorDrop"
         >
+         <div class="editor-grid">
+          <template v-for="(row, ri) in egRows" :key="'egrow-' + ri">
+          <div class="editor-grid-row" :style="egRowFlex(ri)">
+          <template v-for="(gid, ci) in row" :key="gid">
+          <div v-if="ci > 0" class="editor-sash editor-sash-v" title="Drag to resize groups" @pointerdown="startColSash($event, ri, ci)"></div>
+          <div
+            v-if="gid === 'main'"
+            class="editor-group-main"
+            :class="{ 'is-multi': egMulti, focused: egMulti && egFocused === 'main' }"
+            :style="egColFlex('main')"
+            data-editor-group="main"
+            @pointerdown.capture="editorGroups && editorGroups.focusGroup('main')"
+          >
+          <div v-if="egDropZone('main')" class="eg-drop-overlay" :class="'zone-' + egDropZone('main')" aria-hidden="true"><span class="eg-drop-label">{{ dropLabel(egDropZone('main')) }}</span></div>
           <template v-if="openTabs.length > 0 && activeFile">
+            <div class="editor-group-bar">
             <EditorTabs
+              class="editor-group-tabs"
+              group-id="main"
               :tabs="openTabs"
               :active-file-key="activeFileKey"
               @select-file="$emit('select-file', $event)"
@@ -427,6 +577,13 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
               @reorder-tab="$emit('reorder-tab', $event)"
               @tab-context="$emit('tab-context', $event)"
             />
+            <div v-if="editorGroups" class="editor-group-actions">
+              <button type="button" class="eg-btn" :disabled="!egCanSplitRight('main')" title="Split Editor Right (max 4 per row)" @click.stop="editorGroups.splitRight('main')">⫴</button>
+              <button type="button" class="eg-btn" :disabled="!egCanSplitDown()" title="Split Editor Down (2 rows, up to 8 groups)" @click.stop="editorGroups.splitDown('main')">⬓</button>
+              <button type="button" class="eg-btn" title="Layout: 4 x 2 grid" @click.stop="editorGroups.makeGrid(4, 2)">▦</button>
+              <button v-if="egMulti" type="button" class="eg-btn" title="Single group (reset layout)" @click.stop="editorGroups.resetLayout()">▢</button>
+            </div>
+            </div>
 
             <EditorBreadcrumbs
               :segments="breadcrumbSegments"
@@ -476,9 +633,18 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
               @media-meta="onMediaMeta"
             />
 
+            <GitDiffView
+              v-else-if="activeFile.isGitDiff"
+              :file="activeFile"
+              @stage="$emit('refresh-scm')"
+              @unstage="$emit('refresh-scm')"
+              @discard="$emit('refresh-scm')"
+              @close="$emit('close-diff')"
+              @refresh="$emit('refresh-scm')"
+            />
             <CodeEditor
               v-else
-              ref="codeEditorRef"
+              :ref="setCodeEditorRef"
               :model-value="activeFile.content"
               :font-size="editorFontSize"
               :lang="activeFile.lang"
@@ -489,6 +655,11 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
             />
           </template>
 
+          <div v-else-if="egMulti" class="editor-group-placeholder">
+            <div class="egp-title">Empty editor group</div>
+            <div>Focus this group, then pick a file in the Explorer.</div>
+            <button v-if="editorGroups" type="button" class="eg-btn" style="margin-top:8px" @click.stop="editorGroups.resetLayout()">▢ Back to single group</button>
+          </div>
           <EmptyEditorWelcome
             v-else
             :project-open="projectOpen"
@@ -502,6 +673,37 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
             @pick-mascot="$emit('pick-mascot', $event)"
             @context-menu="$emit('editor-context', $event)"
           />
+          </div>
+          <EditorGroupPane
+            v-else
+            :group="egGroup(gid)"
+            :files="files"
+            :focused="egFocused === gid"
+            :can-split-right="egCanSplitRight(gid)"
+            :can-split-down="egCanSplitDown()"
+            :editor-font-size="editorFontSize"
+            :active-theme="activeTheme"
+            :style="egColFlex(gid)"
+            :data-editor-group="gid"
+            :drop-zone="egDropZone(gid)"
+            :drop-copy="Boolean(editorGroups && editorGroups.tabDrag.copy)"
+            @focus="editorGroups.focusGroup(gid)"
+            @select-tab="editorGroups.selectInGroup(gid, $event)"
+            @close-tab="editorGroups.closeTabInGroup(gid, $event)"
+            @reorder-tab="editorGroups.reorderInGroup(gid, $event)"
+            @split-right="editorGroups.splitRight(gid)"
+            @split-down="editorGroups.splitDown(gid)"
+            @close-group="editorGroups.closeGroup(gid)"
+            @update-file-content="$emit('update-file-content', $event)"
+            @load-media="$emit('load-media', $event)"
+            @refresh-scm="$emit('refresh-scm')"
+            @cursor-change="$emit('cursor-change', $event)"
+          />
+          </template>
+          </div>
+          <div v-if="ri < egRows.length - 1" class="editor-sash editor-sash-h" title="Drag to resize rows" @pointerdown="startRowSash($event, ri)"></div>
+          </template>
+         </div>
         </section>
       </main>
     `
