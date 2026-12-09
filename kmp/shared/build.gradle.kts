@@ -36,11 +36,11 @@ val generateBuildConfig by tasks.registering {
     inputs.property("version", ver)
     outputs.dir(out)
     doLast {
-        val f = out.get().file("id/mochiberry/ide/BuildConfig.kt").asFile
+        val f = out.get().file("com/archanaberry/mochiberry/ide/BuildConfig.kt").asFile
         f.parentFile.mkdirs()
         f.writeText(
             """
-            |package id.mochiberry.ide
+            |package com.archanaberry.mochiberry.ide
             |
             |/** Generated from gradle.properties (mochi.version). */
             |object BuildConfig {

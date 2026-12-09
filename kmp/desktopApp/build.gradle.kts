@@ -21,7 +21,7 @@ dependencies {
 
 application {
     applicationName = "mochi-ide"
-    mainClass.set("id.mochiberry.ide.desktop.MainKt")
+    mainClass.set("com.archanaberry.mochiberry.ide.desktop.MainKt")
 }
 
 tasks.jar {

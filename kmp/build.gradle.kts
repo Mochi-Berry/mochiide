@@ -20,6 +20,6 @@ plugins {
 }
 
 allprojects {
-    group = "id.mochiberry.ide"
+    group = "com.archanaberry.mochiberry.ide"
     version = providers.gradleProperty("mochi.version").get()
 }

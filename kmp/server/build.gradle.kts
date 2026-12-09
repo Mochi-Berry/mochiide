@@ -19,7 +19,7 @@ dependencies {
 
 application {
     applicationName = "mochi-ide"
-    mainClass.set("id.mochiberry.ide.server.MainKt")
+    mainClass.set("com.archanaberry.mochiberry.ide.server.MainKt")
 }
 
 val ideRoot = rootProject.projectDir.parentFile
@@ -59,9 +59,9 @@ val genBuildInfo by tasks.registering {
     inputs.property("version", ver)
     outputs.dir(outRoot)
     doLast {
-        val f = outRoot.resolve("id/mochiberry/ide/server/BuildInfo.kt")
+        val f = outRoot.resolve("com/archanaberry/mochiberry/ide/server/BuildInfo.kt")
         f.parentFile.mkdirs()
-        f.writeText("package id.mochiberry.ide.server\n\nobject BuildInfo {\n    const val VERSION = \"$ver\"\n}\n")
+        f.writeText("package com.archanaberry.mochiberry.ide.server\n\nobject BuildInfo {\n    const val VERSION = \"$ver\"\n}\n")
     }
 }
 
@@ -73,7 +73,7 @@ sourceSets.main {
 /** Self-contained jar (Kotlin stdlib included) — input for native-image, or `java -jar`. */
 val serverJar by tasks.registering(Jar::class) {
     archiveFileName.set("mochi-ide-server.jar")
-    manifest { attributes("Main-Class" to "id.mochiberry.ide.server.MainKt", "Implementation-Version" to project.version) }
+    manifest { attributes("Main-Class" to "com.archanaberry.mochiberry.ide.server.MainKt", "Implementation-Version" to project.version) }
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     from(sourceSets.main.get().output)
     dependsOn(configurations.runtimeClasspath)

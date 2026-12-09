@@ -80,6 +80,38 @@ window.__MBB.define("components/layout/StatusBar", (_require, _exports, module) 
       const onInsets = (e) => { if (e && e.detail) isFullscreen.value = Boolean(e.detail.fullscreen); };
       const onKey = (e) => { if (androidHost && e.key === "F11") { e.preventDefault(); toggleFullscreen(); } };
 
+      // Android: black bar icons on a light theme, white icons on a dark theme.
+      let themeObserver = null;
+      let themeTimer = 0;
+      let lastDark = null;
+      function pageIsDark() {
+        for (const el of [document.body, document.documentElement]) {
+          const m = getComputedStyle(el).backgroundColor.match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/);
+          if (!m || (m[4] !== undefined && Number(m[4]) === 0)) continue; // transparent: look further up
+          const lum = (0.2126 * m[1] + 0.7152 * m[2] + 0.0722 * m[3]) / 255;
+          return lum < 0.5;
+        }
+        return false;
+      }
+      function syncBarIcons() {
+        if (!androidHost || typeof window.MochiAndroid.setDarkTheme !== "function") return;
+        const dark = pageIsDark();
+        if (dark === lastDark) return;
+        lastDark = dark;
+        window.MochiAndroid.setDarkTheme(dark);
+      }
+      function watchTheme() {
+        if (!androidHost) return;
+        syncBarIcons();
+        themeObserver = new MutationObserver(() => {
+          window.clearTimeout(themeTimer);
+          themeTimer = window.setTimeout(syncBarIcons, 150);
+        });
+        const opts = { attributes: true, attributeFilter: ["class", "style", "data-theme"] };
+        themeObserver.observe(document.documentElement, opts);
+        themeObserver.observe(document.body, opts);
+      }
+
       function onStep(s) {
         const i = steps.value.findIndex((x) => x.label === s.label);
         if (i >= 0) steps.value.splice(i, 1, s);
@@ -119,6 +151,7 @@ window.__MBB.define("components/layout/StatusBar", (_require, _exports, module) 
         document.addEventListener("visibilitychange", onVisible);
         window.addEventListener("mochi-insets", onInsets);
         window.addEventListener("keydown", onKey);
+        watchTheme();
         window.setTimeout(checkVersion, 4000);
       });
       onBeforeUnmount(() => {
@@ -126,6 +159,8 @@ window.__MBB.define("components/layout/StatusBar", (_require, _exports, module) 
         document.removeEventListener("visibilitychange", onVisible);
         window.removeEventListener("mochi-insets", onInsets);
         window.removeEventListener("keydown", onKey);
+        if (themeObserver) themeObserver.disconnect();
+        window.clearTimeout(themeTimer);
       });
 
       return { version, buildId, flushing, steps, staleBuild, deleteCache, androidHost, isFullscreen, toggleFullscreen };

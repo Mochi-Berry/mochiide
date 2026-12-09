@@ -2,7 +2,7 @@
 # Build the shared framework first: (cd .. && ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64)
 name: MochiIDE
 options:
-  bundleIdPrefix: id.mochiberry
+  bundleIdPrefix: com.archanaberry.mochiberry
   deploymentTarget:
     iOS: "16.0"
 targets:
@@ -12,7 +12,7 @@ targets:
     sources: [MochiIDE]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: id.mochiberry.ide
+        PRODUCT_BUNDLE_IDENTIFIER: com.archanaberry.mochiberry.ide
         MARKETING_VERSION: 0.0.2_alpha
         CURRENT_PROJECT_VERSION: 2
         GENERATE_INFOPLIST_FILE: YES

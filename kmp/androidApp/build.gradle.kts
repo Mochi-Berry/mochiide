@@ -11,11 +11,11 @@ val mochiVersion = providers.gradleProperty("mochi.version").get()
 val mochiVersionCode = providers.gradleProperty("mochi.versionCode").get().toInt()
 
 android {
-    namespace = "id.mochiberry.ide.android"
+    namespace = "com.archanaberry.mochiberry.ide.android"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "id.mochiberry.ide"
+        applicationId = "com.archanaberry.mochiberry.ide"
         minSdk = 26 // java.nio.file symlinks for the rootfs extractor
         // 28 on purpose (like Termux): apps targeting 29+ may not execute/mmap-exec files from
         // their data dir (SELinux W^X), which is exactly what proot does with the Alpine rootfs.
