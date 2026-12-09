@@ -30,3 +30,6 @@ kmp/local.properties
 kmp/androidApp/src/main/jniLibs/
 kmp/androidApp/src/main/assets/mochi-ide.zip
 kmp/iosApp/*.xcodeproj/
+
+# rootfs builder download cache
+kmp/.alpine-cache/

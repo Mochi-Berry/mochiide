@@ -89,6 +89,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Fetch proot (Termux packages) + bundle the IDE
         run: bash scripts/ci/prepare-android-assets.sh
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/mochi-alpine
+          key: alpine-aarch64-${{ hashFiles('kmp/mini-linux/build-rootfs.mjs') }}
+      - name: Embed the Alpine minirootfs (~4 MB, verified) -> libmochirootfs.so
+        run: node kmp/mini-linux/build-rootfs.mjs --arch aarch64 --minimal --cache ~/.cache/mochi-alpine
       - name: Assemble debug APK (preinstalled Android SDK on the runner)
         working-directory: kmp
         shell: bash

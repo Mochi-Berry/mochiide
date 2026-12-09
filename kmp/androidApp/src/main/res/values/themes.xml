@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Pastel window background from the very first frame (no white flash before the splash),
+         transparent status / navigation bars with dark icons. -->
+    <style name="Theme.MochiIde.Base" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:colorAccent">#e76fa5</item>
+    </style>
+    <style name="Theme.MochiIde" parent="Theme.MochiIde.Base" />
+</resources>

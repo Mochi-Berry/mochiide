@@ -6246,3 +6246,30 @@ body.theme-vscode-100 .ag-diary-title, body.theme-vscode-100 .ag-diary-body { co
 .mbb-flush-steps li.is-done .mbb-flush-mark { color: #1f8a4c; }
 .mbb-flush-steps li.is-fail .mbb-flush-mark { color: #c0392b; }
 .mbb-flush-steps li.is-run .mbb-flush-mark { animation: mbb-stale-pulse 1s infinite; }
+
+/* ---- Android host (KMP): edge-to-edge window ----
+ * The Android app draws behind transparent status/navigation bars and pushes the measured
+ * system-bar / cutout / keyboard insets as --mochi-inset-*. The pastel page background shows
+ * behind the bars; the IDE window sits flush against them (no extra gap). In fullscreen the bars
+ * are hidden, the insets are 0 and the window is flush with every screen edge. */
+html.mochi-android body {
+  /* height stays 100dvh (tokens.css); padding is inside it (border-box) */
+  padding:
+    var(--mochi-inset-top, 0px)
+    var(--mochi-inset-right, 0px)
+    var(--mochi-inset-bottom, 0px)
+    var(--mochi-inset-left, 0px);
+  transition: padding 0.18s ease;
+}
+html.mochi-android .mbb-window {
+  box-shadow: none;
+  border-radius: 10px;
+}
+html.mochi-android.mochi-fullscreen body { padding: 0; }
+html.mochi-android.mochi-fullscreen .mbb-window {
+  border-radius: 0;
+  border-left: none;
+  border-right: none;
+}
+html.mochi-android .mbb-flush-overlay { padding: var(--mochi-inset-top, 0px) 0 var(--mochi-inset-bottom, 0px); }
+.status-fullscreen-pill { cursor: pointer; }

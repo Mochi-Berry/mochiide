@@ -37,19 +37,40 @@ object AlpineRelease {
     fun parseMinirootfs(yaml: String, branch: String = DEFAULT_BRANCH): AlpineArtifact? {
         val entries = mutableListOf<MutableMap<String, String>>()
         var current: MutableMap<String, String>? = null
+        // Alpine's real file starts each entry with a bare "-" line and has block scalars
+        // ("desc: |" followed by more-indented text lines that may contain colons).
+        var blockIndent = -1
         for (rawLine in yaml.lineSequence()) {
+            val indent = rawLine.length - rawLine.trimStart().length
+            if (blockIndent >= 0) {
+                if (rawLine.isBlank() || indent > blockIndent) continue
+                blockIndent = -1
+            }
             val line = rawLine.substringBefore(" #").trimEnd()
             if (line.isBlank() || line.trimStart().startsWith("#") || line.trim() == "---") continue
             val trimmed = line.trimStart()
-            val body = if (trimmed.startsWith("- ")) {
-                current = mutableMapOf<String, String>().also { entries += it }
-                trimmed.removePrefix("- ")
-            } else trimmed
+            var keyIndent = indent
+            val body = when {
+                trimmed == "-" -> {
+                    current = mutableMapOf<String, String>().also { entries += it }
+                    continue
+                }
+                trimmed.startsWith("- ") -> {
+                    current = mutableMapOf<String, String>().also { entries += it }
+                    keyIndent = indent + 2
+                    trimmed.removePrefix("- ")
+                }
+                else -> trimmed
+            }
             val colon = body.indexOf(':')
             if (colon <= 0 || current == null) continue
             val key = body.substring(0, colon).trim()
-            val value = body.substring(colon + 1).trim().trim('"', '\'')
-            current[key] = value
+            val value = body.substring(colon + 1).trim()
+            if (value == "|" || value == ">" || value == "|-" || value == ">-") {
+                blockIndent = keyIndent
+                continue
+            }
+            current[key] = value.trim('"', '\'')
         }
         val e = entries.firstOrNull { it["flavor"] == MINIROOTFS_FLAVOR } ?: return null
         val file = e["file"] ?: return null

@@ -7,14 +7,35 @@ the native hosts that start that server and give every platform a terminal.
 |---|---|---|
 | Windows | `mbjs` (`src/server.js`) or the Node backend | cmd / PowerShell via ConPTY |
 | Linux / macOS | `mbjs` if installed, else Node backend (`server/`) | bash/zsh with a real PTY (`script`) |
-| Android | Node backend **inside Alpine Linux** under proot | Alpine shell (`apk add …` on demand) |
+| Android | Node backend **inside Alpine Linux** under proot | Alpine shell (`apk add …` works too) |
 | iOS | none (sandbox forbids exec/ptrace) | **remote**: connect to a PC/Android host over the hotspot (port 9000+) |
 
-Android ships no shell for users, so the app downloads the official **Alpine minirootfs**
-(~3 MB download, ~10 MB on disk, verified with the sha256 from Alpine's
-`latest-releases.yaml`) and runs it with **proot** (no root). proot, its loader and libtalloc come
-from the Termux package repository and are packaged as `jniLibs` (Android 10+ only allows exec
-from the native library dir).
+## Android: everything embedded
+
+Android ships no shell for users, so the APK **embeds** a small Linux userland:
+
+- `libmochirootfs.so` — the official Alpine minirootfs (aarch64, sha256-verified): **~4 MB** in
+  the APK, ~8 MB unpacked. It already contains `apk`, `wget` (busybox), CA certificates and the
+  main/community repositories, so on the **first launch** the app runs
+  `apk add nodejs npm git bash util-linux-misc` once (needs internet; shown on the splash).
+  Built by `mini-linux/build-rootfs.mjs --minimal`. Without `--minimal` the builder preinstalls
+  those packages instead (~41 MB APK, fully offline first launch).
+- `libproot.so`, `libproot-loader.so`, `libtalloc.so` — proot from the Termux repository.
+
+Everything ships as `jniLibs` because Android only allows exec from the native library dir, and
+the app targets SDK 28 (like Termux): newer targets forbid executing files from app storage, which
+is what proot does with the rootfs.
+
+Boot: splash (logo, version, progress) → unpack the rootfs and, on the first launch, apk-install
+node (update only re-unpacks) → start the
+Node IDE server inside proot → show the WebView as soon as the workbench has rendered. Errors are
+shown on the splash with the log tail and a Retry button (full log: `files/boot.log`).
+
+Window: edge-to-edge. Status and navigation bars are transparent with dark icons; the pastel page
+background is drawn behind them. The measured bar / cutout / keyboard insets are pushed into the
+page as `--mochi-inset-top|right|bottom|left` CSS variables, so the workbench sits flush against
+the bars. `window.MochiAndroid.toggleFullscreen()` (status-bar ⛶ button, F11, Back to exit) hides
+the bars and the workbench becomes flush with every screen edge.
 
 ## Modules
 
@@ -22,8 +43,9 @@ from the native library dir).
   proot command line, remote-host parser; `jvmMain`: verified download + tar.gz extractor;
   `iosMain`). Targets: JVM (desktop and Android) and iOS (declared on macOS hosts only).
 - `desktopApp` — `mochi-ide` launcher: starts or reuses the IDE server and opens the browser.
-- `androidApp` — WebView host + Alpine/proot boot (included with `-Pmochi.android=true`).
+- `androidApp` — WebView host + embedded Alpine/proot boot (included with `-Pmochi.android=true`).
 - `iosApp` — SwiftUI + WKWebView remote client (`xcodegen` spec).
+- `mini-linux` — rootfs builders (`build-rootfs.mjs`: no Docker; `build-rootfs.sh`: Docker).
 
 ## Build
 
@@ -38,7 +60,8 @@ desktopApp/build/install/mochi-ide/bin/mochi-ide --flush  # "Delete cache" on th
 Android and iOS are built by CI (`.github/workflows/kmp.yml`):
 
 ```sh
-bash scripts/ci/prepare-android-assets.sh               # from the repo root (Linux)
+bash scripts/ci/prepare-android-assets.sh               # from the repo root (Linux): proot + IDE bundle
+node kmp/mini-linux/build-rootfs.mjs --arch aarch64 --minimal  # embedded rootfs (any OS)
 cd kmp && ./gradlew -Pmochi.android=true :androidApp:assembleDebug
 ./gradlew :shared:linkReleaseFrameworkIosArm64          # macOS
 ```

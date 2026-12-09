@@ -120,10 +120,28 @@ class AlpineInstaller(
  * since app storage forbids hard links), executable bits, GNU long names and PAX paths.
  * Rejects entries that would escape the destination (path traversal).
  */
+private class CountingInputStream(private val inner: InputStream, private val onBytes: (Long) -> Unit) : InputStream() {
+    private var count = 0L
+    private var lastReport = 0L
+    private fun add(n: Int) {
+        if (n <= 0) return
+        count += n
+        if (count - lastReport >= 256 * 1024) {
+            lastReport = count
+            onBytes(count)
+        }
+    }
+    override fun read(): Int = inner.read().also { if (it >= 0) add(1) }
+    override fun read(b: ByteArray, off: Int, len: Int): Int = inner.read(b, off, len).also { add(it) }
+    override fun close() = inner.close()
+}
+
 object TarGz {
-    fun extract(input: InputStream, dest: File) {
+    /** [onBytes] receives the number of COMPRESSED bytes consumed so far (for a progress bar). */
+    fun extract(input: InputStream, dest: File, onBytes: (Long) -> Unit = {}) {
         val root = dest.canonicalFile
-        val tar = GZIPInputStream(BufferedInputStream(input), 64 * 1024)
+        val counting = CountingInputStream(BufferedInputStream(input, 256 * 1024), onBytes)
+        val tar = GZIPInputStream(counting, 64 * 1024)
         val header = ByteArray(512)
         var longName: String? = null
         var longLink: String? = null
@@ -167,10 +185,12 @@ object TarGz {
                     Files.createSymbolicLink(out.toPath(), Paths.get(link))
                 }
                 '1' -> {
-                    val target = File(root, link.removePrefix("./"))
+                    // Hard links are not allowed in app storage, and copying them bloats the
+                    // rootfs (git has dozens of links to one 3 MB binary): use a relative symlink.
+                    val target = File(root, link.removePrefix("./")).toPath()
                     out.parentFile?.mkdirs()
-                    if (target.exists()) target.copyTo(out, overwrite = true)
-                    applyMode(out, mode)
+                    if (out.exists() || Files.isSymbolicLink(out.toPath())) out.delete()
+                    Files.createSymbolicLink(out.toPath(), out.toPath().parent.relativize(target))
                 }
                 '0', '\u0000', '7' -> {
                     out.parentFile?.mkdirs()

@@ -84,3 +84,15 @@ and the Node UI server expect Node. The pure-Kotlin KMP path does **not** need N
   regular process tree under the Android/iOS sandbox.
 - No secrets in the rootfs. IDE tokens stay in `.ide/` (git-ignored).
 - Builds are reproducible if you pin the alpine tag (currently `3.21`).
+
+## Build without Docker (used for the Android APK)
+
+```sh
+node kmp/mini-linux/build-rootfs.mjs --arch aarch64 --cache <download-cache-dir>
+```
+
+Resolves the packages (default `nodejs,npm,git,bash,util-linux-misc`) and every dependency from
+Alpine's APKINDEX, verifies each `.apk` (control SHA1 = APKINDEX `C:`, data SHA256 = `.PKGINFO`
+`datahash`), merges them into the minirootfs with a real `/lib/apk/db/installed`, and writes
+`kmp/androidApp/src/main/jniLibs/arm64-v8a/libmochirootfs.so` (tar.gz) + a `.manifest.json`.
+Runs on Windows, Linux and macOS (Node 18+), no emulation needed.

@@ -8,24 +8,32 @@ import id.mochiberry.ide.CpuArch
 import id.mochiberry.ide.MochiIde
 import id.mochiberry.ide.Proot
 import id.mochiberry.ide.ProotLayout
+import id.mochiberry.ide.TarGz
 import java.io.File
 import java.io.IOException
 import java.util.zip.ZipInputStream
 
 /**
- * Owns the on-device Alpine userland:
- *   files/alpine         rootfs (minirootfs ~3 MB download, ~10 MB on disk)
- *   files/lib            libtalloc.so.2 -> nativeLibraryDir/libtalloc.so (proot dependency)
- *   files/projects       user projects, bound to /root/projects inside Alpine
- *   rootfs/opt/mochi-ide the IDE (web UI + Node backend), refreshed when the app version changes
+ * Owns the on-device Alpine userland. Everything ships INSIDE the APK as "native libraries"
+ * (Android only allows exec from nativeLibraryDir, and those files are extracted at install time):
+ *   libproot.so / libproot-loader.so / libtalloc.so   proot (Termux build)
+ *   libmochirootfs.so                                 Alpine rootfs tar.gz with node, npm, git,
+ *                                                     bash and `script` preinstalled
+ * First launch unpacks the rootfs (no network). Layout:
+ *   files/alpine          rootfs            files/projects -> /root/projects
+ *   files/lib             libtalloc.so.2    rootfs/opt/mochi-ide  the IDE (web UI + Node backend)
  */
 class AlpineHost(private val context: Context, private val log: (String) -> Unit) {
+    data class Progress(val stage: String, val fraction: Float = -1f)
+
     private val files = context.filesDir
     val rootfs = File(files, "alpine")
     private val libDir = File(files, "lib")
     private val projects = File(files, "projects")
     private val tmp = File(context.cacheDir, "proot-tmp")
     private val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+    private val embeddedRootfs = File(nativeDir, "libmochirootfs.so")
+    private val rootfsStamp = File(files, "alpine.stamp")
 
     val layout: ProotLayout
         get() = ProotLayout(
@@ -37,27 +45,56 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
             binds = listOf(projects.absolutePath to "/root/projects")
         )
 
-    fun prepare(arch: CpuArch) {
+    fun prepare(arch: CpuArch, progress: (Progress) -> Unit) {
         if (!File(nativeDir, "libproot.so").exists()) {
-            throw IOException("proot is missing from this build (jniLibs). Build the APK with the CI workflow.")
+            throw IOException("proot is missing from this APK (jniLibs). Build it with the CI workflow.")
         }
         tmp.mkdirs(); projects.mkdirs(); libDir.mkdirs()
         linkTalloc()
-        AlpineInstaller(rootfs, File(context.cacheDir, "alpine-dl"), log = log).install(arch) { done, total ->
-            if (total > 0) log("Downloading Alpine… ${done * 100 / total}%")
+
+        if (embeddedRootfs.isFile) {
+            // Re-extract only when the embedded image changed (app update).
+            val stamp = "${embeddedRootfs.length()}:${embeddedRootfs.lastModified()}:${MochiIde.version}"
+            if (!rootfs.isDirectory || !rootfsStamp.exists() || rootfsStamp.readText() != stamp) {
+                progress(Progress("Unpacking Linux", 0f))
+                val staging = File(files, "alpine.partial")
+                staging.deleteRecursively()
+                staging.mkdirs()
+                val total = embeddedRootfs.length().toFloat()
+                embeddedRootfs.inputStream().use { input ->
+                    TarGz.extract(input, staging) { done -> progress(Progress("Unpacking Linux", (done / total).coerceIn(0f, 1f))) }
+                }
+                rootfs.deleteRecursively()
+                if (!staging.renameTo(rootfs)) throw IOException("Could not move the rootfs into place")
+                rootfsStamp.writeText(stamp)
+                log("Alpine rootfs unpacked from the APK")
+            }
+        } else {
+            // Fallback for builds without the embedded image: download the minirootfs.
+            progress(Progress("Downloading Linux", 0f))
+            AlpineInstaller(rootfs, File(context.cacheDir, "alpine-dl"), log = log).install(arch) { done, total ->
+                if (total > 0) progress(Progress("Downloading Linux", done.toFloat() / total))
+            }
         }
+        // The embedded image is the plain ~4 MB minirootfs (apk + wget + CA certs + repositories),
+        // so node, git, bash and `script` are installed once with apk (needs internet the first time).
         if (!File(rootfs, "etc/mochi-ide-ready").exists()) {
-            log("First boot: installing nodejs, git and a PTY helper with apk (needs internet)…")
+            progress(Progress("Installing Node.js (first launch, needs internet)"))
             val code = runInAlpine(listOf("/bin/sh", "-c", AlpineRelease.firstBootScript(withNode = true)))
-            if (code != 0) throw IOException("Alpine first-boot setup failed (exit $code)")
+            if (code != 0) {
+                throw IOException("First-launch setup failed (apk exit $code). Check the internet connection and tap Retry.")
+            }
         }
+        progress(Progress("Installing Mochi IDE"))
         installIdeBundle()
     }
 
     private fun linkTalloc() {
         val target = File(nativeDir, "libtalloc.so")
         val link = File(libDir, "libtalloc.so.2")
-        if (target.exists() && !link.exists()) Os.symlink(target.absolutePath, link.absolutePath)
+        if (!target.exists()) return
+        if (link.exists() || runCatching { Os.readlink(link.absolutePath) }.isSuccess) link.delete()
+        Os.symlink(target.absolutePath, link.absolutePath) // nativeLibraryDir changes on app updates
     }
 
     /** Unpacks assets/mochi-ide.zip into /opt/mochi-ide when missing or from an older version. */
@@ -65,7 +102,6 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
         val dest = File(rootfs, "opt/mochi-ide")
         val marker = File(dest, ".mochi-version")
         if (marker.exists() && marker.readText() == MochiIde.version) return
-        log("Installing Mochi IDE ${MochiIde.version} into Alpine…")
         dest.deleteRecursively()
         dest.mkdirs()
         val root = dest.canonicalFile

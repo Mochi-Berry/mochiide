@@ -70,6 +70,15 @@ window.__MBB.define("components/layout/StatusBar", (_require, _exports, module) 
       const flushing = ref(false);
       const steps = ref([]);
       const staleBuild = ref("");
+      // Android host (KMP app): fullscreen toggle through the native bridge.
+      const androidHost = typeof window.MochiAndroid !== "undefined";
+      const isFullscreen = ref(androidHost ? Boolean(window.MochiAndroid.isFullscreen()) : false);
+      function toggleFullscreen() {
+        if (!androidHost) return;
+        window.MochiAndroid.toggleFullscreen();
+      }
+      const onInsets = (e) => { if (e && e.detail) isFullscreen.value = Boolean(e.detail.fullscreen); };
+      const onKey = (e) => { if (androidHost && e.key === "F11") { e.preventDefault(); toggleFullscreen(); } };
 
       function onStep(s) {
         const i = steps.value.findIndex((x) => x.label === s.label);
@@ -108,14 +117,18 @@ window.__MBB.define("components/layout/StatusBar", (_require, _exports, module) 
         window.mbbideFlushCache = deleteCache; // also reachable from the devtools console
         timer = window.setInterval(checkVersion, VERSION_POLL_MS);
         document.addEventListener("visibilitychange", onVisible);
+        window.addEventListener("mochi-insets", onInsets);
+        window.addEventListener("keydown", onKey);
         window.setTimeout(checkVersion, 4000);
       });
       onBeforeUnmount(() => {
         window.clearInterval(timer);
         document.removeEventListener("visibilitychange", onVisible);
+        window.removeEventListener("mochi-insets", onInsets);
+        window.removeEventListener("keydown", onKey);
       });
 
-      return { version, buildId, flushing, steps, staleBuild, deleteCache };
+      return { version, buildId, flushing, steps, staleBuild, deleteCache, androidHost, isFullscreen, toggleFullscreen };
     },
     template: `
       <footer class="vscode-statusbar">
@@ -153,6 +166,13 @@ window.__MBB.define("components/layout/StatusBar", (_require, _exports, module) 
           <span>Ln {{ cursorLine }}, Col {{ cursorCol }}</span>
           <span>UTF-8</span>
           <span>{{ lang }}</span>
+          <button
+            v-if="androidHost"
+            type="button"
+            class="status-pill status-fullscreen-pill"
+            :title="isFullscreen ? 'Exit fullscreen (F11)' : 'Fullscreen (F11)'"
+            @click="toggleFullscreen"
+          >{{ isFullscreen ? "🗗" : "⛶" }}</button>
           <span class="status-version" :title="'Build ' + buildId">v{{ version }}</span>
           <button type="button" class="status-pill status-flush-pill" title="Delete cache: rebuild and reload the IDE" @click="deleteCache">🧹 Delete cache</button>
         </div>
