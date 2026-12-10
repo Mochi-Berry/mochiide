@@ -1,36 +1,63 @@
+# Dependencies & build output
 node_modules/
-!/vendor/sevm/node_modules/
 dist/
+build/
+.gradle/
+out/
+*.tsbuildinfo
+
+# IDE runtime state (tokens, registries, client data)
 .ide/
-repos/
-.rspack/
-_execprobe.js
-*.log
-*.tmp
-.env
-.env.local
-Thumbs.db
-.DS_Store
-
-# local IDE / editor state (paths, tokens, personal notes)
-.claude/
-.mbbide-workspace.json
 .mbbide/
-TODO.md
+.toolchain/
+.mbbide-workspace.json
+workspace.json
 
-# native build leftovers (the active mochiproc.dll is tracked)
-src/native/*.old-*.dll
-src/native/*.new.dll
+# Secrets & local env
+*.token
+.env
+.env.*
+!.env.example
 
-# Kotlin Multiplatform / Gradle
-kmp/.gradle/
-kmp/.kotlin/
-kmp/build/
-kmp/*/build/
-kmp/local.properties
-kmp/androidApp/src/main/jniLibs/
-kmp/androidApp/src/main/assets/mochi-ide.zip
-kmp/iosApp/*.xcodeproj/
+# Logs & crash dumps
+*.log
+*.log.err
+dmesg.log
 
-# rootfs builder download cache
-kmp/.alpine-cache/
+# Native build artifacts
+*.dll
+*.so
+*.dylib
+*.o
+*.obj
+*.exe
+*.lib
+*.pdb
+# ...except the prebuilt Windows terminal natives the IDE ships with
+!ide/src/native/mochiproc.dll
+!ide/src/native/conpty/conpty.dll
+!ide/src/native/conpty/OpenConsole.exe
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+*~
+*.swp
+*.tmp
+*.bak
+
+# Gradle / KMP
+.gradle/
+**/build/
+local.properties
+.kotlin/
+/androidApp/src/main/jniLibs/
+/androidApp/src/main/assets/mochi-ide.zip
+/iosApp/*.xcodeproj/
+
+# rootfs builder download cache (mini-linux/build-rootfs.mjs)
+/.alpine-cache/
+
+# user workspace projects (local data, not source)
+/projects/

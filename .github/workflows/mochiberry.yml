@@ -1,0 +1,239 @@
+name: MochiBerry builds (cmochicode + mbjsc + mbjs)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ENGINE_REPO: Mochi-Berry/libmochiberry
+  CMOCHI_REPO: Mochi-Berry/cmochicode
+  ALPINE_IMAGE: alpine:3.21
+
+jobs:
+  # Build the MochiBerry prefix (usr/bin, usr/lib, usr/lib64, usr/include, usr/share) for one
+  # OS/arch: engine (mbjs + mbjsc) from libmochiberry, JS->C compiler + native module from
+  # cmochicode, then the Node layer (mochi_modules/node) + mochinapi (N-API for mbjs) on top.
+  # Commit hashes come from ide/mochiberry/PINS. Set MOCHIBERRY_ENGINE / CMOCHICODE env vars
+  # to build from a local checkout instead of cloning.
+  build:
+    name: MochiBerry ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64-musl
+            os: ubuntu-22.04
+            kind: linux
+            arch: x86_64
+          - target: linux-aarch64-musl
+            os: ubuntu-24.04-arm
+            kind: linux
+            arch: aarch64
+          - target: macos-aarch64
+            os: macos-latest
+            kind: macos
+            arch: aarch64
+          - target: windows-x86_64
+            os: windows-latest
+            kind: windows
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Detect repo layout (root vs ide/ mirror)
+        shell: bash
+        run: |
+          if [ -f ide/package.json ]; then echo "IDE_ROOT=ide/" >> "$GITHUB_ENV"; else echo "IDE_ROOT=" >> "$GITHUB_ENV"; fi
+
+      - name: Check out pinned libmochiberry + cmochicode
+        shell: bash
+        run: |
+          set -eu
+          PINS="${IDE_ROOT}mochiberry/PINS"
+          [ -f "$PINS" ] || { echo "missing $PINS"; exit 1; }
+          ENGINE_SHA=$(sed -n 's/^libmochiberry=//p' "$PINS")
+          CMOCHI_SHA=$(sed -n 's/^cmochicode=//p' "$PINS")
+          [ -n "$ENGINE_SHA" ] && [ -n "$CMOCHI_SHA" ] || { echo "PINS has no pinned commit"; exit 1; }
+          mkdir -p "$GITHUB_WORKSPACE/.deps"
+          if [ -n "${MOCHIBERRY_ENGINE:-}" ]; then
+            ENGINE="$MOCHIBERRY_ENGINE"
+          else
+            ENGINE="$GITHUB_WORKSPACE/.deps/libmochiberry"
+            git clone --quiet https://github.com/${ENGINE_REPO}.git "$ENGINE"
+            git -C "$ENGINE" checkout --quiet "$ENGINE_SHA"
+          fi
+          if [ -n "${CMOCHICODE:-}" ]; then
+            CMOCHI="$CMOCHICODE"
+          else
+            CMOCHI="$GITHUB_WORKSPACE/.deps/cmochicode"
+            git clone --quiet https://github.com/${CMOCHI_REPO}.git "$CMOCHI"
+            git -C "$CMOCHI" checkout --quiet "$CMOCHI_SHA"
+          fi
+          echo "ENGINE=$ENGINE" >> "$GITHUB_ENV"
+          echo "CMOCHI=$CMOCHI" >> "$GITHUB_ENV"
+
+      - name: Build in Alpine (musl)
+        if: matrix.kind == 'linux'
+        shell: bash
+        run: |
+          set -o pipefail
+          # Engines live under the workspace (.deps), output under $RUNNER_TEMP (mounted at /build).
+          docker run --rm --platform=linux/${{ matrix.arch == 'aarch64' && 'arm64' || 'amd64' }} \
+            -v "$PWD:/w" -v "$RUNNER_TEMP:/build" -e IDE_ROOT="$IDE_ROOT" \
+            -w /w "${ALPINE_IMAGE}" sh -c '
+              set -eu
+              apk add --no-cache build-base make git patch file tar gzip
+              git config --global --add safe.directory "*"
+              sh "${IDE_ROOT}mochiberry/build.sh" /w/.deps/libmochiberry /w/.deps/cmochicode /build/out 2>&1 | tee /build/build.log || { grep -E "error:|undefined reference|does not apply|missing" /build/build.log | head -20; exit 1; }
+              sh "${IDE_ROOT}mochiberry/install-node-layer.sh" /build/out
+              /build/out/usr/bin/mbjs -e "console.log(\"mbjs ok\", 6 * 7)"
+              /build/out/usr/bin/node -e "console.log(\"node layer ok\", process.version)"
+              ls -la /build/out/usr/bin /build/out/usr/lib
+            '
+
+      # Windows: install MSYS2 + MinGW-w64 and run build.sh + install-node-layer.sh inside it.
+      - name: Build with MinGW-w64 (Windows)
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          choco install msys2 -y --no-progress
+          $msys = "C:\msys64"
+          & "$msys\usr\bin\pacman.exe" -S --needed --noconfirm mingw-w64-x86_64-toolchain make patch
+          & "$msys\usr\bin\bash.exe" -lc 'export PATH="/c/msys64/mingw64/bin:/c/msys64/usr/bin:$PATH"; export MOCHI_TARGET_OS=windows MOCHI_TARGET_ARCH=x86_64; set -e; sh "${IDE_ROOT}mochiberry/build.sh" "$ENGINE" "$CMOCHI" "$RUNNER_TEMP/out"; sh "${IDE_ROOT}mochiberry/install-node-layer.sh" "$RUNNER_TEMP/out"'
+
+      # macOS: clang, @rpath dylibs (install-node-layer.sh + build.sh handle it)
+      - name: Build with clang (macOS)
+        if: matrix.kind == 'macos'
+        shell: bash
+        run: |
+          set -o pipefail
+          sh "${IDE_ROOT}mochiberry/build.sh" "$ENGINE" "$CMOCHI" "$RUNNER_TEMP/out"
+          sh "${IDE_ROOT}mochiberry/install-node-layer.sh" "$RUNNER_TEMP/out"
+
+      - name: Collect + verify the prefix
+        shell: bash
+        run: |
+          set -eu
+          OUT="$RUNNER_TEMP/out"
+          test -d "$OUT/usr/bin"
+          test -d "$OUT/usr/lib"
+          if [ "${{ matrix.kind }}" = linux ]; then test -d "$OUT/usr/lib64"; fi
+          find "$OUT" -maxdepth 3 -type f -printf '%P %s bytes\n' | sort | head -50
+
+      - name: Smoke test (host binaries: macos/windows; linux is smoken in-container)
+        if: matrix.kind != 'linux'
+        shell: bash
+        run: |
+          set -eu
+          OUT=$RUNNER_TEMP/out
+          if [ -f "$OUT/usr/bin/mbjs" ]; then
+            "$OUT/usr/bin/mbjs" -e 'console.log("mbjs ok", 6 * 7)'
+            "$OUT/usr/bin/node" -e 'console.log("node layer ok", process.version)'
+          else
+            "$OUT/usr/bin/mbjs.exe" -e 'console.log("mbjs ok", 6 * 7)'
+          fi
+
+      - name: Package the artifact
+        shell: bash
+        run: |
+          set -eu
+          OUT=$RUNNER_TEMP/out
+          cd "$OUT"
+          if [ "${{ matrix.kind }}" = windows ]; then
+            if command -v 7z >/dev/null 2>&1; then
+              7z a -y "../mochiberry-${{ matrix.target }}.zip" . >/dev/null
+            else
+              tar --format=zip -acf "../mochiberry-${{ matrix.target }}.zip" .
+            fi
+            mv "../mochiberry-${{ matrix.target }}.zip" "$OUT/mochiberry-${{ matrix.target }}.zip"
+          else
+            tar --owner=0 --group=0 --mode='u=rwX,go=rX' -czf "$OUT/mochiberry-${{ matrix.target }}.tar.gz" .
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mochiberry-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/out/
+          retention-days: 30
+
+  # Alpine Linux disk: the rootfs embeds MochiBerry as the system JavaScript runtime
+  # (no Node.js). Built from the linux-aarch64 prefix above.
+  rootfs:
+    name: Alpine rootfs (aarch64, MochiBerry only)
+    needs: build
+    if: ${{ needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Detect repo layout
+        shell: bash
+        run: |
+          if [ -f ide/package.json ]; then echo "IDE_ROOT=ide/" >> "$GITHUB_ENV"; else echo "IDE_ROOT=" >> "$GITHUB_ENV"; fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: mochiberry-linux-aarch64-musl
+          path: ~/mochiberry-aarch64
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Build the rootfs
+        shell: bash
+        run: |
+          set -eu
+          ROOTFS="mini-linux/build-rootfs.mjs"   # repository root, next to ide/
+          [ -f "$ROOTFS" ] || { echo "no rootfs builder at $ROOTFS"; exit 1; }
+          node "$ROOTFS" --arch aarch64 --minimal \
+            --mochiberry "$HOME/mochiberry-aarch64" \
+            --cache "$RUNNER_TEMP/alpine-cache" \
+            --out "$RUNNER_TEMP/alpine-minirootfs-aarch64.tar.gz"
+
+      - name: Check the rootfs
+        shell: bash
+        run: |
+          set -eu
+          ls -la "$RUNNER_TEMP/alpine-minirootfs-aarch64.tar.gz"
+          sha256sum "$RUNNER_TEMP/alpine-minirootfs-aarch64.tar.gz"
+          tar -tzf "$RUNNER_TEMP/alpine-minirootfs-aarch64.tar.gz" | grep -E '^usr/bin/(mbjs|mbjsc|cmochi|node)$' | sort
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alpine-minirootfs-aarch64
+          path: ${{ runner.temp }}/alpine-minirootfs-aarch64.tar.gz
+          retention-days: 30
+
+  release:
+    name: Release artifacts
+    needs: [build, rootfs]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "mochiberry-*"
+          path: dist
+          merge-multiple: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "alpine-minirootfs-aarch64"
+          path: dist
+          merge-multiple: false
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/**/*.tar.gz
+            dist/**/*.zip
+          generate_release_notes: true

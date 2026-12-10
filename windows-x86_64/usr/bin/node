@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "$(dirname "$0")/mbjs.exe" -m "$(dirname "$0")/../lib/mochiberry/node/_run.js" "$@"

@@ -1,0 +1,27 @@
+# XcodeGen spec (brew install xcodegen && xcodegen) — generates MochiIDE.xcodeproj on macOS.
+# Build the shared framework first: (cd .. && ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64)
+name: MochiIDE
+options:
+  bundleIdPrefix: com.archanaberry.mochiberry
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  MochiIDE:
+    type: application
+    platform: iOS
+    sources: [MochiIDE]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.archanaberry.mochiberry.ide
+        MARKETING_VERSION: 0.0.3_alpha
+        CURRENT_PROJECT_VERSION: 5
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Mochi IDE connects to a Mochi IDE host (PC or Android) on your network to use its terminal and workspace."
+        FRAMEWORK_SEARCH_PATHS: "$(SRCROOT)/../shared/build/bin/iosSimulatorArm64/debugFramework $(SRCROOT)/../shared/build/bin/iosArm64/releaseFramework"
+        OTHER_LDFLAGS: "-framework MochiShared"
+    info:
+      path: MochiIDE/Info.plist
+      properties:
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true

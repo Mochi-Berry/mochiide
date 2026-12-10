@@ -1,0 +1,19 @@
+{
+  "name": "mochinapi",
+  "version": "1.0.0",
+  "description": "Node-API (N-API) for MochiBerry (mbjs): loads Node native addons (*.node) through the mochinapi C shim, the dynalib 'napi' ABI. Aliased as 'napi'.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./lib/*": "./lib/*"
+  },
+  "keywords": ["napi", "node-api", "mochinapi", "mochiberry", "dynalib", "addon"],
+  "engines": {
+    "mochiberry": ">= 5.4"
+  },
+  "aliases": {
+    "napi": "dynalib (dynamic loader, 'napi' ABI): dynalib('x.node') / dynalib.napi(file) === require('napi').loadAddonSync(file)"
+  },
+  "license": "MIT"
+}

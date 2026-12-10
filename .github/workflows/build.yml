@@ -1,0 +1,332 @@
+name: Mochi IDE
+
+# Repository layout: Gradle hosts at the root (androidApp, desktopApp, iosApp, shared, server,
+# mini-linux), the web workbench + mbjs backend + MochiBerry build scripts in ide/.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Web + hermesjs tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ide
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: hermesjs agent loop tests
+        run: node tests/hermesjs/agent_test.cjs
+      - name: Node backend terminal smoke test (PTY via script)
+        run: bash scripts/ci/terminal-smoke.sh
+
+  desktop:
+    # Single-binary Kotlin server (GraalVM native-image): mochi-ide.exe on Windows, mochi-ide on
+    # Linux/macOS. No Java, Node or mbjs needed; the workbench is embedded and the window is the
+    # OS's own Chromium engine (Edge --app on Windows).
+    name: Desktop native binary (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # On Windows the tool is native-image.cmd (bash does not resolve .cmd without the extension).
+          - { os: windows-latest, bin: mochi-ide.exe, ni: native-image.cmd, artifact: mochi-ide-windows-x64 }
+          - { os: ubuntu-latest, bin: mochi-ide, ni: native-image, artifact: mochi-ide-linux-x64 }
+          - { os: macos-latest, bin: mochi-ide, ni: native-image, artifact: mochi-ide-macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "25"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test shared core + server, build the server jar
+        run: ./gradlew --no-configuration-cache :shared:jvmTest :server:test :server:serverJar
+      - name: Report failing tests (public annotations; job logs need admin rights)
+        if: failure()
+        run: |
+          for f in $(ls server/build/test-results/test/*.xml shared/build/test-results/jvmTest/*.xml 2>/dev/null); do
+            node -e "const s=require('fs').readFileSync(process.argv[1],'utf8');const re=/<testcase name=\"([^\"]+)\"[^>]*>\s*<failure message=\"([^\"]*)\"/g;let m;while((m=re.exec(s)))console.log('::error title=Test failed: '+m[1]+'::'+m[2].replace(/&#10;|&#13;/g,' ').replace(/&quot;/g,'\"').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').slice(0,900))" "$f"
+          done
+      - name: native-image
+        run: |
+          mkdir -p build/native
+          ${{ matrix.ni }} -jar server/build/libs/mochi-ide-server.jar -o build/native/mochi-ide
+          ls -la build/native
+      - name: Smoke test the binary (UI, workspace, terminal)
+        run: |
+          B=./build/native/${{ matrix.bin }}
+          "$B" --version
+          "$B" --no-window --port 8097 --projects "$RUNNER_TEMP/mochi-projects" &
+          for i in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:8097/api/version && break; sleep 0.5; done
+          # capture first, then match: `curl | grep -q` trips pipefail (curl exit 23 when grep exits early)
+          check() { local out; out=$(curl -fsS "$@"); printf '%s' "$out" | grep -F "$EXPECT" > /dev/null || { echo "::error::expected '$EXPECT' from $*: ${out:0:300}"; exit 1; }; }
+          EXPECT="MochiBerry BundleIDE" check http://127.0.0.1:8097/
+          EXPECT="projectName" check http://127.0.0.1:8097/api/workspace
+          EXPECT='"supported":true' check http://127.0.0.1:8097/api/terminal/profiles
+          EXPECT="native-ok" check -X POST -H 'content-type: application/json' -d '{"command":"echo native-ok"}' http://127.0.0.1:8097/api/terminal/exec
+          EXPECT="var Vue" check "http://127.0.0.1:8097/vendor/vue.global.prod.js?v=1"
+          echo "native binary OK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: build/native/${{ matrix.bin }}
+
+  ios:
+    name: iOS framework (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build MochiShared framework + iOS simulator tests
+        run: ./gradlew --no-configuration-cache :shared:linkReleaseFrameworkIosArm64 :shared:iosSimulatorArm64Test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MochiShared-ios-framework
+          path: shared/build/bin/iosArm64/releaseFramework/
+
+  # MochiBerry for every OS, from the pinned public trees (mochiberry/PINS) plus overlay/ and
+  # patches/ (0001 local engine, 0002 Node module resolution, 0003 libc fixes), built by
+  # mochiberry/build.sh, then given the Node layer (mochiberry/install-node-layer.sh): every
+  # prefix answers `node` with MochiBerry, so rsbuild runs without Node.js.
+  # Linux builds link mbjs dynamically with exported symbols: native modules (.so, e.g.
+  # mochinode_net, mochinapi) are dlopen()ed and resolve the engine from the host executable.
+  # linux-aarch64-musl is the one embedded in the Android Alpine rootfs.
+  mochiberry:
+    name: MochiBerry ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-aarch64-musl, os: ubuntu-24.04-arm, alpine: true, e2e: true }
+          - { target: linux-x86_64-musl, os: ubuntu-latest, alpine: true, e2e: true }
+          - { target: linux-aarch64-gnu, os: ubuntu-24.04-arm, e2e: true }
+          - { target: linux-x86_64-gnu, os: ubuntu-latest, e2e: true }
+          - { target: macos-aarch64, os: macos-latest, e2e: true }
+          # Windows: engine + net; no Node-API addons yet (mochinapi is POSIX-only)
+          - { target: windows-x86_64, os: windows-latest, msys: true }
+    runs-on: ${{ matrix.os }}
+    steps:
+      # same bytes on every OS: Windows runners default to autocrlf=true, which would rewrite
+      # the engine sources the patches were made against
+      - name: Keep line endings as committed
+        shell: bash
+        run: git config --global core.autocrlf false
+      # the repository root holds ide/; libmochiberry/ and cmochicode/ go next to it
+      - uses: actions/checkout@v5
+      - name: Pinned sources
+        id: pins
+        shell: bash
+        run: tr -d '\r' < ide/mochiberry/PINS >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v5
+        with:
+          repository: Mochi-Berry/libmochiberry
+          ref: ${{ steps.pins.outputs.libmochiberry }}
+          path: libmochiberry
+      - uses: actions/checkout@v5
+        with:
+          repository: Mochi-Berry/cmochicode
+          ref: ${{ steps.pins.outputs.cmochicode }}
+          path: cmochicode
+      - uses: actions/setup-node@v5
+        if: ${{ matrix.e2e && !matrix.alpine }}
+        with:
+          node-version: 22
+      - uses: msys2/setup-msys2@v2
+        if: ${{ matrix.msys }}
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc make git patch tar
+      - name: Build in Alpine (musl) + rsbuild end to end
+        if: ${{ matrix.alpine }}
+        shell: bash
+        run: |
+          set -o pipefail
+          cat > ci.sh <<'SH'
+          set -eu
+          apk add --no-cache build-base linux-headers git file curl npm >/dev/null
+          git config --global --add safe.directory '*'
+          sh ide/scripts/ci/mochiberry-build.sh ${{ matrix.target }} out
+          file out/usr/bin/mbjs
+          # npm only downloads the packages; rsbuild then runs on MochiBerry's `node`
+          sh ide/scripts/ci/rsbuild-e2e.sh ${{ matrix.target }} out
+          SH
+          if ! docker run --rm -v "$PWD:/w" -w /w alpine:3.22 sh ci.sh 2>&1 | tee build.log; then
+            msg=$(grep -E '\[!\]|error:|undefined reference|not found|No such file' build.log | head -15)
+            echo "::error title=MochiBerry ${{ matrix.target }} failed::$(printf '%s' "$msg" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+            exit 1
+          fi
+      - name: Build (host toolchain)
+        if: ${{ !matrix.alpine && !matrix.msys }}
+        shell: bash
+        run: sh ide/scripts/ci/mochiberry-build.sh ${{ matrix.target }} out
+      - name: Build (MSYS2 MinGW-w64)
+        if: ${{ matrix.msys }}
+        shell: msys2 {0}
+        run: sh ide/scripts/ci/mochiberry-build.sh ${{ matrix.target }} out
+      - name: rsbuild end to end on MochiBerry's node
+        if: ${{ matrix.e2e && !matrix.alpine }}
+        shell: bash
+        run: sh ide/scripts/ci/rsbuild-e2e.sh ${{ matrix.target }} out
+      # tar keeps the symlinks (usr/lib64) and exec bits that upload-artifact would drop
+      - name: Pack
+        shell: bash
+        run: |
+          tar czf mochiberry-${{ matrix.target }}.tar.gz -C out usr
+          ls -la mochiberry-${{ matrix.target }}.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mochiberry-${{ matrix.target }}
+          path: mochiberry-${{ matrix.target }}.tar.gz
+
+  android:
+    name: Android APK (Alpine + proot)
+    runs-on: ubuntu-latest
+    needs: mochiberry
+    # MochiBerry is part of the APK's Linux image: without the linux-aarch64-musl build there is
+    # no APK (an image without mbjs cannot start the IDE). Other matrix legs do not block it.
+    if: ${{ !cancelled() }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Fetch proot (Termux packages) + bundle the IDE
+        run: bash ide/scripts/ci/prepare-android-assets.sh
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/mochi-alpine
+          key: alpine-aarch64-${{ hashFiles('mini-linux/build-rootfs.mjs') }}
+      # Only the linux-aarch64-musl leg matters here: another leg failing does not hold back the APK.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: mochiberry-linux-aarch64-musl
+          path: ~/mochiberry-dl
+      - name: Embed the Alpine minirootfs + MochiBerry (verified) -> libmochirootfs.so
+        shell: bash
+        run: |
+          extra=()
+          if [ -f ~/mochiberry-dl/mochiberry-linux-aarch64-musl.tar.gz ]; then
+            mkdir -p ~/mochiberry-bin
+            tar xzf ~/mochiberry-dl/mochiberry-linux-aarch64-musl.tar.gz -C ~/mochiberry-bin
+            # engine + Node layer: /usr/bin/{mbjs,mbjsc,cmochi,node}, /usr/lib/mochiberry/{node,napi,mochinode_net}
+            extra=(--mochiberry ~/mochiberry-bin)
+          else
+            echo "::error title=No MochiBerry for the APK::the linux-aarch64-musl MochiBerry build did not finish; an APK without mbjs cannot start the IDE, so none is built"
+            exit 1
+          fi
+          for f in usr/bin/mbjs usr/bin/node usr/lib/mochiberry/node/_run.js usr/lib/mochiberry/napi/lib/mochinapi_aarch64.so usr/lib/mochiberry/mochinode_net/lib/mochinode_net_aarch64.so; do
+            [ -e ~/mochiberry-bin/$f ] || { echo "::error title=Incomplete MochiBerry::$f missing from mochiberry-linux-aarch64-musl"; exit 1; }
+          done
+          node mini-linux/build-rootfs.mjs --arch aarch64 --minimal --cache ~/.cache/mochi-alpine "${extra[@]}"
+      # Same debug signing key on every run, so a new APK installs over the previous one
+      # (a fresh random key makes Android reject the update: INSTALL_FAILED_UPDATE_INCOMPATIBLE).
+      # Optional repository secret MOCHI_DEBUG_KEYSTORE_B64 (base64 of a debug.keystore) wins;
+      # otherwise the key is generated once and kept in the Actions cache.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: mochi-debug-keystore-v1
+      - name: Stable debug signing key
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.MOCHI_DEBUG_KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          elif [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 "SHA256:"
+      - name: Assemble debug APK (preinstalled Android SDK on the runner)
+        shell: bash
+        run: |
+          set -o pipefail
+          # every CI build is its own version: 0.0.3_alpha-ci<run> (versionCode = run number), so
+          # the installed APK can be told apart from older ones and always updates over them
+          base=$(sed -n 's/^mochi.version=//p' gradle.properties | tr -d '\r')
+          VER="$base-ci${{ github.run_number }}"
+          echo "MOCHI_APK_VERSION=$VER" >> "$GITHUB_ENV"
+          if ! ./gradlew --no-configuration-cache --stacktrace -Pmochi.android=true \
+               -Pmochi.version="$VER" -Pmochi.versionCode=${{ github.run_number }} \
+               :androidApp:assembleDebug 2>&1 | tee gradle-android.log; then
+            # Surface the Gradle failure as a public annotation (job logs need admin rights).
+            msg=$(awk '/What went wrong:/{f=1} f{print} /Try:/{exit}' gradle-android.log | head -40)
+            [ -n "$msg" ] || msg=$(grep -E '^e: |error:' gradle-android.log | head -20)
+            echo "::error title=Android build failed::$(printf '%s' "$msg" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+            exit 1
+          fi
+      - name: Verify the APK carries MochiBerry (offline Linux image)
+        shell: bash
+        run: |
+          set -o pipefail
+          apk=$(ls androidApp/build/outputs/apk/debug/*.apk | head -1)
+          unzip -p "$apk" lib/arm64-v8a/libmochirootfs.so | tar tzf - > rootfs-files.txt
+          for f in usr/bin/mbjs usr/bin/node usr/lib/libmbjs.so usr/lib/mochiberry/node/_run.js \
+                   usr/lib/mochiberry/napi/lib/mochinapi_aarch64.so etc/mochi-ide-ready; do
+            grep -qx "$f" rootfs-files.txt || grep -qx "./$f" rootfs-files.txt \
+              || { echo "::error title=APK without MochiBerry::$f is not in the APK's Linux image"; exit 1; }
+          done
+          ! grep -q -E '(^|/)usr/bin/nodejs$|(^|/)usr/lib/node_modules/npm/' rootfs-files.txt \
+            || { echo "::error title=Node.js in the APK::the Linux image must not contain Node.js"; exit 1; }
+          unzip -l "$apk" | grep -q "assets/mochi-ide.zip" || { echo "::error::assets/mochi-ide.zip missing"; exit 1; }
+          mkdir -p apk-out
+          cp "$apk" "apk-out/mochi-ide-$MOCHI_APK_VERSION-${GITHUB_SHA::7}.apk"
+          echo "APK $MOCHI_APK_VERSION: Linux image $(wc -l < rootfs-files.txt) files, MochiBerry + node layer, no Node.js"
+          echo "::notice title=APK $MOCHI_APK_VERSION::install mochi-ide-$MOCHI_APK_VERSION-${GITHUB_SHA::7}.apk; the boot screen shows $MOCHI_APK_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mochi-ide-android-${{ env.MOCHI_APK_VERSION }}-${{ github.sha }}
+          path: apk-out/*.apk
+
+  # Tags (v*): every MochiBerry prefix (engine + Node layer) as a release asset.
+  release:
+    name: Release MochiBerry builds
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    needs: mochiberry
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mochiberry-*
+          merge-multiple: true
+          path: dist
+      - name: Upload to the tag's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la dist
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS -R "$GITHUB_REPOSITORY" --clobber

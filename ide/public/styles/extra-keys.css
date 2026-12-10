@@ -1,0 +1,259 @@
+/* ==========================================================================
+   Mobile Extra Keys (Termux-style) — Rounded Brutalism Pastel
+   services/mobileExtraKeys.js builds the bar. It appears 0.3 s after a text field gets focus
+   on phones/tablets, sits above the soft keyboard on the top-most layer, and reserves room for
+   its two base rows only: FN grows the F1–F12 row upward over the IDE without squashing it.
+   ========================================================================== */
+.mbb-xkeys {
+  --xk-ink: #3d2846;
+  --xk-pink-50: #fff4fa;
+  --xk-pink-100: #ffdfef;
+  --xk-pink-200: #ffbee0;
+  --xk-blue-50: #eef9ff;
+  --xk-blue-200: #aaddff;
+  --xk-yellow-200: #ffe375;
+  --xk-white: #ffffff;
+  --xk-b-thick: 2.5px solid var(--xk-ink);
+  --xk-b-med: 2px solid var(--xk-ink);
+  --xk-r-key: 10px;
+  --xk-sh-lg: 4px 4px 0px var(--xk-ink);
+  --xk-font-mono: "Cascadia Code", "JetBrains Mono", "Fira Code", Consolas, monospace;
+
+  position: fixed;
+  left: calc(var(--mochi-inset-left, 0px) + 8px);
+  right: calc(var(--mochi-inset-right, 0px) + 8px);
+  /* Android host: the keyboard is in --mochi-inset-bottom; browsers: --mbb-xkeys-kb (visualViewport) */
+  bottom: calc(var(--mochi-inset-bottom, 0px) + var(--mbb-xkeys-kb, 0px) + 6px);
+  max-width: 1360px;
+  margin: 0 auto;
+  z-index: 2147483647;
+  isolation: isolate;
+
+  background: linear-gradient(180deg, #fff9db 0%, #e7fbf1 100%);
+  border: var(--xk-b-thick);
+  border-radius: 18px;
+  box-shadow: var(--xk-sh-lg);
+  padding: 6px;
+
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box;
+
+  transform: translateY(calc(100% + 28px));
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease,
+    bottom 0.12s ease-out,
+    box-shadow 0.22s ease,
+    visibility 0s linear 0.28s;
+}
+
+.mbb-xkeys *,
+.mbb-xkeys *::before,
+.mbb-xkeys *::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mbb-xkeys.is-visible {
+  transform: translateY(0);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease,
+    bottom 0.12s ease-out,
+    box-shadow 0.22s ease,
+    visibility 0s linear 0s;
+}
+
+/* FN pressed: the dock rises as the top-most overlay with a firm elevation shadow */
+.mbb-xkeys.fn-expanded {
+  background: linear-gradient(180deg, #fff6c9 0%, #dcf4ff 100%);
+  box-shadow: 0 -8px 20px rgba(61, 40, 70, 0.22), var(--xk-sh-lg);
+}
+
+/* F1–F12 grow from the bottom up inside the same dock */
+.mbb-xkeys-fn-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-bottom: 0;
+  transition:
+    grid-template-rows 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease,
+    margin-bottom 0.26s ease;
+}
+
+.mbb-xkeys.fn-expanded .mbb-xkeys-fn-drawer {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-bottom: 5px;
+}
+
+.mbb-xkeys-fn-inner {
+  overflow: hidden;
+  padding-bottom: 3px;
+  min-height: 0;
+}
+
+.mbb-xkeys-fn-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+}
+
+@media (min-width: 640px) {
+  .mbb-xkeys-fn-grid {
+    grid-template-columns: repeat(12, 1fr);
+  }
+}
+
+/* Two Termux-style base rows, 7 columns each */
+.mbb-xkeys-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mbb-xkeys-row {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+
+.mbb-xkeys-key {
+  height: 33px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 2px;
+  border: var(--xk-b-med);
+  border-radius: var(--xk-r-key);
+  background: var(--xk-white);
+  color: var(--xk-ink);
+  font-family: var(--xk-font-mono);
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+  box-shadow: 0 2.5px 0 var(--xk-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  position: relative;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: transform 0.06s ease, box-shadow 0.06s ease, background-color 0.12s ease;
+}
+
+.mbb-xkeys-key:active,
+.mbb-xkeys-key.is-pressed {
+  transform: translateY(2px);
+  box-shadow: 0 0.5px 0 var(--xk-ink);
+  background: var(--xk-pink-100);
+}
+
+.mbb-xkeys-key.fn-subkey {
+  height: 29px;
+  font-size: 10.5px;
+  background: var(--xk-blue-50);
+}
+
+.mbb-xkeys-key.fn-subkey:active,
+.mbb-xkeys-key.fn-subkey.is-pressed {
+  background: var(--xk-blue-200);
+}
+
+/* Modifier keys (FN, CTRL, ALT, SHIFT): sticky (armed, one key) and locked */
+.mbb-xkeys-key.mod-key {
+  background: var(--xk-pink-50);
+}
+
+.mbb-xkeys-key.mod-key.is-armed {
+  background: var(--xk-pink-200);
+}
+
+.mbb-xkeys-key.mod-key.is-locked {
+  background: var(--xk-yellow-200);
+}
+
+.mbb-xkeys-key.mod-key.is-armed::after,
+.mbb-xkeys-key.mod-key.is-locked::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--xk-ink);
+}
+
+/* Compact phone landscape */
+@media (orientation: landscape) and (max-height: 540px) {
+  .mbb-xkeys {
+    left: calc(var(--mochi-inset-left, 0px) + 4px);
+    right: calc(var(--mochi-inset-right, 0px) + 4px);
+    padding: 4px;
+    border-radius: 14px;
+  }
+  .mbb-xkeys-key { height: 27px; font-size: 10.5px; border-radius: 8px; }
+  .mbb-xkeys-key.fn-subkey { height: 24px; font-size: 10px; }
+}
+
+/* The IDE window leaves room for the two base rows only (FN overlays, it never squashes it) */
+/* #app (not the window) shrinks: #app centres its child, a shorter window would float mid-screen */
+html.mbb-xkeys-on #app {
+  height: calc(100% - var(--mbb-xkeys-reserved, 0px));
+}
+#app {
+  transition: height 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbb-xkeys,
+  .mbb-xkeys.is-visible,
+  .mbb-xkeys-fn-drawer,
+  #app {
+    transition: none;
+  }
+}
+
+/* ---- pinned mode (toolbar ⌨ toggle) ---- */
+.mbb-xkeys-catcher {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  resize: none;
+  overflow: hidden;
+  font-size: 16px; /* no iOS zoom on focus */
+  color: transparent;
+  background: transparent;
+  caret-color: transparent;
+  pointer-events: none;
+  z-index: -1;
+}
+.layout-btn.xkeys-toggle {
+  font-size: 15px;
+  line-height: 1;
+}
+.layout-btn.xkeys-toggle.active {
+  background: #ffe58a;
+}
