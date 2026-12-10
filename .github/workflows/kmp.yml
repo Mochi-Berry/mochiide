@@ -130,6 +130,8 @@ jobs:
           apk add --no-cache build-base cmake linux-headers file git
           git config --global --add safe.directory '*'
           cd /w/libmochiberry
+          # the public CMakeLists omits mbts.c (TypeScript strip/superset) that mbjs-cli links
+          grep -q '^    mbts.c' CMakeLists.txt || { awk '{print} /^    libunicode.c$/{print "    mbts.c"}' CMakeLists.txt > CMakeLists.mochi && mv CMakeLists.mochi CMakeLists.txt; }
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc" -DCMAKE_C_FLAGS="-D_S_IFREG=S_IFREG -D_S_IFDIR=S_IFDIR -D_S_IFMT=S_IFMT" .
           cmake --build build --target mbjs_exe -j"$(nproc)" -- -k
           cmake --build build --target mbjsc -j"$(nproc)" -- -k
