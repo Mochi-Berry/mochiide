@@ -198,6 +198,14 @@ static MBJSValue net_httpAccept(MBJSContext *ctx, MBJSValueConst this_val,
         /* non-blocking: no pending connection yet -> retry later */
         return MBJS_NewInt32(ctx, -1);
     }
+    {
+        /* Winsock hands back a socket that inherits the listener's
+         * non-blocking mode; POSIX accept() does not. Without this a client
+         * that connects and stays silent (a browser preconnect) parks the
+         * whole single-threaded serve loop inside recv(). */
+        u_long nb = 1;
+        ioctlsocket(conn, FIONBIO, &nb);
+    }
     return MBJS_NewFloat64(ctx, fd_to_js(conn));
 }
 

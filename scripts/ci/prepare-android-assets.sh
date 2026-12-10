@@ -2,7 +2,8 @@
 # Prepares the Android build inputs (run on CI from the repository root, Linux runner):
 #   1. proot + loader + libtalloc for arm64 from the Termux package repository (GPL-2.0 / LGPL-3.0)
 #      -> kmp/androidApp/src/main/jniLibs/arm64-v8a/lib{proot,proot-loader,talloc}.so
-#   2. the IDE bundle (web UI + mbjs backend src/server.js; no Node.js, no node_modules)
+#   2. the IDE bundle (web UI + mbjs backend src/server.js; no Node.js, no npm install;
+#      only the pure-JS hono files the backend imports by path)
 #      -> kmp/androidApp/src/main/assets/mochi-ide.zip
 # Packages are resolved from the repository index and verified against its SHA256 sums.
 set -euo pipefail
@@ -88,6 +89,22 @@ for d in src public vendor mochi_modules templates; do
 done
 cp package.json "$STAGE/"
 [ -d dist ] && cp -r dist "$STAGE/"
+# Pure-JS packages the backend imports by path (src/server/honoServer.js ->
+# ../../node_modules/hono/dist/index.js). They are copied as files, nothing is installed and no
+# package script runs; npm (build machine only) is used just to fetch the locked tarball when
+# node_modules is absent, as on the CI runner.
+for pkg in hono; do
+  dst="$STAGE/node_modules/$pkg"
+  mkdir -p "$dst"
+  if [ -f "node_modules/$pkg/package.json" ]; then
+    cp -r "node_modules/$pkg/package.json" "node_modules/$pkg/dist" "$dst/"
+  else
+    ver=$(node -p "require('./package-lock.json').packages['node_modules/$pkg'].version")
+    tgz=$(cd "$WORK" && npm pack --silent "$pkg@$ver" | tail -1)
+    tar xzf "$WORK/$tgz" -C "$dst" --strip-components=1 package/package.json package/dist
+  fi
+  [ -f "$dst/dist/index.js" ] || { echo "::error::bundle is missing node_modules/$pkg/dist/index.js"; exit 1; }
+done
 [ -f "$STAGE/src/server.js" ] || { echo "::error::bundle has no src/server.js"; exit 1; }
 (cd "$STAGE" && rm -f "$OLDPWD/$ASSETS/mochi-ide.zip" && zip -qr "$OLDPWD/$ASSETS/mochi-ide.zip" .)
 echo "IDE bundle: $(cd "$STAGE" && find . -type f | wc -l) files"
