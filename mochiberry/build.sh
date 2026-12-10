@@ -48,6 +48,9 @@ for p in "$HERE"/patches/*.patch; do
     (cd "$SRC" && git apply -p1 "$p") && echo "[i] applied $(basename "$p")"
   elif command -v git >/dev/null 2>&1 && (cd "$SRC" && git apply --check -R -p1 "$p" 2>/dev/null); then
     echo "[i] $(basename "$p") already in the tree"
+  elif command -v git >/dev/null 2>&1 && (cd "$SRC" && git apply --check --ignore-whitespace -p1 "$p" 2>/dev/null); then
+    # a checkout that converted newlines (CRLF vs LF in context lines)
+    (cd "$SRC" && git apply --ignore-whitespace -p1 "$p") && echo "[i] applied $(basename "$p") (ignoring newline style)"
   elif (cd "$SRC" && patch -p1 --dry-run -s < "$p" >/dev/null 2>&1); then
     (cd "$SRC" && patch -p1 -s < "$p") && echo "[i] applied $(basename "$p")"
   elif (cd "$SRC" && patch -p1 -R --dry-run -s < "$p" >/dev/null 2>&1); then

@@ -1,0 +1,3 @@
+# engine patches must reach the build byte for byte: some upstream sources use CRLF,
+# so their hunks mix CRLF and LF lines and any newline conversion breaks them
+*.patch -text

@@ -125,6 +125,11 @@ jobs:
           - { target: windows-x86_64, os: windows-latest, msys: true }
     runs-on: ${{ matrix.os }}
     steps:
+      # same bytes on every OS: Windows runners default to autocrlf=true, which would rewrite
+      # the engine sources the patches were made against
+      - name: Keep line endings as committed
+        shell: bash
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
         with:
           path: ide
@@ -160,8 +165,7 @@ jobs:
           set -eu
           apk add --no-cache build-base linux-headers git file curl npm >/dev/null
           git config --global --add safe.directory '*'
-          sh ide/mochiberry/build.sh libmochiberry cmochicode out
-          sh ide/mochiberry/install-node-layer.sh out
+          sh ide/scripts/ci/mochiberry-build.sh ${{ matrix.target }} out
           file out/usr/bin/mbjs
           # npm only downloads the packages; rsbuild then runs on MochiBerry's `node`
           sh ide/tests/rsbuild-mochiberry/run.sh out
@@ -174,15 +178,11 @@ jobs:
       - name: Build (host toolchain)
         if: ${{ !matrix.alpine && !matrix.msys }}
         shell: bash
-        run: |
-          sh ide/mochiberry/build.sh libmochiberry cmochicode out
-          sh ide/mochiberry/install-node-layer.sh out
+        run: sh ide/scripts/ci/mochiberry-build.sh ${{ matrix.target }} out
       - name: Build (MSYS2 MinGW-w64)
         if: ${{ matrix.msys }}
         shell: msys2 {0}
-        run: |
-          sh ide/mochiberry/build.sh libmochiberry cmochicode out
-          sh ide/mochiberry/install-node-layer.sh out
+        run: sh ide/scripts/ci/mochiberry-build.sh ${{ matrix.target }} out
       - name: rsbuild end to end on MochiBerry's node
         if: ${{ matrix.e2e && !matrix.alpine }}
         shell: bash
