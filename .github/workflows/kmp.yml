@@ -168,7 +168,7 @@ jobs:
           sh ide/scripts/ci/mochiberry-build.sh ${{ matrix.target }} out
           file out/usr/bin/mbjs
           # npm only downloads the packages; rsbuild then runs on MochiBerry's `node`
-          sh ide/tests/rsbuild-mochiberry/run.sh out
+          sh ide/scripts/ci/rsbuild-e2e.sh ${{ matrix.target }} out
           SH
           if ! docker run --rm -v "$PWD:/w" -w /w alpine:3.22 sh ci.sh 2>&1 | tee build.log; then
             msg=$(grep -E '\[!\]|error:|undefined reference|not found|No such file' build.log | head -15)
@@ -186,7 +186,7 @@ jobs:
       - name: rsbuild end to end on MochiBerry's node
         if: ${{ matrix.e2e && !matrix.alpine }}
         shell: bash
-        run: sh ide/tests/rsbuild-mochiberry/run.sh out
+        run: sh ide/scripts/ci/rsbuild-e2e.sh ${{ matrix.target }} out
       # tar keeps the symlinks (usr/lib64) and exec bits that upload-artifact would drop
       - name: Pack
         shell: bash
@@ -202,7 +202,8 @@ jobs:
     name: Android APK (Alpine + proot)
     runs-on: ubuntu-latest
     needs: mochiberry
-    # The APK still builds when MochiBerry could not be built; it is then shipped without it.
+    # MochiBerry is part of the APK's Linux image: without the linux-aarch64-musl build there is
+    # no APK (an image without mbjs cannot start the IDE). Other matrix legs do not block it.
     if: ${{ !cancelled() }}
     steps:
       - uses: actions/checkout@v5
@@ -236,8 +237,12 @@ jobs:
             # engine + Node layer: /usr/bin/{mbjs,mbjsc,cmochi,node}, /usr/lib/mochiberry/{node,napi,mochinode_net}
             extra=(--mochiberry ~/mochiberry-bin)
           else
-            echo "::warning title=MochiBerry not bundled::the linux-aarch64-musl MochiBerry build did not finish; this APK ships without mbjs/node"
+            echo "::error title=No MochiBerry for the APK::the linux-aarch64-musl MochiBerry build did not finish; an APK without mbjs cannot start the IDE, so none is built"
+            exit 1
           fi
+          for f in usr/bin/mbjs usr/bin/node usr/lib/mochiberry/node/_run.js usr/lib/mochiberry/napi/lib/mochinapi_aarch64.so usr/lib/mochiberry/mochinode_net/lib/mochinode_net_aarch64.so; do
+            [ -e ~/mochiberry-bin/$f ] || { echo "::error title=Incomplete MochiBerry::$f missing from mochiberry-linux-aarch64-musl"; exit 1; }
+          done
           node kmp/mini-linux/build-rootfs.mjs --arch aarch64 --minimal --cache ~/.cache/mochi-alpine "${extra[@]}"
       # Same debug signing key on every run, so a new APK installs over the previous one
       # (a fresh random key makes Android reject the update: INSTALL_FAILED_UPDATE_INCOMPATIBLE).

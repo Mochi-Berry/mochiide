@@ -112,13 +112,22 @@ cd "$CMOCHI"
 CSRC=$(make -s --no-print-directory --eval='print-csrc: ; @echo $(CSRC)' print-csrc 2>/dev/null || true)
 [ -n "$CSRC" ] || CSRC=$(ls ccompiler/*.c | tr '\n' ' ')
 EXE=""; [ "$OS" = windows ] && EXE=.exe
-$CC -std=c99 -O2 -w -D_GNU_SOURCE -I ccompiler -I runtime -o "$OUT/bin/cmochi$EXE" $CSRC -lm
-echo "[ok] cmochi"
-if [ -f mochi_modules/src/cmochicode.c ]; then
+# cmochicode uses GCC nested functions, which clang rejects: on macOS use Homebrew's gcc-NN
+CMCC=${CMOCHI_CC:-$CC}
+if [ "$OS" = macos ] && [ -z "${CMOCHI_CC:-}" ]; then
+  CMCC=""
+  for v in 16 15 14 13 12; do command -v gcc-$v >/dev/null 2>&1 && { CMCC=gcc-$v; break; }; done
+  [ -n "$CMCC" ] || echo "[!] no Homebrew gcc-NN: cmochi needs GCC (nested functions); skipping cmochi"
+fi
+if [ -n "$CMCC" ]; then
+  $CMCC -std=c99 -O2 -w -D_GNU_SOURCE -I ccompiler -I runtime -o "$OUT/bin/cmochi$EXE" $CSRC -lm
+  echo "[ok] cmochi ($CMCC)"
+fi
+if [ -n "$CMCC" ] && [ -f mochi_modules/src/cmochicode.c ]; then
   # the module does not link the engine (one engine per process): MBJS_* come from the host
   RTINC="$HERE/posix-include"; PRE="-include dlfcn.h"
   [ "$OS" = windows ] && { RTINC=mochi_modules/include; PRE=""; }
-  if $CC $MODFLAGS -O2 -w -D_GNU_SOURCE $PRE \
+  if $CMCC $MODFLAGS -O2 -w -D_GNU_SOURCE $PRE \
       -I "$RTINC" -I "$SRC" -I mochi_modules/include -I ccompiler -I runtime \
       -o "$OUT/lib/cmochicode_$ARCH.$SOEXT" mochi_modules/src/cmochicode.c $(echo $CSRC | sed 's#ccompiler/main.c##') $MODLIBS; then
     echo "[ok] cmochicode_$ARCH.$SOEXT"
