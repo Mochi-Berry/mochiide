@@ -244,7 +244,7 @@ jobs:
           for f in usr/bin/mbjs usr/bin/node usr/lib/mochiberry/node/_run.js usr/lib/mochiberry/napi/lib/mochinapi_aarch64.so usr/lib/mochiberry/mochinode_net/lib/mochinode_net_aarch64.so; do
             [ -e ~/mochiberry-bin/$f ] || { echo "::error title=Incomplete MochiBerry::$f missing from mochiberry-linux-aarch64-musl"; exit 1; }
           done
-          node mini-linux/build-rootfs.mjs --arch aarch64 --minimal --cache ~/.cache/mochi-alpine "${extra[@]}"
+          node mini-linux/build-rootfs.mjs --arch aarch64 --packages bash,git,curl,ca-certificates --cache ~/.cache/mochi-alpine "${extra[@]}"
       # Same debug signing key on every run, so a new APK installs over the previous one
       # (a fresh random key makes Android reject the update: INSTALL_FAILED_UPDATE_INCOMPATIBLE).
       # Optional repository secret MOCHI_DEBUG_KEYSTORE_B64 (base64 of a debug.keystore) wins;
