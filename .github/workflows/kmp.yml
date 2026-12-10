@@ -130,9 +130,9 @@ jobs:
           apk add --no-cache build-base cmake linux-headers file git
           git config --global --add safe.directory '*'
           cd /w/libmochiberry
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc" .
-          cmake --build build --target mbjs_exe -j"$(nproc)"
-          cmake --build build --target mbjsc -j"$(nproc)"
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc" -DCMAKE_C_FLAGS="-D_S_IFREG=S_IFREG -D_S_IFDIR=S_IFDIR -D_S_IFMT=S_IFMT" .
+          cmake --build build --target mbjs_exe -j"$(nproc)" -- -k
+          cmake --build build --target mbjsc -j"$(nproc)" -- -k
           cd /w/cmochicode
           make cmochi.exe CFLAGS="-std=c99 -O2 -I ccompiler -I runtime -static"
           mkdir -p /w/out
@@ -147,7 +147,7 @@ jobs:
           /w/out/mbjs -e 'console.log("mbjs ok", 6 * 7)'
           SH
           if ! docker run --rm -v "$PWD:/w" alpine:3.22 sh /w/build.sh 2>&1 | tee build.log; then
-            msg=$(grep -E 'error|Error|undefined reference|not found' build.log | tail -25)
+            msg=$(grep -E 'error:|undefined reference|not found|No such file' build.log | head -15)
             echo "::error title=MochiBerry build failed::$(printf '%s' "$msg" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
             exit 1
           fi
