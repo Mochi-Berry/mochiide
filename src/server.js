@@ -12,7 +12,7 @@
  */
 import * as std from "mbjs:std";
 import * as os from "mbjs:os";
-import { exec, require } from "E:/bcf/sevm/node_modules/mochinode/index.js";
+import { exec, require } from "../vendor/sevm/node_modules/mochinode/index.js";
 import { registerApiRoutes } from "./server/routes.js";
 import { getEngineStatus } from "./server/mochiberryService.js";
 import { initMbjsReplService } from "./server/mbjsReplService.js";
@@ -34,16 +34,10 @@ import {
   randomHex
 } from "./server/hotspot/identity.js";
 
-const SEVM_ROOT = "E:/bcf/sevm";
+import { SEVM_ROOT, IS_WINDOWS, fileUrlToPath } from "./server/paths.js";
 /* Dynamic imports are cwd-relative on mbjs, so resolve the bridge by file URL
- * (the import runs while cwd is temporarily SEVM_ROOT). */
-const SELF_DIR = String(import.meta.url || "")
-  .replace(/^file:\/\/\//i, "")
-  .replace(/^file:\/\//i, "")
-  .replace(/\\/g, "/")
-  .split("/")
-  .slice(0, -1)
-  .join("/");
+ * (the import runs while cwd is temporarily SEVM_ROOT). file:///E:/x -> E:/x, file:///opt/x -> /opt/x */
+const SELF_DIR = fileUrlToPath(import.meta.url).split("/").slice(0, -1).join("/");
 const HONO_SERVER_PATH = `${SELF_DIR}/server/honoServer.js`;
 /* The recovery token lives beside the hotspot registry, not inside the owner's
  * .ide tree, so the owner deploy state stays exactly as it was. */
@@ -89,6 +83,14 @@ const MIME_TYPES = {
 };
 
 function isMbjsPid(pid) {
+  if (!IS_WINDOWS) {
+    try {
+      const out = exec(`cat /proc/${Number(pid)}/comm 2>/dev/null || ps -p ${Number(pid)} -o comm=`, { mergeStderr: true });
+      return /\bmbjs\b/.test(String(out.stdout || ""));
+    } catch {
+      return false;
+    }
+  }
   try {
     const out = exec(`tasklist /FI "PID eq ${pid}" /FO CSV /NH`, { mergeStderr: true });
     return /mbjs\.exe/i.test(String(out.stdout || ""));
@@ -97,7 +99,29 @@ function isMbjsPid(pid) {
   }
 }
 
+/* POSIX: PIDs listening on a TCP port, from lsof or fuser when the host has one. */
+function posixPortPids(port) {
+  const res = exec(`lsof -t -iTCP:${Number(port)} -sTCP:LISTEN 2>/dev/null || fuser ${Number(port)}/tcp 2>/dev/null`, { mergeStderr: true });
+  return new Set(String(res.stdout || "").split(/[^0-9]+/).filter((p) => Number(p) > 0));
+}
+
 function reclaimStalePortListener(port, { mbjsOnly = false } = {}) {
+  if (!IS_WINDOWS) {
+    try {
+      let killedAny = false;
+      for (const pid of posixPortPids(port)) {
+        if (Number(pid) === Number(os.getpid ? os.getpid() : 0)) continue;
+        if (mbjsOnly && !isMbjsPid(pid)) continue;
+        console.warn(`[mbbide] Port ${port} held by stale PID ${pid} — terminating it...`);
+        exec(`kill ${Number(pid)}`, { mergeStderr: true });
+        killedAny = true;
+      }
+      if (killedAny && typeof os.sleep === "function") os.sleep(250);
+      return killedAny;
+    } catch {
+      return false;
+    }
+  }
   try {
     const probe = exec(`netstat -ano -p TCP | findstr :${port} | findstr LISTENING`, { mergeStderr: true });
     const pids = new Set();
@@ -496,7 +520,7 @@ async function main() {
     if (!serverListening) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`[mbbide] FAILED to bind port ${PORT}: ${msg}`);
-      console.error(`[mbbide] Run in cmd: taskkill /F /IM mbjs.exe`);
+      console.error(IS_WINDOWS ? `[mbbide] Run in cmd: taskkill /F /IM mbjs.exe` : `[mbbide] Run: pkill -x mbjs`);
       return;
     }
   }

@@ -31,7 +31,7 @@ object Permissions {
         else context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
     /** Asks for whatever is still missing. Returns true if a system screen/dialog was opened. */
-    fun requestIfNeeded(activity: Activity, askStorage: Boolean = true): Boolean {
+    fun requestIfNeeded(activity: Activity, askStorage: Boolean = true, askBattery: Boolean = true): Boolean {
         val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (askStorage && !hasAllFilesAccess(activity)) {
             if (Build.VERSION.SDK_INT >= 30) {
@@ -47,7 +47,7 @@ object Permissions {
                 return true
             }
         }
-        if (!prefs.getBoolean("asked-battery", false) && !ignoresBatteryOptimizations(activity)) {
+        if (askBattery && !prefs.getBoolean("asked-battery", false) && !ignoresBatteryOptimizations(activity)) {
             prefs.edit().putBoolean("asked-battery", true).apply()
             @Suppress("BatteryLife")
             val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${activity.packageName}"))

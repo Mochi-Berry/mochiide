@@ -6,7 +6,7 @@
  */
 import * as std from "mbjs:std";
 import * as os from "mbjs:os";
-import { exec } from "E:/bcf/sevm/node_modules/mochinode/index.js";
+import { exec } from "../../vendor/sevm/node_modules/mochinode/index.js";
 import {
   detectHostPlatform,
   inspectNativeCompatibility
@@ -17,8 +17,9 @@ import {
   executeExtensionCommand,
   getActiveExtensionHostState
 } from "./extensionHost.js";
+import { IDE_ROOT, WORKSPACE_ROOT, TOOL } from "./paths.js";
 
-const IDE_DIR = "E:/mochiide/ide/.ide";
+const IDE_DIR = `${IDE_ROOT}/.ide`;
 const EXT_STORE_DIR = `${IDE_DIR}/extensions`;
 const THEMES_STORE_DIR = `${IDE_DIR}/themes`;
 const EXT_REGISTRY_FILE = `${IDE_DIR}/extensions.json`;
@@ -596,7 +597,7 @@ export function uploadThemeZipPackage({ filename = "custom-theme.zip", base64 = 
   const baseName = safeName.replace(/\.(vsix|zip)$/i, "") || `theme-${Date.now()}`;
   const destDir = `${THEMES_STORE_DIR}/${baseName}`;
   mkdirp(destDir);
-  const out = exec(`tar.exe -xf "${destZip}" -C "${destDir}"`, { mergeStderr: true });
+  const out = exec(`${TOOL.tar} -xf "${destZip}" -C "${destDir}"`, { mergeStderr: true });
   if (!out.ok) {
     removeDirRecursive(destDir, THEMES_STORE_DIR);
     throw new Error(`Failed to extract theme zip: ${out.stdout}`);
@@ -641,7 +642,7 @@ export function exportThemeZipPackage(themeIdOrDir = "") {
 
   const zipName = `${targetDirName}.zip`;
   const zipPath = `${DOWNLOAD_TMP_DIR}/${zipName}`;
-  const res = exec(`tar.exe -a -cf "${zipPath}" -C "${THEMES_STORE_DIR}" "${targetDirName}"`, {
+  const res = exec(`${TOOL.tar} -a -cf "${zipPath}" -C "${THEMES_STORE_DIR}" "${targetDirName}"`, {
     mergeStderr: true
   });
   if (!res.ok || !fileExists(zipPath)) {
@@ -829,7 +830,7 @@ export function searchOpenVsxMarketplace(query = "", limit = 12) {
   const url = `https://open-vsx.org/api/-/search?query=${encodeURIComponent(q)}&size=${safeLimit}`;
 
   try {
-    const res = exec(`curl.exe -fsSL --max-time 8 "${url}"`, { mergeStderr: true });
+    const res = exec(`${TOOL.curl} -fsSL --max-time 8 "${url}"`, { mergeStderr: true });
     if (!res.ok || !res.stdout) {
       return { online: false, error: res.stdout || "Open VSX unreachable", results: [] };
     }
@@ -878,7 +879,7 @@ export function getExtensionDetails({ id = "", namespace = "", name = "" } = {})
   }
 
   const metaUrl = `https://open-vsx.org/api/${encodeURIComponent(ns)}/${encodeURIComponent(extName)}`;
-  const metaRes = exec(`curl.exe -fsSL --max-time 8 "${metaUrl}"`, { mergeStderr: true });
+  const metaRes = exec(`${TOOL.curl} -fsSL --max-time 8 "${metaUrl}"`, { mergeStderr: true });
   if (!metaRes.ok || !metaRes.stdout) {
     throw new Error(`Unable to fetch Open VSX details for ${ns}.${extName}`);
   }
@@ -886,13 +887,13 @@ export function getExtensionDetails({ id = "", namespace = "", name = "" } = {})
 
   let readmeMarkdown = "";
   if (meta.files?.readme) {
-    const r = exec(`curl.exe -fsSL --max-time 6 "${meta.files.readme}"`, { mergeStderr: true });
+    const r = exec(`${TOOL.curl} -fsSL --max-time 6 "${meta.files.readme}"`, { mergeStderr: true });
     if (r.ok && r.stdout) readmeMarkdown = String(r.stdout).slice(0, 24000);
   }
 
   let changelogMarkdown = "";
   if (meta.files?.changelog) {
-    const c = exec(`curl.exe -fsSL --max-time 6 "${meta.files.changelog}"`, { mergeStderr: true });
+    const c = exec(`${TOOL.curl} -fsSL --max-time 6 "${meta.files.changelog}"`, { mergeStderr: true });
     if (c.ok && c.stdout) changelogMarkdown = String(c.stdout).slice(0, 12000);
   }
 
@@ -933,7 +934,7 @@ export function getOpenVsxVersions(namespace, name) {
   if (!ns || !extName) throw new Error("Namespace and extension name are required.");
 
   const metaUrl = `https://open-vsx.org/api/${encodeURIComponent(ns)}/${encodeURIComponent(extName)}`;
-  const metaRes = exec(`curl.exe -fsSL --max-time 8 "${metaUrl}"`, { mergeStderr: true });
+  const metaRes = exec(`${TOOL.curl} -fsSL --max-time 8 "${metaUrl}"`, { mergeStderr: true });
   if (!metaRes.ok || !metaRes.stdout) {
     throw new Error(`Unable to fetch versions from Open VSX for ${ns}.${extName}`);
   }
@@ -959,7 +960,7 @@ export function installFromArchivePath({ archivePath, trust = false, overrideMet
   mkdirp(destDir);
 
   if (cleanArchive.toLowerCase().endsWith(".vsix") || cleanArchive.toLowerCase().endsWith(".zip")) {
-    const out = exec(`tar.exe -xf "${cleanArchive}" -C "${destDir}"`, { mergeStderr: true });
+    const out = exec(`${TOOL.tar} -xf "${cleanArchive}" -C "${destDir}"`, { mergeStderr: true });
     if (!out.ok) {
       removeDirRecursive(destDir, EXT_STORE_DIR);
       throw new Error(`Failed to extract archive: ${out.stdout}`);
@@ -1030,7 +1031,7 @@ export function installFromOpenVsx({ namespace, name, version = "" }) {
   const metaUrl = ver
     ? `https://open-vsx.org/api/${encodeURIComponent(ns)}/${encodeURIComponent(extName)}/${encodeURIComponent(ver)}`
     : `https://open-vsx.org/api/${encodeURIComponent(ns)}/${encodeURIComponent(extName)}`;
-  const metaRes = exec(`curl.exe -fsSL --connect-timeout 10 --max-time 20 "${metaUrl}"`, { mergeStderr: true });
+  const metaRes = exec(`${TOOL.curl} -fsSL --connect-timeout 10 --max-time 20 "${metaUrl}"`, { mergeStderr: true });
   if (!metaRes.ok) {
     throw new Error(`Failed to fetch Open VSX metadata: ${metaRes.stdout}`);
   }
@@ -1042,7 +1043,7 @@ export function installFromOpenVsx({ namespace, name, version = "" }) {
 
   const resolvedVer = meta.version || ver || "latest";
   const vsixFile = `${DOWNLOAD_TMP_DIR}/${ns}.${extName}-${resolvedVer}.vsix`;
-  const dlRes = exec(`curl.exe -fsSL --connect-timeout 15 --max-time 300 -o "${vsixFile}" "${downloadUrl}"`, { mergeStderr: true });
+  const dlRes = exec(`${TOOL.curl} -fsSL --connect-timeout 15 --max-time 300 -o "${vsixFile}" "${downloadUrl}"`, { mergeStderr: true });
   if (!dlRes.ok || !fileExists(vsixFile)) {
     throw new Error(`Failed to download .vsix: ${dlRes.stdout}`);
   }
@@ -1103,7 +1104,7 @@ export async function activateInstalledExtension(id) {
   const target = extensions.find((e) => e.id === id);
   if (!target) throw new Error(`Extension '${id}' not found on disk.`);
   if (!target.enabled) throw new Error(`Extension '${id}' is disabled.`);
-  return await activateExtension(target, "E:/mochiide");
+  return await activateExtension(target, WORKSPACE_ROOT);
 }
 
 export async function restartInstalledExtension(id) {

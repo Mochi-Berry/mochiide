@@ -1,5 +1,12 @@
 # mochi_modules/rspack_compat
 
+> **Update (2026-12):** Rspack and rsbuild now run on MochiBerry. `mochi_modules/node` is a
+> Node layer (builtins, CommonJS, `node` CLI), and `mochi_modules/napi` loads Node-API addons
+> such as `@rspack/binding` through dynalib's `napi` ABI. Engine fixes are in
+> `mochiberry/patches/0003`. `src/server/rspackService.js` reports `mode: "mochiberry"` and uses
+> Node.js only where mochinapi is missing (Windows). The test is `tests/rsbuild-mochiberry/run.sh`,
+> run in CI for every OS. What follows is the earlier measurement, without the Node layer.
+
 A JS shim layer for the Node APIs Rspack's JavaScript side touches, built only
 on mochi APIs — **no ffi, no koffi, no N-API**.
 

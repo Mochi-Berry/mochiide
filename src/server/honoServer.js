@@ -14,10 +14,11 @@
  * native `mochinode_net.dll` from the working directory at module load.
  */
 import { Hono } from "../../node_modules/hono/dist/index.js";
-import { createServer } from "E:/bcf/sevm/node_modules/net/index.js";
-import { loadNative } from "E:/bcf/sevm/node_modules/mochinode/index.js";
-import { parseRequest, makeResponse, wantsKeepAlive } from "E:/bcf/sevm/node_modules/net/lib/http.js";
+import { createServer } from "../../vendor/sevm/node_modules/net/index.js";
+import { loadNative } from "../../vendor/sevm/node_modules/mochinode/index.js";
+import { parseRequest, makeResponse, wantsKeepAlive } from "../../vendor/sevm/node_modules/net/lib/http.js";
 import * as hostOs from "mbjs:os";
+import * as hostStd from "mbjs:std";
 
 /* Same native plugin the net shim uses, resolved now (module load runs after chdir(SEVM_ROOT)). */
 let netNative = null;
@@ -108,8 +109,19 @@ async function serveConnection(conn, handler) {
   }
 }
 
-function resilientListen(port, handler, onListen) {
-  const fd = netNative.httpServer(port);
+/* Bind address: MBBIDE_HOST (e.g. 127.0.0.1 inside the Android app), else all interfaces. */
+function bindHost(explicit) {
+  if (typeof explicit === "string" && explicit) return explicit;
+  try {
+    const v = hostStd.getenv("MBBIDE_HOST");
+    return v ? String(v) : "";
+  } catch {
+    return "";
+  }
+}
+
+function resilientListen(port, handler, onListen, host) {
+  const fd = netNative.httpServer(port, bindHost(host));
   if (fd < 0) return Promise.reject(new Error("net: listen(" + port + ") failed"));
   if (onListen) onListen();
   const MAX_ACTIVE_CONNECTIONS = 32;
@@ -714,7 +726,7 @@ export function createHttpApp() {
       res.statusCode = status;
       res.end(text);
     });
-    if (netNative) return resilientListen(Number(port), server.handler, callback);
+    if (netNative) return resilientListen(Number(port), server.handler, callback, typeof maybeHost === "string" ? maybeHost : "");
     return server.listen(Number(port), callback);
   };
 

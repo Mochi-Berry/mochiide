@@ -4,6 +4,7 @@
  */
 import * as std from "mbjs:std";
 import * as os from "mbjs:os";
+import { IDE_ROOT, WORKSPACE_ROOT } from "./paths.js";
 
 const BASE64_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -47,8 +48,8 @@ export const LOGO_FILES = [
 ];
 
 const DEST_LOGO_DIRS = [
-  "E:/mochiide/assets/logos",
-  "E:/mochiide/ide/public/assets/logos"
+  `${WORKSPACE_ROOT}/assets/logos`,
+  `${IDE_ROOT}/public/assets/logos`
 ];
 
 let cachedFaviconDataUrl = "";
@@ -218,10 +219,10 @@ export function syncBrandLogos() {
     ...item,
     repoPath: `assets/logos/${item.destName}`,
     publicPath: `/assets/logos/${item.destName}`,
-    present: Boolean(statSafe(`E:/mochiide/assets/logos/${item.destName}`))
+    present: Boolean(statSafe(`${WORKSPACE_ROOT}/assets/logos/${item.destName}`))
   }));
   const presentCount = logoSummary.filter((l) => l.present).length;
-  console.log(`[mbbide] Brand logos ready (${presentCount}/${LOGO_FILES.length} in E:/mochiide/assets/logos)`);
+  console.log(`[mbbide] Brand logos ready (${presentCount}/${LOGO_FILES.length} in ${WORKSPACE_ROOT}/assets/logos)`);
 
   return {
     faviconUrl: cachedFaviconDataUrl || "/favicon.svg",
@@ -236,7 +237,7 @@ export function getFaviconDataUrl() {
 export function getFaviconSvg() {
   if (cachedFaviconSvg) return cachedFaviconSvg;
   try {
-    const fallback = std.loadFile("E:/mochiide/ide/public/favicon.svg");
+    const fallback = std.loadFile(`${IDE_ROOT}/public/favicon.svg`);
     if (fallback) return String(fallback);
   } catch {
     /* ignore */

@@ -1,6 +1,6 @@
 import * as std from "mbjs:std";
 import * as os from "mbjs:os";
-import { exec } from "E:/bcf/sevm/node_modules/mochinode/index.js";
+import { exec } from "../../vendor/sevm/node_modules/mochinode/index.js";
 import { getEngineStatus, resolveMbjsPath, runMochiCode, runTerminalCommand } from "./mochiberryService.js";
 import {
   getPtyStatus,
@@ -51,6 +51,7 @@ import { DEFAULT_TEMPLATE_DIR, HVM_DEV_PORT, getRspackStatus, runRspackBuild, ru
 import { OWNER_CONTEXT } from "./sessionContext.js";
 import { firewallHint, urlsForPort } from "./hotspot/netinfo.js";
 import { LOGO_FILES } from "./logoAssets.js";
+import { IDE_ROOT, WORKSPACE_ROOT } from "./paths.js";
 
 function resolveUserHomeDir() {
   try {
@@ -305,7 +306,7 @@ function matchesSearchAliases(relPath, ext, mediaKind, queryLower) {
 }
 
 function walkWorkspaceFiles({
-  rootDir = "E:/mochiide",
+  rootDir = WORKSPACE_ROOT,
   maxFiles = 260,
   maxDepth = 5,
   mediaOnly = false,
@@ -313,7 +314,7 @@ function walkWorkspaceFiles({
 } = {}) {
   const results = [];
   const seen = new Set();
-  const cleanRoot = String(rootDir || "E:/mochiide").replace(/\\/g, "/").replace(/\/+$/, "");
+  const cleanRoot = String(rootDir || WORKSPACE_ROOT).replace(/\\/g, "/").replace(/\/+$/, "");
   const queryLower = String(query || "").trim().toLowerCase();
 
   function visit(absDir, relPrefix, depth) {
@@ -369,7 +370,7 @@ function resolveWorkspaceMediaPath(relOrName, customRoot = "", { fallbackLegacy 
   if (!clean || clean.includes("..")) return null;
   const candidates = [];
   if (customRoot) candidates.push(`${String(customRoot).replace(/\/+$/, "")}/${clean}`);
-  if (!customRoot || fallbackLegacy) candidates.push(`E:/mochiide/${clean}`, `E:/mochiide/ide/${clean}`);
+  if (!customRoot || fallbackLegacy) candidates.push(`${WORKSPACE_ROOT}/${clean}`, `${IDE_ROOT}/${clean}`);
   for (const c of candidates) {
     const info = isDirEntryStat(c);
     if (info.exists && !info.isDir) {
@@ -451,13 +452,13 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
 
   const defaultCwd = () =>
     isOwner
-      ? (typeof getDiskWorkspaceRoot === "function" ? getDiskWorkspaceRoot() : "E:/mochiide/ide")
-      : String(ctx.workspaceRoot || ctx.workspace.projectsRoot || "E:/mochiide/ide");
+      ? (typeof getDiskWorkspaceRoot === "function" ? getDiskWorkspaceRoot() : `${WORKSPACE_ROOT}/ide`)
+      : String(ctx.workspaceRoot || ctx.workspace.projectsRoot || IDE_ROOT);
 
   const getActiveGitRoot = () => {
-    const raw = typeof getDiskWorkspaceRoot === "function" ? getDiskWorkspaceRoot() : "E:/mochiide";
-    const clean = String(raw || "E:/mochiide").replace(/\\/g, "/");
-    return clean || "E:/mochiide";
+    const raw = typeof getDiskWorkspaceRoot === "function" ? getDiskWorkspaceRoot() : WORKSPACE_ROOT;
+    const clean = String(raw || WORKSPACE_ROOT).replace(/\\/g, "/");
+    return clean || WORKSPACE_ROOT;
   };
 
   function gitQuote(value) {
@@ -915,7 +916,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   });
 
   app.get("/api/workspace/browse-folders", (req, res) => {
-    const rawPath = String(req.query?.path || (isOwner ? "E:/mochiide" : String(ctx.workspaceRoot || "")));
+    const rawPath = String(req.query?.path || (isOwner ? WORKSPACE_ROOT : String(ctx.workspaceRoot || "")));
     if (!isOwner) {
       const root = String(ctx.workspaceRoot || "").replace(/\\/g, "/").replace(/\/+$/, "");
       const clean = rawPath.replace(/\\/g, "/");
@@ -1407,11 +1408,11 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   });
 
   app.get("/api/remote/repos", (_req, res) => {
-    const listed = listDirectoriesAt("E:/mochiide/ide/repos");
+    const listed = listDirectoriesAt(`${IDE_ROOT}/repos`);
     const rootGit = readGitMetadata(getActiveGitRoot());
     res.json({
       ok: true,
-      reposRoot: "E:/mochiide/ide/repos",
+      reposRoot: `${WORKSPACE_ROOT}/ide/repos`,
       repos: listed.ok ? listed.dirs : [],
       activeGit: rootGit
     });
@@ -1424,7 +1425,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     const wsl = probeRealWslDistros();
     const docker = probeRealDockerContainers();
     const git = readGitMetadata(getActiveGitRoot());
-    const repos = listDirectoriesAt("E:/mochiide/ide/repos");
+    const repos = listDirectoriesAt(`${IDE_ROOT}/repos`);
 
     res.json({
       host: "127.0.0.1:8080",
@@ -1630,7 +1631,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
       const q = String(req.query?.q || "");
       const scope = String(req.query?.scope || "all").toLowerCase();
       const limit = Math.max(10, Math.min(300, Number(req.query?.limit || 140)));
-      const searchRoot = isOwner ? "E:/mochiide" : String(ctx.workspaceRoot || "");
+      const searchRoot = isOwner ? WORKSPACE_ROOT : String(ctx.workspaceRoot || "");
       if (!searchRoot) {
         res.json({ ok: true, files: [] });
         return;
@@ -1757,9 +1758,9 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   });
 
   /* Agent Diary: one markdown file the Hermes agent is told to read (guide + shared memory).
-   * Owner: E:/mochiide/.mbbide/diary.md; guests keep theirs inside their own workspace. */
+   * Owner: ${WORKSPACE_ROOT}/.mbbide/diary.md; guests keep theirs inside their own workspace. */
   const diaryPath = () => {
-    const base = isOwner ? "E:/mochiide" : String(ctx.workspaceRoot || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    const base = isOwner ? WORKSPACE_ROOT : String(ctx.workspaceRoot || "").replace(/\\/g, "/").replace(/\/+$/, "");
     return `${base}/.mbbide/diary.md`;
   };
 

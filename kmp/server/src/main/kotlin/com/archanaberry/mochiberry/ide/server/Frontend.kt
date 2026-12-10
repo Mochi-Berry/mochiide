@@ -17,9 +17,26 @@ class Frontend(private val uiDir: File?, val version: String) {
     @Volatile var buildMs = 0L; private set
     private var cssBundle = ""
     private var jsBundle = ""
-    private val manifest: Pair<List<String>, List<String>> by lazy { readManifest() }
+    private var manifest: Pair<List<String>, List<String>> = readManifest()
 
     init { build() }
+
+    /**
+     * With --ui-dir the files come from disk, so the module list must too: re-read
+     * <ui-dir>/../src/server/frontendCache.js (falls back to the embedded manifest). Otherwise a
+     * module added after this binary was built (e.g. services/touchTiming) is never bundled and
+     * "Delete cache" ends in "MBBIDE module not found".
+     */
+    private fun liveManifest(): Pair<List<String>, List<String>>? {
+        val js = uiDir?.absoluteFile?.parentFile?.resolve("src/server/frontendCache.js")
+            ?.takeIf { it.isFile }?.readText() ?: return null
+        fun list(name: String): List<String>? =
+            Regex("const $name = \\[(.*?)\\];", RegexOption.DOT_MATCHES_ALL).find(js)?.groupValues?.get(1)
+                ?.let { body -> Regex("\"([^\"]+)\"").findAll(body).map { it.groupValues[1] }.toList() }
+        val css = list("CSS_FILES") ?: return null
+        val mods = list("BUNDLE_MODULE_FILES") ?: return null
+        return css to mods
+    }
 
     fun read(relPath: String): ByteArray? {
         val rel = relPath.trimStart('/').substringBefore('?')
@@ -34,6 +51,7 @@ class Frontend(private val uiDir: File?, val version: String) {
     }
 
     private fun readManifest(): Pair<List<String>, List<String>> {
+        liveManifest()?.let { return it }
         val text = Frontend::class.java.getResourceAsStream("/web/bundle-manifest.txt")?.use { String(it.readBytes()) } ?: ""
         val css = ArrayList<String>()
         val js = ArrayList<String>()
@@ -61,6 +79,7 @@ class Frontend(private val uiDir: File?, val version: String) {
         val before = buildId
         val dropped = cache.size
         cache.clear()
+        manifest = readManifest()
         build()
         linkedMapOf("ok" to true, "version" to version, "previousBuildId" to before, "buildId" to buildId,
             "changed" to (before != buildId), "filesDropped" to dropped, "buildMs" to buildMs)

@@ -6,7 +6,8 @@ package com.archanaberry.mochiberry.ide
  *  - Desktop (Windows / Linux / macOS): the OS shell, through the IDE server
  *    (ConPTY on Windows via mbjs, `script` PTY on Linux/macOS via the Node backend).
  *  - Android: no usable shell for users, so a tiny Alpine Linux userland (minirootfs, ~3 MB
- *    download, ~10 MB on disk) runs under proot (no root needed). `apk add` grows it on demand.
+ *    download, ~10 MB on disk) runs under proot (no root needed), with MochiBerry (mbjs, mbjsc,
+ *    cmochi) built in as the system JavaScript runtime. `apk add` grows it on demand.
  *  - iOS: Apple's sandbox forbids exec()/ptrace(), so proot cannot run. The app connects to a
  *    Mochi IDE on a PC or Android device over the hotspot (port 9000+) and uses its terminal.
  */
@@ -43,7 +44,7 @@ fun planTerminal(host: HostPlatform): TerminalPlan = when (host.os) {
 
 /** Which IDE server a host runs locally (iOS runs none: it is a client of a remote host). */
 sealed interface ServerPlan {
-    data class Mbjs(val port: Int = MochiIde.OWNER_PORT) : ServerPlan
+    data class Mbjs(val port: Int = MochiIde.OWNER_PORT, val insideAlpine: Boolean = false) : ServerPlan
     data class Node(val port: Int = MochiIde.NODE_PORT, val insideAlpine: Boolean = false) : ServerPlan
     data object RemoteOnly : ServerPlan
 }
@@ -51,6 +52,7 @@ sealed interface ServerPlan {
 fun planServer(host: HostPlatform, mbjsAvailable: Boolean): ServerPlan = when (host.os) {
     OsFamily.WINDOWS -> if (mbjsAvailable) ServerPlan.Mbjs() else ServerPlan.Node()
     OsFamily.LINUX, OsFamily.MACOS -> if (mbjsAvailable) ServerPlan.Mbjs() else ServerPlan.Node()
-    OsFamily.ANDROID -> ServerPlan.Node(insideAlpine = true)
+    // the Alpine rootfs ships MochiBerry instead of Node.js
+    OsFamily.ANDROID -> ServerPlan.Mbjs(MochiIde.ANDROID_PORT, insideAlpine = true)
     OsFamily.IOS, OsFamily.UNKNOWN -> ServerPlan.RemoteOnly
 }

@@ -1,4 +1,11 @@
-# HVM — Vue 3 built with Rspack (and why it runs on Node)
+# HVM — Vue 3 built with Rspack
+
+> **Update (2026-12):** Rspack and rsbuild now run on MochiBerry. `mochi_modules/node` is a
+> Node layer (builtins, CommonJS, `node` CLI), and `mochi_modules/napi` loads Node-API addons
+> such as `@rspack/binding` through dynalib's `napi` ABI. Engine fixes are in
+> `mochiberry/patches/0003`. `src/server/rspackService.js` reports `mode: "mochiberry"` and uses
+> Node.js only where mochinapi is missing (Windows). The test is `tests/rsbuild-mochiberry/run.sh`,
+> run in CI for every OS. What follows is the earlier measurement, without the Node layer.
 
 HVM is the Rspack build path for MochiBerry apps: a Vue 3 project whose output
 is **plain ESM** (`dist/main.js` + `dist/main.css`) that mbjs-host loads with no

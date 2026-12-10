@@ -1,14 +1,10 @@
 const PUBLIC_ROOTS = [
   "public/",
-  "E:/mochiide/ide/public/",
   "../public/"
 ];
 
 const VENDOR_VUE_CANDIDATES = [
-  "public/vendor/vue.global.prod.js",
-  "E:/mochiide/ide/public/vendor/vue.global.prod.js",
-  "E:/bcf/sevm/examples/sevm-app/public/vue.global.prod.js",
-  "E:/bcf/sevm/examples/sevm-notes/public/vue.global.prod.js"
+  "public/vendor/vue.global.prod.js"
 ];
 
 const CSS_FILES = [
@@ -81,6 +77,25 @@ const BUNDLE_MODULE_FILES = [
   "src/main.js"
 ];
 
+/*
+ * The lists above are re-read from this file on every build(), so "Delete cache" in a running
+ * server also picks up modules added after it started (otherwise main.js would require a module
+ * that is not in the bundle: "MBBIDE module not found: services/touchTiming").
+ */
+const SELF_CANDIDATES = [
+  "src/server/frontendCache.js",
+  "../src/server/frontendCache.js"
+];
+
+function liveList(fs, name, fallback) {
+  const src = readFirst(fs, SELF_CANDIDATES);
+  if (!src) return fallback;
+  const m = new RegExp("const " + name + " = \\[([\\s\\S]*?)\\];").exec(src);
+  if (!m) return fallback;
+  const items = [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+  return items.length ? items : fallback;
+}
+
 function readFirst(fs, candidates) {
   for (const fullPath of candidates) {
     try {
@@ -135,8 +150,10 @@ export function createFrontendCache(fs, { faviconUrl = "/favicon.svg", version =
 
   function build() {
     const started = Date.now();
-    cssBundle = CSS_FILES.map((f) => readPublic(f) || "").join("\n");
-    jsBundle = BUNDLE_MODULE_FILES
+    const cssFiles = liveList(fs, "CSS_FILES", CSS_FILES);
+    const moduleFiles = liveList(fs, "BUNDLE_MODULE_FILES", BUNDLE_MODULE_FILES);
+    cssBundle = cssFiles.map((f) => readPublic(f) || "").join("\n");
+    jsBundle = moduleFiles
       .map((f) => readPublic(f) || "")
       .join("\n")
       .replace(/<\/script/gi, "<\\/script");

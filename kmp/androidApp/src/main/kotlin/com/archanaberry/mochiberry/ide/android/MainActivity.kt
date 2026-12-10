@@ -33,8 +33,8 @@ import kotlin.math.roundToInt
 /**
  * Mochi IDE for Android.
  *
- * Boot: splash -> unpack the embedded Alpine rootfs (first launch / update only) -> start the Node
- * IDE server inside proot -> show the web IDE once its first page has rendered.
+ * Boot: splash -> unpack the embedded Alpine rootfs (first launch / update only) -> start the
+ * MochiBerry (mbjs) IDE server inside proot -> show the web IDE once its first page has rendered.
  *
  * Window: edge-to-edge. Status bar and navigation bar are transparent with dark (black) icons; the
  * page background is drawn behind them, and the measured system-bar / cutout / keyboard insets are
@@ -351,6 +351,15 @@ class MainActivity : Activity() {
             storageAsked = true
             waitingForPermission = true
             pausedSinceAsk = false
+            // Some ROMs silently drop the settings screen (logcat: "START_ABORTED", startActivity
+            // does not throw). If we were never paused, no screen came up: go on without it
+            // instead of hanging on "Starting…" forever.
+            window.decorView.postDelayed({
+                if (waitingForPermission && !pausedSinceAsk) {
+                    waitingForPermission = false
+                    if (!Permissions.requestIfNeeded(this, askStorage = false, askBattery = false)) IdeService.start(this)
+                }
+            }, 1500)
             return
         }
         waitingForPermission = false

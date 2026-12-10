@@ -6,7 +6,7 @@
  * guessing an id. Nothing here needs a login: the identity is per-browser, and
  * the registry (not the client) is the source of truth for the port.
  */
-import crypto from "E:/bcf/sevm/node_modules/mochicrypto/index.js";
+import crypto from "../../../vendor/sevm/node_modules/mochicrypto/index.js";
 
 export const DEVICE_COOKIE = "mbbide_device";
 export const OWNER_COOKIE = "mbbide_owner";

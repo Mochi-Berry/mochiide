@@ -143,8 +143,9 @@ mbjs.exe -> src/server.js -> Hono adapter -> public/ legacy UI + hotspot server
 - `public/` — legacy native ES-module UI served by `mbjs`.
 - `tests/` — bundle and hotspot isolation checks.
 
-Rspack is a Node-API addon and cannot run inside `mbjs`; frontend builds are a
-Node-side concern. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Rspack/rsbuild run on MochiBerry through the Node layer (`mochi_modules/node`, launched as
+`node`) and the Node-API layer (`mochi_modules/napi`) that loads `@rspack/binding`; no Node.js is
+needed. See [docs/HVM-RSPACK.md](docs/HVM-RSPACK.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Workspace API
 

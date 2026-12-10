@@ -11,15 +11,16 @@
  */
 import { createWorkspaceStore, OWNER_PROJECTS_ROOT, workspaceStore } from "./workspaceService.js";
 import { createReplService, ownerRepl, DEFAULT_REPL_CWD } from "./mbjsReplService.js";
+import { IDE_ROOT, WORKSPACE_ROOT } from "./paths.js";
 
 export const OWNER_CONTEXT = {
   kind: "owner",
   id: "owner",
   label: "Owner workspace",
-  stateRoot: "E:/mochiide",
-  ideRoot: "E:/mochiide/ide",
+  stateRoot: WORKSPACE_ROOT,
+  ideRoot: IDE_ROOT,
   projectsRoot: OWNER_PROJECTS_ROOT,
-  workspaceRoot: "E:/mochiide/ide",
+  workspaceRoot: IDE_ROOT,
   workspace: workspaceStore,
   repl: ownerRepl,
   hotspot: null

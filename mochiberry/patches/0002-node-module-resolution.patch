@@ -1,0 +1,59 @@
+diff --git a/mbjs-cli.c b/mbjs-cli.c
+index 93fb4d5..dd62832 100644
+--- a/mbjs-cli.c
++++ b/mbjs-cli.c
+@@ -775,7 +775,7 @@ start:
+     }
+ 
+     /* loader for ES6 modules */
+-    MBJS_SetModuleLoaderFunc2(rt, NULL, mbjs_module_loader, mbjs_module_check_attributes, NULL);
++    MBJS_SetModuleLoaderFunc2(rt, mbjs_node_module_normalize, mbjs_module_loader, mbjs_module_check_attributes, NULL);
+ 
+     /* exit on unhandled promise rejections */
+     MBJS_SetHostPromiseRejectionTracker(rt, mbjs_std_promise_rejection_tracker, NULL);
+diff --git a/mbjs-libc.c b/mbjs-libc.c
+index 48d49f1..d6f50a7 100644
+--- a/mbjs-libc.c
++++ b/mbjs-libc.c
+@@ -827,6 +827,17 @@ int mbjs_module_set_import_meta(MBJSContext *ctx, MBJSValueConst func_val,
+     MBJS_DefinePropertyValueStr(ctx, meta_obj, "main",
+                               MBJS_NewBool(ctx, is_main),
+                               MBJS_PROP_C_W_E);
++    /* Node 20.11+: import.meta.filename / import.meta.dirname for file modules */
++    if (!strncmp(buf, "file://", 7)) {
++        const char *fname = buf + 7;
++        const char *slash = strrchr(fname, '/');
++        MBJS_DefinePropertyValueStr(ctx, meta_obj, "filename",
++                                  MBJS_NewString(ctx, fname), MBJS_PROP_C_W_E);
++        if (slash)
++            MBJS_DefinePropertyValueStr(ctx, meta_obj, "dirname",
++                                      MBJS_NewStringLen(ctx, fname, slash == fname ? 1 : (size_t)(slash - fname)),
++                                      MBJS_PROP_C_W_E);
++    }
+     MBJS_FreeValue(ctx, meta_obj);
+     return 0;
+ }
+@@ -4842,7 +4853,7 @@ static void worker_func(void *opaque)
+     }
+     mbjs_std_init_handlers(rt);
+ 
+-    MBJS_SetModuleLoaderFunc2(rt, NULL, mbjs_module_loader, mbjs_module_check_attributes, NULL);
++    MBJS_SetModuleLoaderFunc2(rt, mbjs_node_module_normalize, mbjs_module_loader, mbjs_module_check_attributes, NULL);
+ 
+     /* set the pipe to communicate with the parent */
+     ts = mbjs_get_thread_state(rt);
+diff --git a/mbjs-libc.h b/mbjs-libc.h
+index d44788d..8fd430f 100644
+--- a/mbjs-libc.h
++++ b/mbjs-libc.h
+@@ -71,6 +71,10 @@ MBJS_LIBC_EXTERN MBJSModuleDef *mbjs_module_loader(MBJSContext *ctx,
+ MBJS_LIBC_EXTERN MBJSModuleDef *mbjs_module_load(MBJSContext *ctx, const char *module_name,
+                                            void *opaque, MBJSValueConst attributes,
+                                            MBJSLoadFileFunc *load_file);
++/* Node.js-compatible module normalizer (mbjs-noderesolve.c): file:// URLs, node:*
++   builtins, package.json exports/imports, resolved from the importing module. */
++MBJS_LIBC_EXTERN char *mbjs_node_module_normalize(MBJSContext *ctx, const char *base_name,
++                                                const char *name, void *opaque);
+ MBJS_LIBC_EXTERN int mbjs_module_check_attributes(MBJSContext *ctx, void *opaque,
+                                               MBJSValueConst attributes);
+ MBJS_LIBC_EXTERN void mbjs_std_eval_binary(MBJSContext *ctx, const uint8_t *buf,

@@ -5,8 +5,9 @@
  */
 import * as std from "mbjs:std";
 import * as os from "mbjs:os";
-import { exec } from "E:/bcf/sevm/node_modules/mochinode/index.js";
+import { exec } from "../../../../vendor/sevm/node_modules/mochinode/index.js";
 import { detectHostPlatform } from "../resolver/archGuard.js";
+import { WORKSPACE_ROOT } from "../../../server/paths.js";
 
 function normalizeSlashes(p) {
   return String(p || "").replace(/\\/g, "/");
@@ -348,7 +349,7 @@ export function createEventsModule() {
   return EventEmitter;
 }
 
-export function createNodeBuiltinMap(customCwd = "E:/mochiide") {
+export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
   const pathMod = createPathModule();
   const fsMod = createFsModule();
   const eventsMod = createEventsModule();
@@ -482,7 +483,10 @@ export function createNodeBuiltinMap(customCwd = "E:/mochiide") {
 
   const urlMod = {
     pathToFileURL: (p) => new URL(`file:///${normalizeSlashes(p).replace(/^\/+/, "")}`),
-    fileURLToPath: (u) => decodeURIComponent(String(u).replace(/^file:\/\/\/?/, "")),
+    fileURLToPath: (u) => {
+      const p = decodeURIComponent(String(u).replace(/^file:\/\/\/?/, ""));
+      return /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("/") ? p : `/${p}`;
+    },
     parse: (u) => {
       try {
         const parsed = new URL(String(u));

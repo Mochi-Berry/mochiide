@@ -1,0 +1,149 @@
+diff --git a/mbjs-libc.c b/mbjs-libc.c
+index d6f50a7..d800942 100644
+--- a/mbjs-libc.c
++++ b/mbjs-libc.c
+@@ -3705,12 +3705,22 @@ static int mbjs_os_poll_internal(MBJSContext *ctx, int timeout_ms, int flags)
+     // linear-ish in practice because we bail out on the first hit,
+     // i.e., it's probably good enough for now
+     ret = 0;
+-    nfds = poll(pfds, nfds, min_delay);
++    {
++    /* poll() returns how many entries have events, not their positions: the
++       old loop scanned only the first nfds entries, so a ready fd placed later
++       in the list (a new connection behind its listen socket) was never
++       dispatched and poll() kept returning at once (busy loop) or the loop
++       slept until the next timer. Scan all entries, skipping idle ones. */
++    struct pollfd *pfd_end = pfd;
++    nfds = poll(pfds, (nfds_t)(pfd_end - pfds), min_delay);
+     if (nfds < 0) {
+         ret = -1;
+         goto done;
+     }
+-    for (pfd = pfds; nfds-- > 0; pfd++) {
++    for (pfd = pfds; nfds > 0 && pfd < pfd_end; pfd++) {
++        if (!pfd->revents)
++            continue;
++        nfds--;
+         rh = find_rh(ts, pfd->fd);
+         if (rh) {
+             r = (POLLERR|POLLHUP|POLLNVAL|POLLIN) * !MBJS_IsNull(rh->rw_func[0]);
+@@ -3741,6 +3751,7 @@ static int mbjs_os_poll_internal(MBJSContext *ctx, int timeout_ms, int flags)
+         }
+ #endif // USE_WORKER
+     }
++    }
+ done:
+     if (pfds != pfds_local)
+         mbjs_free(ctx, pfds);
+@@ -5713,6 +5724,41 @@ done:
+ }
+ 
+ 
++/* RegExp legacy statics without the boot prelude's double-exec wrappers (its test/@@replace/
++   @@match/@@split wrappers ran exec a second time, advancing lastIndex of /g and /y regexes). The
++   native methods already go through this.exec, so wrapping exec alone tracks every match. */
++static const char mbjs_regexp_legacy_src[] =
++    "(function () {\n"
++    "    var R = RegExp, P = R.prototype, own = Object.prototype.hasOwnProperty;\n"
++    "    if (!own.call(R, \"__mbjs_legacy_pending\")) return;\n"
++    "    delete R.__mbjs_legacy_pending;\n"
++    "    delete R.$1;\n"
++    "    if (own.call(R, \"$2\")) return;\n"
++    "    var L = { input: \"\", lastMatch: \"\", lastParen: \"\", leftContext: \"\", rightContext: \"\" };\n"
++    "    for (var i = 1; i <= 9; i++) L[\"$\" + i] = \"\";\n"
++    "    var nativeExec = P.exec;\n"
++    "    var wrapped = { exec: function (s) {\n"
++    "        var m = nativeExec.apply(this, arguments);\n"
++    "        if (m) {\n"
++    "            var str = String(s), at = m.index || 0, all = m[0] || \"\";\n"
++    "            L.input = str; L.lastMatch = all;\n"
++    "            L.lastParen = m.length > 1 && m[m.length - 1] !== undefined ? m[m.length - 1] : \"\";\n"
++    "            for (var k = 1; k <= 9; k++) L[\"$\" + k] = m[k] === undefined ? \"\" : m[k];\n"
++    "            L.leftContext = str.slice(0, at); L.rightContext = str.slice(at + all.length);\n"
++    "        }\n"
++    "        return m;\n"
++    "    } }.exec;\n"
++    "    Object.defineProperty(P, \"exec\", { value: wrapped, writable: true, configurable: true, enumerable: false });\n"
++    "    var names = { $1: \"$1\", $2: \"$2\", $3: \"$3\", $4: \"$4\", $5: \"$5\", $6: \"$6\", $7: \"$7\", $8: \"$8\", $9: \"$9\",\n"
++    "        input: \"input\", $_: \"input\", lastMatch: \"lastMatch\", \"$&\": \"lastMatch\", lastParen: \"lastParen\", \"$+\": \"lastParen\",\n"
++    "        leftContext: \"leftContext\", \"$`\": \"leftContext\", rightContext: \"rightContext\", \"$'\": \"rightContext\" };\n"
++    "    Object.keys(names).forEach(function (n) {\n"
++    "        var key = names[n];\n"
++    "        Object.defineProperty(R, n, { get: function () { return L[key]; }, configurable: true, enumerable: false });\n"
++    "    });\n"
++    "    try { (globalThis.__mbjs_patches || (globalThis.__mbjs_patches = {}))[\"RegExp legacy statics ($1..$9,$&,$`,$',input,...)\"] = \"shim (exec only)\"; } catch (e) {}\n"
++    "})();\n";
++
+ int mbjs_load_patches(MBJSContext *ctx, const char *dir)
+ {
+     MBJSValue val;
+@@ -5724,9 +5770,36 @@ int mbjs_load_patches(MBJSContext *ctx, const char *dir)
+        gated by the engine's __mbjsECMA version marker.
+        Non-fatal by design: a broken patch must never block engine start, so
+        failures are swallowed (trace them with MBJS_PATCH_TRACE=1). */
+-    val = MBJS_Eval(ctx, (const char *)mbjs_builtin_bootprelude_src,
+-                    (int)mbjs_builtin_bootprelude_len, "<mbjs-bootpatches>",
+-                    MBJS_EVAL_TYPE_GLOBAL);
++    /* The embedded Temporal polyfill prints a console banner at load unless
++       __isTest262__ is set; that banner landed on stdout of every program
++       (breaking tools that parse it). Set the flag for the prelude only.
++       MBJS_TEMPORAL_BANNER=1 restores the banner. */
++    {
++        MBJSValue g = MBJS_GetGlobalObject(ctx);
++        MBJSValue re = MBJS_GetPropertyStr(ctx, g, "RegExp");
++        if (!getenv("MBJS_TEMPORAL_BANNER"))
++            MBJS_SetPropertyStr(ctx, g, "__isTest262__", MBJS_TRUE);
++        /* make the prelude skip its RegExp legacy block; mbjs_regexp_legacy_src replaces it */
++        MBJS_SetPropertyStr(ctx, re, "$1", MBJS_NewString(ctx, ""));
++        MBJS_SetPropertyStr(ctx, re, "__mbjs_legacy_pending", MBJS_TRUE);
++        MBJS_FreeValue(ctx, re);
++        val = MBJS_Eval(ctx, (const char *)mbjs_builtin_bootprelude_src,
++                        (int)mbjs_builtin_bootprelude_len, "<mbjs-bootpatches>",
++                        MBJS_EVAL_TYPE_GLOBAL);
++        if (!MBJS_IsException(val)) {
++            MBJSValue fix = MBJS_Eval(ctx, mbjs_regexp_legacy_src, sizeof(mbjs_regexp_legacy_src) - 1,
++                                      "<mbjs-regexp-legacy>", MBJS_EVAL_TYPE_GLOBAL);
++            if (MBJS_IsException(fix))
++                MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++            MBJS_FreeValue(ctx, fix);
++        }
++        if (!getenv("MBJS_TEMPORAL_BANNER")) {
++            MBJSAtom a = MBJS_NewAtom(ctx, "__isTest262__");
++            MBJS_DeleteProperty(ctx, g, a, 0);
++            MBJS_FreeAtom(ctx, a);
++        }
++        MBJS_FreeValue(ctx, g);
++    }
+     if (MBJS_IsException(val)) {
+         MBJSValue exc = MBJS_GetException(ctx);
+         if (getenv("MBJS_PATCH_TRACE")) {
+@@ -6101,12 +6174,24 @@ MBJSValue mbjs_std_await(MBJSContext *ctx, MBJSValue obj)
+         } else if (state == MBJS_PROMISE_PENDING) {
+             MBJSContext *ctx1;
+             int err;
+-            err = MBJS_ExecutePendingJob(MBJS_GetRuntime(ctx), &ctx1);
+-            if (err < 0) {
+-                mbjs_std_dump_error(ctx1);
++            /* Drain the whole job queue before polling, as mbjs_std_loop does.
++               Running one job per poll interleaved timers and I/O between
++               promise jobs (breaking microtask ordering for code driven by a
++               pending top-level await) and could sleep until the next timer
++               with jobs still queued. */
++            for (;;) {
++                err = MBJS_ExecutePendingJob(MBJS_GetRuntime(ctx), &ctx1);
++                if (err < 0)
++                    mbjs_std_dump_error(ctx1);
++                if (err <= 0)
++                    break;
++                state = MBJS_PromiseState(ctx, obj);
++                if (state != MBJS_PROMISE_PENDING)
++                    break;
+             }
+-            if (err == 0)
+-                mbjs_std_promise_rejection_check(ctx);
++            if (state != MBJS_PROMISE_PENDING)
++                continue;
++            mbjs_std_promise_rejection_check(ctx);
+             if (ts->can_js_os_poll)
+                 mbjs_os_poll(ctx);
+         } else {

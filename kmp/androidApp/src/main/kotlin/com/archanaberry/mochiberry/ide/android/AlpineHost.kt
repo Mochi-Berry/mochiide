@@ -17,11 +17,12 @@ import java.util.zip.ZipInputStream
  * Owns the on-device Alpine userland. Everything ships INSIDE the APK as "native libraries"
  * (Android only allows exec from nativeLibraryDir, and those files are extracted at install time):
  *   libproot.so / libproot-loader.so / libtalloc.so   proot (Termux build)
- *   libmochirootfs.so                                 Alpine rootfs tar.gz with node, npm, git,
- *                                                     bash and `script` preinstalled
+ *   libmochirootfs.so                                 Alpine rootfs tar.gz with MochiBerry built in
+ *                                                     (/usr/bin/mbjs, mbjsc, cmochi, libmbjs.so) plus
+ *                                                     bash, git and curl. There is no Node.js.
  * First launch unpacks the rootfs (no network). Layout:
  *   files/alpine          rootfs            files/projects -> /root/projects
- *   files/lib             libtalloc.so.2    rootfs/opt/mochi-ide  the IDE (web UI + Node backend)
+ *   files/lib             libtalloc.so.2    rootfs/opt/mochi-ide  the IDE (web UI + mbjs backend)
  */
 class AlpineHost(private val context: Context, private val log: (String) -> Unit) {
     data class Progress(val stage: String, val fraction: Float = -1f)
@@ -92,14 +93,12 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
                 if (total > 0) progress(Progress("Downloading Linux", done.toFloat() / total))
             }
         }
-        // The embedded image is the plain ~4 MB minirootfs (apk + wget + CA certs + repositories),
-        // so node, git, bash and `script` are installed once with apk (needs internet the first time).
-        if (!File(rootfs, "etc/mochi-ide-ready").exists()) {
-            progress(Progress("Installing Node.js (first launch, needs internet)"))
-            val code = runInAlpine(listOf("/bin/sh", "-c", AlpineRelease.firstBootScript(withNode = true)))
-            if (code != 0) {
-                throw IOException("First-launch setup failed (apk exit $code). Check the internet connection and tap Retry.")
-            }
+        // MochiBerry is part of the embedded rootfs: nothing to download or install on first launch.
+        if (!File(rootfs, AlpineRelease.MBJS_IN_ROOTFS).exists()) {
+            throw IOException(
+                "MochiBerry (mbjs) is missing from this APK's Linux image, so the IDE server cannot start. " +
+                    "Rebuild the APK with the CI workflow (the MochiBerry job must succeed)."
+            )
         }
         progress(Progress("Installing Mochi IDE"))
         installIdeBundle()
@@ -161,12 +160,16 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
         return pb.start()
     }
 
-    /** The Node backend + full web UI, served on 127.0.0.1 inside the device. */
-    fun startIdeServer(port: Int = MochiIde.NODE_PORT): Process = start(
+    /** The mbjs backend (src/server.js) + full web UI, served on 127.0.0.1 inside the device. */
+    fun startIdeServer(port: Int = MochiIde.ANDROID_PORT): Process = start(
         listOf(
             "/bin/sh", "-c",
-            "export MBBIDE_UI=public HOST=127.0.0.1 PORT=$port MBBIDE_PROJECTS_ROOT=$projectsInGuest; " +
-                "cd /opt/mochi-ide && exec node server/index.js"
+            "export MBBIDE_HOST=127.0.0.1 MBBIDE_PORT=$port MBBIDE_PROJECTS_ROOT=$projectsInGuest " +
+                "MBBIDE_WORKSPACE_ROOT=/opt MBJS_BIN=/usr/bin/mbjs TMPDIR=/tmp; " +
+                // terminal + Node layer natives come with MochiBerry in the rootfs (install-node-layer.sh)
+                "[ -f /usr/lib/mochiberry/mochiproc.so ] && export MOCHIPROC_PATH=/usr/lib/mochiberry/mochiproc.so; " +
+                "[ -x /usr/bin/node ] && export MOCHI_NODE_BIN=/usr/bin/node; " +
+                "cd /opt/mochi-ide && exec /usr/bin/mbjs -m src/server.js"
         ),
         workdir = "/opt/mochi-ide"
     )

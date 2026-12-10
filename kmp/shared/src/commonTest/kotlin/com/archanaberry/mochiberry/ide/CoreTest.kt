@@ -30,7 +30,7 @@ class CoreTest {
     fun serverPlanPerPlatform() {
         assertEquals(ServerPlan.Mbjs(), planServer(HostPlatform(OsFamily.WINDOWS, CpuArch.X86_64), mbjsAvailable = true))
         assertEquals(ServerPlan.Node(), planServer(HostPlatform(OsFamily.LINUX, CpuArch.X86_64), mbjsAvailable = false))
-        assertEquals(ServerPlan.Node(insideAlpine = true), planServer(HostPlatform(OsFamily.ANDROID, CpuArch.AARCH64), mbjsAvailable = false))
+        assertEquals(ServerPlan.Mbjs(MochiIde.ANDROID_PORT, insideAlpine = true), planServer(HostPlatform(OsFamily.ANDROID, CpuArch.AARCH64), mbjsAvailable = false))
         assertEquals(ServerPlan.RemoteOnly, planServer(HostPlatform(OsFamily.IOS, CpuArch.AARCH64), mbjsAvailable = false))
     }
 
@@ -86,10 +86,11 @@ class CoreTest {
     }
 
     @Test
-    fun firstBootInstallsPtyToolAndOptionalNode() {
-        val s = AlpineRelease.firstBootScript(withNode = true)
-        assertTrue("util-linux-misc" in s && "nodejs" in s && "mochi-ide-ready" in s)
-        assertFalse("nodejs" in AlpineRelease.firstBootScript(withNode = false))
+    fun firstBootNeverInstallsNode() {
+        val s = AlpineRelease.firstBootScript()
+        assertTrue("git" in s && "apk add" in s)
+        assertFalse("nodejs" in s || "npm" in s, "MochiBerry replaces Node.js in the rootfs")
+        assertEquals("usr/bin/mbjs", AlpineRelease.MBJS_IN_ROOTFS)
     }
 
     @Test

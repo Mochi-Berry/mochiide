@@ -4,9 +4,11 @@ package com.archanaberry.mochiberry.ide
 object MochiIde {
     const val NAME = "Mochi IDE"
     val version: String get() = BuildConfig.VERSION
-    /** Default ports: owner IDE (mbjs), Node backend, hotspot lobby (one device per port above). */
+    /** Default ports: owner IDE (mbjs), Node backend (desktop fallback), the IDE inside the Android
+     *  app's Alpine (mbjs, loopback only), hotspot lobby (one device per port above). */
     const val OWNER_PORT = 8080
     const val NODE_PORT = 3001
+    const val ANDROID_PORT = 3001
     const val HOTSPOT_BASE_PORT = 9000
 }
 

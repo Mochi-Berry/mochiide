@@ -1,13 +1,9 @@
 import * as std from "mbjs:std";
 import * as os from "mbjs:os";
-import { exec } from "E:/bcf/sevm/node_modules/mochinode/index.js";
+import { exec } from "../../vendor/sevm/node_modules/mochinode/index.js";
+import { IDE_ROOT, mbjsCandidates, resolveMbjs } from "./paths.js";
 
-const MBJS_CANDIDATES = [
-  "E:/bcf/mochiberry/build_manual/mbjs.exe",
-  "E:/bcf/mochiberry/build/mbjs.exe",
-  "E:/bcf/mochiberry/build/mbjs",
-  "E:/bcf/mochiberry/dist/mbjs.exe"
-];
+const MBJS_CANDIDATES = mbjsCandidates();
 
 function fileExists(path) {
   try {
@@ -31,22 +27,17 @@ export function resolveMbjsPath() {
     /* ignore env errors */
   }
 
-  for (const candidate of MBJS_CANDIDATES) {
-    if (fileExists(candidate)) {
-      return candidate;
-    }
-  }
-  return MBJS_CANDIDATES[0];
+  return resolveMbjs();
 }
 
 function tempDir() {
   try {
     const t =
       (typeof std.getenv === "function" && (std.getenv("TEMP") || std.getenv("TMP"))) ||
-      "E:/mochiide/ide";
+      IDE_ROOT;
     return String(t).replace(/\\/g, "/").replace(/\/+$/, "");
   } catch {
-    return "E:/mochiide/ide";
+    return IDE_ROOT;
   }
 }
 
@@ -165,7 +156,7 @@ export function runMochiCode(code, { mode = "JIT Fast", target = "UBerryNix" } =
   }
 }
 
-export function runTerminalCommand({ command, shellMode = "mbjs", cwd = "E:/mochiide/ide" } = {}) {
+export function runTerminalCommand({ command, shellMode = "mbjs", cwd = `${IDE_ROOT}` } = {}) {
   const raw = String(command || "").trim();
   const binaryPath = resolveMbjsPath();
 
@@ -212,7 +203,7 @@ export function runTerminalCommand({ command, shellMode = "mbjs", cwd = "E:/moch
   }
 
   const startedAt = Date.now();
-  const safeCwd = String(cwd || "E:/mochiide/ide").replace(/"/g, "");
+  const safeCwd = String(cwd || `${IDE_ROOT}`).replace(/"/g, "");
   try {
     const res = exec(`cd /d "${safeCwd}" && ${raw}`, { mergeStderr: true });
     return {

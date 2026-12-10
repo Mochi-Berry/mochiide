@@ -1,20 +1,26 @@
 /*
  * rspackService.js — HVM build path.
  *
- * Measured on this machine (see mochi_modules/rspack_compat/probe.js):
- * Rspack cannot run under mbjs. @rspack/binding is a Node-API addon and mbjs
- * answers `SyntaxError: invalid UTF-8 sequence` when asked to import it.
+ * Rspack runs on MochiBerry: the Node layer (mochi_modules/node, installed as
+ * /usr/lib/mochiberry/node with a `node` launcher) gives mbjs Node's builtins and CommonJS,
+ * and mochinapi (mochi_modules/napi) loads the @rspack/binding Node-API addon. Verified with
+ * rsbuild 2.3 / rspack 2.3 build + dev server on linux-aarch64-musl
+ * (tests/rsbuild-mochiberry/run.sh, run in CI for every OS with an N-API layer).
  *
- * So there is exactly one working path: Node-hosted. Every result says which
- * mode ran — nothing falls back silently.
+ * Runner order, every result says which one ran (nothing falls back silently):
+ *   1. "mochiberry"  — the Node layer + a mochinapi build for this host
+ *   2. "node-hosted" — a Node.js install (NODE_BIN / PATH / Program Files), e.g. on Windows,
+ *                      where mochinapi is not available yet
  */
 import * as std from "mbjs:std";
 import * as os from "mbjs:os";
-import { exec } from "E:/bcf/sevm/node_modules/mochinode/index.js";
+import { exec } from "../../vendor/sevm/node_modules/mochinode/index.js";
 import { isPortBusy } from "./hotspot/registry.js";
+import { resolveMbjsPath } from "./mochiberryService.js";
+import { IDE_ROOT, IS_WINDOWS, NATIVE_EXT } from "./paths.js";
 
 
-export const DEFAULT_TEMPLATE_DIR = "E:/mochiide/ide/templates/hvm-vue-rspack";
+export const DEFAULT_TEMPLATE_DIR = `${IDE_ROOT}/templates/hvm-vue-rspack`;
 export const HVM_DEV_PORT = 5174;
 
 const NODE_CANDIDATES = [
@@ -24,6 +30,16 @@ const NODE_CANDIDATES = [
 ];
 
 let cachedNode = null;
+let cachedMochi = null;
+
+const slash = (p) => String(p).replace(/\\/g, "/");
+const getenv = (k) => {
+  try {
+    return typeof std.getenv === "function" ? String(std.getenv(k) || "") : "";
+  } catch {
+    return "";
+  }
+};
 
 function statInfo(path) {
   try {
@@ -45,27 +61,82 @@ function dirExists(path) {
   return isDirStat(statInfo(path));
 }
 
-function resolveNode() {
-  if (cachedNode) return cachedNode;
+function listDir(dir) {
+  try {
+    const res = os.readdir(String(dir));
+    return Array.isArray(res) && Array.isArray(res[0]) ? res[0] : Array.isArray(res) ? res : [];
+  } catch {
+    return [];
+  }
+}
 
-  const fromEnv = (() => {
+const parentDir = (p) => slash(p).replace(/\/[^/]*$/, "");
+
+/*
+ * MochiBerry's Node layer: an installed prefix (<prefix>/bin/node + <prefix>/lib/mochiberry)
+ * next to the mbjs in use, /usr/lib/mochiberry, or this IDE tree's mochi_modules (dev).
+ * Rspack also needs mochinapi for the host, since @rspack/binding is a .node addon.
+ */
+export function resolveMochiNode() {
+  if (cachedMochi) return cachedMochi;
+  const mbjs = (() => {
     try {
-      return typeof std.getenv === "function" ? String(std.getenv("NODE_BIN") || "") : "";
+      return slash(resolveMbjsPath() || "");
     } catch {
       return "";
     }
   })();
+  const roots = [];
+  if (getenv("MBJS_NODE_LIB")) roots.push({ lib: parentDir(slash(getenv("MBJS_NODE_LIB"))), launcher: "" });
+  if (mbjs) {
+    const prefix = parentDir(parentDir(mbjs));
+    roots.push({ lib: `${prefix}/lib/mochiberry`, launcher: `${prefix}/bin/node${IS_WINDOWS ? ".cmd" : ""}` });
+  }
+  roots.push({ lib: "/usr/lib/mochiberry", launcher: "/usr/bin/node" });
+  roots.push({ lib: `${IDE_ROOT}/mochi_modules`, launcher: "" });
+
+  for (const r of roots) {
+    const run = `${r.lib}/node/_run.js`;
+    if (!statInfo(run)) continue;
+    const napiLib = `${r.lib}/napi/lib`;
+    const napi = listDir(napiLib).find((n) => n.startsWith("mochinapi") && n.endsWith(NATIVE_EXT)) || "";
+    const launcher = r.launcher && statInfo(r.launcher) ? r.launcher : "";
+    if (!mbjs && !launcher) continue;
+    // a prefix launcher wins: it sets MOCHI_NODE_BIN, so rspack's own child `node`s are MochiBerry too
+    const command = launcher ? `"${launcher}"` : `"${mbjs}" -m "${run}"`;
+    cachedMochi = {
+      available: Boolean(napi),
+      path: launcher || mbjs,
+      command,
+      layer: `${r.lib}/node`,
+      napi: napi ? `${napiLib}/${napi}` : "",
+      error: napi ? "" : `no mochinapi${NATIVE_EXT} in ${napiLib}: @rspack/binding (a Node-API addon) cannot load (build it with mochi_modules/build-native.sh)`
+    };
+    return cachedMochi;
+  }
+  cachedMochi = {
+    available: false, path: "", command: "", layer: "", napi: "",
+    error: mbjs ? "MochiBerry's Node layer (lib/mochiberry/node/_run.js) was not found" : "mbjs not found"
+  };
+  return cachedMochi;
+}
+
+function resolveNode() {
+  if (cachedNode) return cachedNode;
+
+  const fromEnv = getenv("NODE_BIN");
   if (fromEnv && statInfo(fromEnv)) {
-    cachedNode = { available: true, path: fromEnv.replace(/\\/g, "/") };
+    cachedNode = { available: true, path: slash(fromEnv) };
     return cachedNode;
   }
 
   try {
-    const res = exec("where node", { mergeStderr: true });
+    const res = exec(IS_WINDOWS ? "where node" : "command -v node", { mergeStderr: true });
     if (res.ok) {
       const first = String(res.stdout || "").split(/\r?\n/).map((s) => s.trim()).find(Boolean);
-      if (first && statInfo(first)) {
-        cachedNode = { available: true, path: first.replace(/\\/g, "/") };
+      // the MochiBerry launcher is not Node.js; it is reported as the mochiberry runner
+      if (first && statInfo(first) && slash(first) !== resolveMochiNode().path) {
+        cachedNode = { available: true, path: slash(first) };
         return cachedNode;
       }
     }
@@ -73,23 +144,30 @@ function resolveNode() {
     /* fall through */
   }
 
-  for (const candidate of NODE_CANDIDATES) {
-    const expanded = candidate.replace("%LOCALAPPDATA%", (() => {
-      try {
-        return String(std.getenv("LOCALAPPDATA") || "");
-      } catch {
-        return "";
+  if (IS_WINDOWS) {
+    for (const candidate of NODE_CANDIDATES) {
+      const expanded = candidate.replace("%LOCALAPPDATA%", getenv("LOCALAPPDATA"));
+      if (statInfo(expanded)) {
+        cachedNode = { available: true, path: slash(expanded) };
+        return cachedNode;
       }
-    })());
-    if (statInfo(expanded)) {
-      cachedNode = { available: true, path: expanded.replace(/\\/g, "/") };
-      return cachedNode;
     }
   }
 
-  cachedNode = { available: false, path: "", error: "node.exe not found (NODE_BIN / PATH / Program Files)" };
+  cachedNode = { available: false, path: "", error: "Node.js not found (NODE_BIN / PATH / Program Files)" };
   return cachedNode;
 }
+
+/* Which runner executes Rspack: { mode, command, label } or { mode: "unavailable", error }. */
+function resolveRunner() {
+  const mochi = resolveMochiNode();
+  if (mochi.available) return { mode: "mochiberry", command: mochi.command, label: `MochiBerry node layer (${mochi.path})` };
+  const node = resolveNode();
+  if (node.available) return { mode: "node-hosted", command: `"${node.path}"`, label: `Node ${node.path}` };
+  return { mode: "unavailable", error: `${mochi.error}; and ${node.error}` };
+}
+
+const cdCommand = (dir) => (IS_WINDOWS ? `cd /d "${dir}"` : `cd "${dir}"`);
 
 function walkDir(dir, acc = []) {
   let entries = [];
@@ -118,17 +196,21 @@ export function distStats(projectDir = DEFAULT_TEMPLATE_DIR) {
   return { exists: true, dir, files, totalBytes };
 }
 
+
 export function getRspackStatus(projectDir = DEFAULT_TEMPLATE_DIR) {
+  const mochi = resolveMochiNode();
   const node = resolveNode();
+  const runner = resolveRunner();
   const hasModules = dirExists(`${projectDir}/node_modules/@rspack/core`);
   return {
     stack: "HVM (Rspack + Vue 3 + MochiBerry)",
     projectDir,
-    mode: node.available ? "node-hosted" : "unavailable",
+    mode: runner.mode,
+    runtime: runner.label || "",
     mbjs: {
-      runnable: false,
-      reason:
-        "MISSING_CAPABILITY: node-api-addon (@rspack/binding-win32-x64-msvc) — mbjs imports it as JS and fails with SyntaxError: invalid UTF-8 sequence",
+      runnable: mochi.available,
+      reason: mochi.available ? `node layer ${mochi.layer}, Node-API via ${mochi.napi}` : mochi.error,
+      command: mochi.command,
       probe: "mbjs -m mochi_modules/rspack_compat/probe.js"
     },
     node,
@@ -140,37 +222,36 @@ export function getRspackStatus(projectDir = DEFAULT_TEMPLATE_DIR) {
 }
 
 export function runRspackBuild({ projectDir = DEFAULT_TEMPLATE_DIR, mode = "production" } = {}) {
-  const node = resolveNode();
+  const runner = resolveRunner();
   const dir = String(projectDir || DEFAULT_TEMPLATE_DIR).replace(/"/g, "");
-  if (!node.available) {
-    return { ok: false, mode: "unavailable", error: "node.exe not found — the Node-hosted Rspack path needs Node." };
+  if (runner.mode === "unavailable") {
+    return { ok: false, mode: "unavailable", error: runner.error };
   }
   if (!dirExists(`${dir}/node_modules/@rspack/core`)) {
     return {
       ok: false,
-      mode: "node-hosted",
+      mode: runner.mode,
       error: `@rspack/core is not installed in ${dir} — run: npm install`,
-      installHint: `cd /d "${dir}" && npm install`
+      installHint: `${cdCommand(dir)} && npm install`
     };
   }
 
-  const safeCwd = String(dir).replace(/"/g, "");
-  const bin = `${safeCwd}/node_modules/@rspack/cli/bin/rspack.js`;
-  const command = `cd /d "${safeCwd}" && "${node.path}" "${bin}" build --mode ${mode === "development" ? "development" : "production"}`;
+  const bin = `${dir}/node_modules/@rspack/cli/bin/rspack.js`;
+  const command = `${cdCommand(dir)} && ${runner.command} "${bin}" build --mode ${mode === "development" ? "development" : "production"}`;
   const startedAt = Date.now();
   let res;
   try {
     res = exec(command, { mergeStderr: true });
   } catch (err) {
-    return { ok: false, mode: "node-hosted", error: String(err && err.message ? err.message : err), durationMs: Date.now() - startedAt };
+    return { ok: false, mode: runner.mode, error: String(err && err.message ? err.message : err), durationMs: Date.now() - startedAt };
   }
   const durationMs = Date.now() - startedAt;
   const output = String(res.stdout || "");
   const dist = distStats(dir);
   return {
     ok: Boolean(res.ok),
-    mode: "node-hosted",
-    runtime: `Node ${node.path}`,
+    mode: runner.mode,
+    runtime: runner.label,
     exitCode: res.code,
     durationMs,
     output: output.slice(-4000),
@@ -190,15 +271,14 @@ export function runRspackBuild({ projectDir = DEFAULT_TEMPLATE_DIR, mode = "prod
  * no wedged engine.
  */
 export async function runRspackServe({ projectDir = DEFAULT_TEMPLATE_DIR, port = HVM_DEV_PORT } = {}) {
-  const node = resolveNode();
+  const runner = resolveRunner();
   const dir = String(projectDir || DEFAULT_TEMPLATE_DIR).replace(/\/+$/, "");
   const url = `http://127.0.0.1:${Number(port)}/`;
   const logPath = `${dir}/.rspack-serve.log`;
   const bin = `${dir}/node_modules/@rspack/cli/bin/rspack.js`;
-  const command = `cd /d "${dir}" && "${node.path || "node"}" "${bin}" serve --mode development --port ${Number(port)}`;
+  const command = `${cdCommand(dir)} && ${runner.command || "node"} "${bin}" serve --mode development --port ${Number(port)}`;
 
-  /* The engine's server context has no global fetch (only the browser bundle
-   * does), so probe the port the same way the allocator does. */
+  /* probe the port the same way the allocator does */
   let running = false;
   try {
     running = await isPortBusy(Number(port));
@@ -206,13 +286,13 @@ export async function runRspackServe({ projectDir = DEFAULT_TEMPLATE_DIR, port =
     running = false;
   }
 
-  if (!node.available) {
-    return { ok: false, mode: "unavailable", running: false, url, command, error: "node.exe not found — the Node-hosted Rspack path needs Node." };
+  if (runner.mode === "unavailable") {
+    return { ok: false, mode: "unavailable", running: false, url, command, error: runner.error };
   }
   if (!dirExists(`${dir}/node_modules/@rspack/cli`)) {
     return {
       ok: false,
-      mode: "node-hosted",
+      mode: runner.mode,
       running: false,
       url,
       command,
@@ -222,7 +302,8 @@ export async function runRspackServe({ projectDir = DEFAULT_TEMPLATE_DIR, port =
 
   return {
     ok: true,
-    mode: "node-hosted",
+    mode: runner.mode,
+    runtime: runner.label,
     running,
     url,
     command,

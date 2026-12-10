@@ -22,7 +22,7 @@ Requires Docker or Podman. Nothing else on the host.
 ```sh
 ./build-rootfs.sh aarch64          # Android phones/tablets (arm64)
 ./build-rootfs.sh x86_64           # iSH / x86 hosts
-./build-rootfs.sh aarch64 --with-node   # add Node runtime for the KMP backend (~28 MB more)
+./build-rootfs.sh aarch64 ./mochiberry   # + MochiBerry (mbjs, cmochi, `node` = Node layer)
 ```
 
 Output: `dist/alpine-minirootfs-<arch>.tar.gz`. Check the coin with `sha256sum`.
@@ -63,9 +63,9 @@ a VPN.
    (Files app → iSH → `root/` → your rootfs).
 2. In iSH, `apk update` and use `apk add` for anything else you need.
 3. To run the KMP IDE backend you need a JVM — iSH is x86 emulation and prefers small
-   static musl binaries; the practical path is running the **Node Hono server**
-   (`server/`) with `node server/index.js` after `apk add nodejs`, or using the
-   **KMP JVM server** on a reachable host (PC/Android) and pointing the iOS browser at it.
+   static musl binaries; the practical path is the **mbjs backend** from a rootfs built
+   with a `linux-x86_64-musl` MochiBerry prefix (`cd /opt/mochi-ide && mbjs -m src/server.js`),
+   or the **KMP JVM server** on a reachable host (PC/Android) with the iOS browser pointed at it.
 
 ## Size budget
 
@@ -75,8 +75,19 @@ a VPN.
 | ca-certificates + tzdata-utils | ~0.5 MB |
 | gzip-compressed total (aarch64) | ~4–6 MB typical, **≤ 16 MB budget** |
 
-Optional: `--with-node` adds `nodejs-current` (+~28 MB) since Mochi Tooling (mbjs/HVM)
-and the Node UI server expect Node. The pure-Kotlin KMP path does **not** need Node.
+There is **no Node.js** in this rootfs, and nothing installs it. MochiBerry is the
+JavaScript runtime (about 1.3 MB gz for aarch64, Node layer included):
+
+| Path | What |
+|---|---|
+| `/usr/bin/mbjs`, `mbjsc`, `cmochi`, `/usr/lib/libmbjs.so` | engine, compiler, JS→C |
+| `/usr/bin/node` | `mbjs -m /usr/lib/mochiberry/node/_run.js "$@"`: Node's CLI and builtins |
+| `/usr/lib/mochiberry/node/` | `fs`, `http`, `net`, `child_process`, `crypto`, `zlib`, `module` (CJS), … |
+| `/usr/lib/mochiberry/napi/` | Node-API for `.node` addons (e.g. `@rspack/binding`) via dynalib's `napi` ABI |
+| `/usr/lib/mochiberry/mochinode_net/`, `mochiproc.so` | sockets, terminal (forkpty) |
+
+So `node`, `rsbuild build` and `rsbuild dev` work as on Node. `npm` is not included; fetch
+packages on a host, or `apk add npm` only if you accept the Node.js it pulls in.
 
 ## Security notes
 
@@ -88,11 +99,15 @@ and the Node UI server expect Node. The pure-Kotlin KMP path does **not** need N
 ## Build without Docker (used for the Android APK)
 
 ```sh
-node kmp/mini-linux/build-rootfs.mjs --arch aarch64 --cache <download-cache-dir>
+node kmp/mini-linux/build-rootfs.mjs --arch aarch64 --minimal --cache <download-cache-dir> \
+     --mochiberry <prefix>     # unpacked mochiberry-linux-aarch64-musl.tar.gz (holds usr/)
 ```
 
-Resolves the packages (default `nodejs,npm,git,bash,util-linux-misc`) and every dependency from
-Alpine's APKINDEX, verifies each `.apk` (control SHA1 = APKINDEX `C:`, data SHA256 = `.PKGINFO`
-`datahash`), merges them into the minirootfs with a real `/lib/apk/db/installed`, and writes
-`kmp/androidApp/src/main/jniLibs/arm64-v8a/libmochirootfs.so` (tar.gz) + a `.manifest.json`.
-Runs on Windows, Linux and macOS (Node 18+), no emulation needed.
+Resolves the packages (`--packages`, default `bash,git,curl`; none with `--minimal`) and every
+dependency from Alpine's APKINDEX, verifies each `.apk` (control SHA1 = APKINDEX `C:`, data
+SHA256 = `.PKGINFO` `datahash`), merges them into the minirootfs with a real
+`/lib/apk/db/installed`, installs the MochiBerry prefix under `/usr` (engine + Node layer, see
+above), and writes `kmp/androidApp/src/main/jniLibs/arm64-v8a/libmochirootfs.so` (tar.gz) + a
+`.manifest.json`. `/etc/mochi-ide-ready` records `runtime=mochiberry` and
+`node=mochiberry-node-layer`. The builder itself is a host tool (CI runs it with Node.js on the
+runner); nothing of it ends up in the rootfs.

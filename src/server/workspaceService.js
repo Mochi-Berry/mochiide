@@ -3,13 +3,14 @@
  *
  * createWorkspaceStore({ projectsRoot, ... }) returns an isolated store: its own
  * in-memory state, its own disk root, its own history. The owner context is the
- * module-level `workspaceStore` (projectsRoot E:/mochiide/projects); every
+ * module-level `workspaceStore` (projectsRoot ${WORKSPACE_ROOT}/projects); every
  * Hotspot guest gets its own store rooted inside its device directory, so no
  * two contexts can write into the same tree.
  */
 import * as std from "mbjs:std";
 import * as os from "mbjs:os";
-import { exec } from "E:/bcf/sevm/node_modules/mochinode/index.js";
+import { exec } from "../../vendor/sevm/node_modules/mochinode/index.js";
+import { IDE_ROOT, WORKSPACE_ROOT, envVar as pathsEnv } from "./paths.js";
 
 const FOLDER_SKIP_DIRS = new Set([
   ".git",
@@ -57,7 +58,7 @@ function statEntry(targetPath) {
 }
 
 export function listDirectoriesAt(rawDir = "") {
-  const clean = normalizeCleanPath(rawDir) || "E:/mochiide";
+  const clean = normalizeCleanPath(rawDir) || WORKSPACE_ROOT;
   const st = statEntry(clean);
   if (!st.exists || !st.isDir) return { ok: false, path: clean, parent: "", dirs: [], hasGit: false };
   let entries = [];
@@ -88,7 +89,8 @@ export function listDirectoriesAt(rawDir = "") {
   return { ok: true, path: clean, parent, hasGit, dirs };
 }
 
-export const OWNER_PROJECTS_ROOT = "E:/mochiide/projects";
+/* MBBIDE_PROJECTS_ROOT: where projects live (the Android app points it at shared storage). */
+export const OWNER_PROJECTS_ROOT = pathsEnv("MBBIDE_PROJECTS_ROOT", `${WORKSPACE_ROOT}/projects`).replace(/\\/g, "/");
 const BASE64_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 function normalizeCleanPath(p) {
@@ -477,9 +479,9 @@ int mbjs_host_init(uint32_t flags) {
               config: "rspack.config.js",
               output: { format: "esm", js: "dist/main.js", css: "dist/main.css" },
               host: {
-                mode: "node-hosted",
+                mode: "mochiberry",
                 note:
-                  "Rspack's core is a Node-API native addon; mbjs cannot load it. The IDE runs `rspack serve` on Node and mbjs-host consumes dist/."
+                  "Rspack runs on MochiBerry's Node layer (`node` = mbjs + mochi_modules/node; its Node-API core loads through mochinapi). Node.js is only a fallback where mochinapi is missing (Windows). mbjs-host consumes dist/."
               }
             }
           },
@@ -588,7 +590,7 @@ export function createWorkspaceStore({
 
   const STATE_FILE =
     projectsRoot === OWNER_PROJECTS_ROOT
-      ? "E:/mochiide/ide/.mbbide-workspace.json"
+      ? `${IDE_ROOT}/.mbbide-workspace.json`
       : `${projectsRoot}/.mbbide-workspace.json`;
 
   function saveWorkspaceState() {
@@ -1123,7 +1125,7 @@ export function createWorkspaceStore({
   }
 
   function getDiskWorkspaceRoot() {
-    return state.diskWorkspaceRoot || (projectsRoot === OWNER_PROJECTS_ROOT ? "E:/mochiide" : projectsRoot);
+    return state.diskWorkspaceRoot || (projectsRoot === OWNER_PROJECTS_ROOT ? WORKSPACE_ROOT : projectsRoot);
   }
 
   function closeProject() {
@@ -1153,7 +1155,7 @@ export function createWorkspaceStore({
     if (customBase && (customBase.includes("..") || /["`$]/.test(customBase))) {
       return { ok: false, error: "Invalid target folder." };
     }
-    const reposBase = customBase || (isOwnerStore ? "E:/mochiide/ide/repos" : projectsRoot);
+    const reposBase = customBase || (isOwnerStore ? `${IDE_ROOT}/repos` : projectsRoot);
     const targetDir = `${reposBase}/${safeProjectDirName(repoName)}`;
     const envPrefix = [
       'set "GIT_TERMINAL_PROMPT=0"',

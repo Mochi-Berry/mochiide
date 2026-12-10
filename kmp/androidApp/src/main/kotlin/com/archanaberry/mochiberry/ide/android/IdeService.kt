@@ -168,7 +168,7 @@ class IdeService : Service() {
                 alpine.prepare(plan.arch) { p ->
                     stage(p.stage + if (p.fraction >= 0) " ${(p.fraction * 100).roundToInt()}%" else "…", p.fraction)
                 }
-                val url = "http://127.0.0.1:${MochiIde.NODE_PORT}"
+                val url = "http://127.0.0.1:${MochiIde.ANDROID_PORT}"
                 if (!ping("$url/api/version")) {
                     stage("Starting the IDE server…")
                     val p = alpine.startIdeServer()

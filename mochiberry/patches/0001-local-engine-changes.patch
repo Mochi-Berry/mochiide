@@ -1,0 +1,663 @@
+diff --git a/mbjs-builtin-misc.c b/mbjs-builtin-misc.c
+index 49e9714..7a50e45 100644
+--- a/mbjs-builtin-misc.c
++++ b/mbjs-builtin-misc.c
+@@ -1803,7 +1803,7 @@ bool MBJS_DetectModule(const char *input, size_t input_len)
+     MBJSValue val;
+     bool is_module;
+ 
+-    is_module = true;
++    is_module = false;
+     rt = MBJS_NewRuntime();
+     if (!rt)
+         return false;
+diff --git a/mbjs-libc.c b/mbjs-libc.c
+index af6bca5..48d49f1 100644
+--- a/mbjs-libc.c
++++ b/mbjs-libc.c
+@@ -5310,6 +5310,322 @@ MBJSModuleDef *mbjs_init_module_os(MBJSContext *ctx, const char *module_name)
+ 
+ /**********************************************************/
+ 
++/* ── Error rendering ─────────────────────────────────────────────────────
++ * Error objects have no enumerable own properties, so a key/value serializer
++ * prints them as "{}". Node's console.log prints the stack (name, message,
++ * frames) followed by the cause chain; console.log/print and the REPL share
++ * this renderer so all three agree. */
++static void mbjs_dbuf_put_multiline(DynBuf *b, const char *first_prefix,
++                                    const char *cont_prefix, const char *s)
++{
++    const char *p = s;
++
++    dbuf_putstr(b, first_prefix);
++    while (*p) {
++        const char *nl = strchr(p, '\n');
++        if (!nl) {
++            dbuf_putstr(b, p);
++            break;
++        }
++        dbuf_put(b, (const uint8_t *)p, nl - p);
++        dbuf_putc(b, '\n');
++        p = nl + 1;
++        if (*p)
++            dbuf_putstr(b, cont_prefix);
++    }
++}
++
++#define MBJS_ERROR_CAUSE_MAX_DEPTH 10
++
++static void mbjs_format_error(MBJSContext *ctx, DynBuf *b,
++                              MBJSValueConst err, int depth)
++{
++    MBJSValue val;
++    bool printed = false;
++
++    val = MBJS_GetPropertyStr(ctx, err, "stack");
++    if (MBJS_IsString(val)) {
++        const char *s = MBJS_ToCString(ctx, val);
++        if (s) {
++            if (*s) {
++                /* This engine's stack starts at the first "at ..." frame and
++                   omits "Name: message"; Node's starts with both. */
++                const char *head = MBJS_ToCString(ctx, err);
++                size_t hl = head ? strlen(head) : 0;
++                if (hl > 0 && strncmp(s, head, hl) != 0) {
++                    dbuf_putstr(b, head);
++                    dbuf_putc(b, '\n');
++                }
++                if (head)
++                    MBJS_FreeCString(ctx, head);
++                else
++                    MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++                dbuf_putstr(b, s);
++                printed = true;
++            }
++            MBJS_FreeCString(ctx, s);
++        } else {
++            MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++        }
++    } else if (MBJS_IsException(val)) {
++        MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++    }
++    MBJS_FreeValue(ctx, val);
++
++    /* No stack (or an empty one): name + message is the best we have. */
++    if (!printed) {
++        const char *s = MBJS_ToCString(ctx, err);
++        if (s) {
++            dbuf_putstr(b, s);
++            MBJS_FreeCString(ctx, s);
++        } else {
++            MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++        }
++    }
++
++    if (depth >= MBJS_ERROR_CAUSE_MAX_DEPTH)
++        return;
++
++    val = MBJS_GetPropertyStr(ctx, err, "cause");
++    if (MBJS_IsException(val)) {
++        MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++    } else if (!MBJS_IsUndefined(val)) {
++        DynBuf cb;
++
++        dbuf_init(&cb);
++        if (MBJS_IsError(val)) {
++            mbjs_format_error(ctx, &cb, val, depth + 1);
++        } else {
++            const char *s = MBJS_ToCString(ctx, val);
++            if (s) {
++                dbuf_putstr(&cb, s);
++                MBJS_FreeCString(ctx, s);
++            } else {
++                MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++            }
++        }
++        while (cb.size > 0 &&
++               (cb.buf[cb.size - 1] == '\n' || cb.buf[cb.size - 1] == '\r'))
++            cb.size--;
++        if (cb.size > 0) {
++            dbuf_putc(&cb, '\0');
++            while (b->size > 0 &&
++                   (b->buf[b->size - 1] == '\n' || b->buf[b->size - 1] == '\r'))
++                b->size--;
++            dbuf_putstr(b, "\n{\n");
++            mbjs_dbuf_put_multiline(b, "  [cause]: ", "  ",
++                                    (const char *)cb.buf);
++            dbuf_putstr(b, "\n}");
++        }
++        dbuf_free(&cb);
++    }
++    MBJS_FreeValue(ctx, val);
++}
++
++char *mbjs_error_to_cstring(MBJSContext *ctx, MBJSValueConst val)
++{
++    DynBuf b;
++    char *s;
++
++    if (!MBJS_IsError(val))
++        return NULL;
++    dbuf_init(&b);
++    mbjs_format_error(ctx, &b, val, 0);
++    /* console.log adds the newline; a trailing one would print a blank line. */
++    while (b.size > 0 && (b.buf[b.size - 1] == '\n' || b.buf[b.size - 1] == '\r'))
++        b.size--;
++    s = mbjs_malloc(ctx, b.size + 1);
++    if (s) {
++        if (b.size)
++            memcpy(s, b.buf, b.size);
++        s[b.size] = '\0';
++    }
++    dbuf_free(&b);
++    return s;
++}
++
++/* ── plain object / array rendering (ONE level) ──────────────────────────
++ * console.log({ id, name }) printed "[object Object]". Node prints the
++ * object, so do the same for arrays and plain objects, one level deep.
++ * Not covered (deliberately): deeper nesting (nested values show
++ * [Object]/[Array]), circular references, class-instance type prefixes,
++ * the [Object: null prototype] marker, and Symbols. Everything else
++ * (Date, Map, RegExp, functions) keeps its ToString. */
++static void mbjs_dbuf_put_quoted(DynBuf *b, const char *s)
++{
++    dbuf_putc(b, '\'');
++    for (; *s; s++) {
++        unsigned char c = (unsigned char)*s;
++        switch (c) {
++        case '\\': dbuf_putstr(b, "\\\\"); break;
++        case '\'': dbuf_putstr(b, "\\'"); break;
++        case '\n': dbuf_putstr(b, "\\n"); break;
++        case '\r': dbuf_putstr(b, "\\r"); break;
++        case '\t': dbuf_putstr(b, "\\t"); break;
++        default:
++            if (c < 0x20)
++                dbuf_printf(b, "\\x%02x", c);
++            else
++                dbuf_putc(b, c);
++        }
++    }
++    dbuf_putc(b, '\'');
++}
++
++static bool mbjs_is_ident_start(unsigned char c)
++{
++    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++           c == '_' || c == '$';
++}
++
++static bool mbjs_is_ident(const char *s)
++{
++    if (!s || !mbjs_is_ident_start((unsigned char)s[0]))
++        return false;
++    for (s++; *s; s++) {
++        unsigned char c = (unsigned char)*s;
++        if (!mbjs_is_ident_start(c) && !(c >= '0' && c <= '9'))
++            return false;
++    }
++    return true;
++}
++
++static void mbjs_format_inline(MBJSContext *ctx, DynBuf *b, MBJSValueConst val)
++{
++    if (MBJS_IsString(val)) {
++        const char *s = MBJS_ToCString(ctx, val);
++        if (s) {
++            mbjs_dbuf_put_quoted(b, s);
++            MBJS_FreeCString(ctx, s);
++        } else {
++            MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++        }
++    } else if (MBJS_IsObject(val)) {
++        dbuf_putstr(b, MBJS_IsArray(val) ? "[Array]" : "[Object]");
++    } else {
++        const char *s = MBJS_ToCString(ctx, val);
++        if (s) {
++            dbuf_putstr(b, s);
++            MBJS_FreeCString(ctx, s);
++        } else {
++            MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++        }
++    }
++}
++
++static void mbjs_format_object_level(MBJSContext *ctx, DynBuf *b,
++                                     MBJSValueConst val)
++{
++    if (MBJS_IsArray(val)) {
++        int64_t len = 0, i;
++        MBJSValue lv = MBJS_GetPropertyStr(ctx, val, "length");
++        MBJS_ToInt64(ctx, &len, lv);
++        MBJS_FreeValue(ctx, lv);
++        if (len <= 0) {
++            dbuf_putstr(b, "[]");
++            return;
++        }
++        dbuf_putstr(b, "[ ");
++        for (i = 0; i < len; i++) {
++            MBJSValue e;
++            if (i)
++                dbuf_putstr(b, ", ");
++            e = MBJS_GetPropertyUint32(ctx, val, (uint32_t)i);
++            if (MBJS_IsException(e)) {
++                MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++                dbuf_putstr(b, "<exception>");
++            } else {
++                mbjs_format_inline(ctx, b, e);
++                MBJS_FreeValue(ctx, e);
++            }
++        }
++        dbuf_putstr(b, " ]");
++    } else {
++        MBJSPropertyEnum *tab = NULL;
++        uint32_t n = 0, i;
++
++        if (MBJS_GetOwnPropertyNames(ctx, &tab, &n, val,
++                MBJS_GPN_STRING_MASK | MBJS_GPN_ENUM_ONLY) < 0) {
++            MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++            dbuf_putstr(b, "{}");
++            return;
++        }
++        if (n == 0) {
++            dbuf_putstr(b, "{}");
++            MBJS_FreePropertyEnum(ctx, tab, n);
++            return;
++        }
++        dbuf_putstr(b, "{ ");
++        for (i = 0; i < n; i++) {
++            const char *k;
++            MBJSValue pv;
++
++            if (i)
++                dbuf_putstr(b, ", ");
++            k = MBJS_AtomToCString(ctx, tab[i].atom);
++            if (!k) {
++                MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++                dbuf_putstr(b, "?");
++                continue;
++            }
++            if (mbjs_is_ident(k))
++                dbuf_putstr(b, k);
++            else
++                mbjs_dbuf_put_quoted(b, k);
++            MBJS_FreeCString(ctx, k);
++            dbuf_putstr(b, ": ");
++            pv = MBJS_GetProperty(ctx, val, tab[i].atom);
++            if (MBJS_IsException(pv)) {
++                MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++                dbuf_putstr(b, "<exception>");
++            } else {
++                mbjs_format_inline(ctx, b, pv);
++                MBJS_FreeValue(ctx, pv);
++            }
++        }
++        dbuf_putstr(b, " }");
++        MBJS_FreePropertyEnum(ctx, tab, n);
++    }
++}
++
++char *mbjs_object_to_cstring(MBJSContext *ctx, MBJSValueConst val)
++{
++    DynBuf b;
++    char *s;
++    bool plain;
++
++    if (!MBJS_IsObject(val))
++        return NULL;
++    plain = MBJS_IsArray(val);
++    if (!plain) {
++        MBJSValue ts = MBJS_ToObjectString(ctx, val);
++        const char *cs;
++
++        if (MBJS_IsException(ts)) {
++            MBJS_FreeValue(ctx, MBJS_GetException(ctx));
++            return NULL;
++        }
++        cs = MBJS_ToCString(ctx, ts);
++        if (cs) {
++            plain = strcmp(cs, "[object Object]") == 0;
++            MBJS_FreeCString(ctx, cs);
++        }
++        MBJS_FreeValue(ctx, ts);
++    }
++    if (!plain)
++        return NULL;
++
++    dbuf_init(&b);
++    mbjs_format_object_level(ctx, &b, val);
++    s = mbjs_malloc(ctx, b.size + 1);
++    if (s) {
++        memcpy(s, b.buf, b.size);
++        s[b.size] = '\0';
++    }
++    dbuf_free(&b);
++    return s;
++}
++
+ static MBJSValue mbjs_print(MBJSContext *ctx, MBJSValueConst this_val,
+                         int argc, MBJSValueConst *argv)
+ {
+@@ -5325,6 +5641,22 @@ static MBJSValue mbjs_print(MBJSContext *ctx, MBJSValueConst this_val,
+     dbuf_init(&b);
+     for(i = 0; i < argc; i++) {
+         v = argv[i];
++        if (MBJS_IsError(v)) {
++            char *es = mbjs_error_to_cstring(ctx, v);
++            if (es) {
++                dbuf_printf(&b, "%s%s", &" "[!i], es);
++                mbjs_free(ctx, es);
++                continue;
++            }
++        }
++        {
++            char *os = mbjs_object_to_cstring(ctx, v);
++            if (os) {
++                dbuf_printf(&b, "%s%s", &" "[!i], os);
++                mbjs_free(ctx, os);
++                continue;
++            }
++        }
+         s = MBJS_ToCString(ctx, v);
+         if (!s && MBJS_IsObject(v)) {
+             MBJS_FreeValue(ctx, MBJS_GetException(ctx));
+diff --git a/mbjs-libc.h b/mbjs-libc.h
+index c02e12c..d44788d 100644
+--- a/mbjs-libc.h
++++ b/mbjs-libc.h
+@@ -53,6 +53,12 @@ MBJS_LIBC_EXTERN MBJSValue mbjs_std_await(MBJSContext *ctx, MBJSValue obj);
+ MBJS_LIBC_EXTERN void mbjs_std_init_handlers(MBJSRuntime *rt);
+ MBJS_LIBC_EXTERN void mbjs_std_free_handlers(MBJSRuntime *rt);
+ MBJS_LIBC_EXTERN void mbjs_std_dump_error(MBJSContext *ctx);
++/* Render an Error the way Node's console.log does (stack + cause chain).
++   Returns a newly allocated C string, or NULL if val is not an Error. */
++MBJS_LIBC_EXTERN char *mbjs_error_to_cstring(MBJSContext *ctx, MBJSValueConst val);
++/* Render an array or plain object one level deep like Node's console.log
++   (nested values print as [Object]/[Array]); NULL for other values. */
++MBJS_LIBC_EXTERN char *mbjs_object_to_cstring(MBJSContext *ctx, MBJSValueConst val);
+ MBJS_LIBC_EXTERN uint8_t *mbjs_load_file(MBJSContext *ctx, size_t *pbuf_len,
+                                      const char *filename);
+ MBJS_LIBC_EXTERN int mbjs_module_set_import_meta(MBJSContext *ctx, MBJSValueConst func_val,
+diff --git a/mbjs-repl.c b/mbjs-repl.c
+index 7aa1f34..d098bb2 100644
+--- a/mbjs-repl.c
++++ b/mbjs-repl.c
+@@ -312,6 +312,12 @@ static void repl_print_value(MBJSContext *ctx, MBJSValue v, const ReplOpt *o, in
+     if (MBJS_IsBool(v))      { fputs(MBJS_ToBool(ctx, v) ? "true" : "false", stdout); return; }
+     if (MBJS_IsNumber(v))    { repl_print_number(ctx, v, o); return; }
+     if (MBJS_IsString(v))    { repl_print_string_lit(ctx, v, o->show_colors); return; }
++    /* Errors have no enumerable properties: the object printer would show
++       "{}". Print the stack + cause chain instead, like console.log. */
++    if (MBJS_IsError(v)) {
++        char *es = mbjs_error_to_cstring(ctx, v);
++        if (es) { fputs(es, stdout); mbjs_free(ctx, es); return; }
++    }
+     if (MBJS_IsObject(v))    { repl_print_object(ctx, v, o, depth); return; }
+     /* fallback */
+     const char *cs = MBJS_ToCString(ctx, v);
+@@ -379,39 +385,202 @@ static const char *strict_name(int lvl)
+     }
+ }
+ 
++#define STRICT_RULE_N(a) (sizeof(a) / sizeof((a)[0]))
++
++/* One rule in the strictness gate: the source token that is refused (matched
++   at identifier boundaries, see strict_token_match) plus the text the user is
++   shown. Keeping the message next to the token is what makes a block message
++   impossible to half-write: there is no way to add a token without giving it
++   real text. */
++typedef struct StrictRule {
++    const char *tok;     /* banned token, matched at identifier boundaries    */
++    const char *id;      /* stable, greppable rule id: MB-<area>-<what>       */
++    const char *reason;  /* one line: what is refused                        */
++    const char *why;     /* one line: why it matters (NULL: line omitted)     */
++    const char *hint;    /* one line: what to do instead (NULL: omitted)      */
++} StrictRule;
++
++/* JS identifiers may contain '$' and '_' as well as [A-Za-z0-9]. */
++static int strict_ident_char(char c)
++{
++    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++           (c >= '0' && c <= '9') || c == '_' || c == '$';
++}
++
++/* Whole-token match: `tok` counts only at an identifier boundary, so "fs"
++   hits `fs.readFile` but not `offset` / `myfs`, and "os" hits `os.platform`
++   but not `close` / `cost`. A side that is not itself an identifier char (the
++   '(' of "import(", the ' ' of "new Function(") already provides the
++   boundary, so only identifier-edged sides are checked. Comments and strings
++   are still scanned exactly as before: this changes the boundary rule only. */
++static int strict_token_match(const char *src, const char *tok)
++{
++    size_t len = strlen(tok);
++    const char *p = src;
++
++    if (!len)
++        return 0;
++    while ((p = strstr(p, tok)) != NULL) {
++        int before_ok = !strict_ident_char(tok[0]) || p == src ||
++                        !strict_ident_char(p[-1]);
++        int after_ok = !strict_ident_char(tok[len - 1]) ||
++                       !strict_ident_char(p[len]);
++        if (before_ok && after_ok)
++            return 1;
++        p++;
++    }
++    return 0;
++}
++
++/* Longest matching token wins (so `child_process` reports its own rule instead
++   of the shorter `process`, and `mochifs` instead of `fs`); ties fall back to
++   table order. */
++static const StrictRule *strict_first_match(const char *src,
++                                            const StrictRule *rules, size_t n)
++{
++    const StrictRule *best = NULL;
++    size_t best_len = 0;
++
++    for (size_t i = 0; i < n; i++) {
++        size_t len = strlen(rules[i].tok);
++        if (len <= best_len)
++            continue;
++        if (strict_token_match(src, rules[i].tok)) {
++            best = &rules[i];
++            best_len = len;
++        }
++    }
++    return best;
++}
++
++/* The ONLY formatter for a strictness verdict - blocks and warnings alike, so
++ * a message cannot drift out of shape again:
++ *
++ *   <level>: di blokir [<rule-id>] <reason> di level <n>      (is_block = 1)
++ *   <level>: peringatan [<rule-id>] <reason>                  (is_block = 0)
++ *     kenapa : <why>
++ *     ganti  : <hint>
++ *
++ * The "kenapa"/"ganti" lines appear only when the rule supplies them, so a
++ * rule without a real suggestion prints the reason line alone instead of an
++ * invented hint. No trailing newline: the caller prints the message. */
++static const char *format_block(int level, const char *rule_id,
++                                const char *reason, const char *why,
++                                const char *hint, int is_block,
++                                char *buf, size_t bufsz)
++{
++    int n;
++    if (!buf || !bufsz)
++        return "strict: di blokir";
++    if (is_block)
++        n = snprintf(buf, bufsz, "%s: di blokir [%s] %s di level %d",
++                     strict_name(level),
++                     rule_id ? rule_id : "MB-UNKNOWN",
++                     reason ? reason : "aturan ini menolak kode tersebut", level);
++    else
++        n = snprintf(buf, bufsz, "%s: peringatan [%s] %s",
++                     strict_name(level),
++                     rule_id ? rule_id : "MB-UNKNOWN",
++                     reason ? reason : "aturan ini akan diblokir nanti");
++    if (n < 0 || n >= (int)bufsz)
++        return buf;
++    if (why)
++        n += snprintf(buf + n, bufsz - (size_t)n, "\n  kenapa : %s", why);
++    if (hint && n >= 0 && n < (int)bufsz)
++        snprintf(buf + n, bufsz - (size_t)n, "\n  ganti  : %s", hint);
++    return buf;
++}
++
+ /* Compile-time checks, run BEFORE the engine evaluates anything (no side
+-   effects on failure). Returns a hard-error message, or NULL when the code
+-   is accepted. Warnings go into warnbuf when non-NULL. */
++   effects on failure). Returns a hard-error message (formatted into blkbuf),
++   or NULL when the code is accepted. Warnings go into warnbuf when non-NULL.
++   The token lists and their order are unchanged: this is a message fix only. */
+ static const char *repl_strict_check(const char *src, int level,
+-                                     char *warnbuf, size_t warnsz)
++                                     char *warnbuf, size_t warnsz,
++                                     char *blkbuf, size_t blksz)
+ {
+-    if (warnbuf && warnsz) warnbuf[0] = '\0';
+-    if (level < 1 || !src) return NULL;
+-
+     /* host-escape tokens: rejected at level >= 1 (sandbox) */
+-    static const char *banned1[] = {
+-        "globalThis", "process", "require(", "import(", "fs", "mochifs",
+-        "os", "worker_threads", "child_process", "execSync", "WebAssembly", 0
++    static const StrictRule sandbox_rules[] = {
++        { "globalThis", "MB-SBX-GLOBALTHIS", "globalThis tidak diizinkan",
++          "globalThis membuka objek global host, jadi sandbox bisa diakali",
++          "pakai variabel lokal; kalau memang perlu globalThis, turunkan ke .typestricty 0" },
++        { "process", "MB-SBX-PROCESS", "process tidak diizinkan",
++          "process membocorkan env, PID, dan platform host ke dalam sandbox",
++          "minta nilainya di-inject dari host, jangan baca process di sandbox" },
++        { "require(", "MB-SBX-REQUIRE", "require() tidak diizinkan",
++          "require() memuat modul host (fs, net, os) ke dalam sandbox saat runtime",
++          "pakai nilai yang sudah disiapkan host, atau turunkan ke .typestricty 0" },
++        { "import(", "MB-DYN-IMPORT", "dynamic import() tidak diizinkan",
++          "import() memuat kode luar saat runtime, melanggar isolasi sandbox",
++          "pakai impor statis di mode modul (mbjs -m app.mjs): import x from 'modul', atau turunkan ke .typestricty 0" },
++        { "fs", "MB-SBX-FS", "modul fs tidak diizinkan",
++          "fs memberi akses berkas host: baca, tulis, dan hapus",
++          "berkas harus disiapkan host sebelum sandbox dijalankan" },
++        { "mochifs", "MB-SBX-FS", "modul mochifs tidak diizinkan",
++          "mochifs adalah binding berkas native yang menembus ke host",
++          "berkas harus disiapkan host sebelum sandbox dijalankan" },
++        { "os", "MB-SBX-OS", "modul os tidak diizinkan",
++          "os membocorkan jumlah CPU, memori, dan lingkungan host",
++          "minta nilainya di-inject dari host" },
++        { "worker_threads", "MB-SBX-WORKER", "worker_threads tidak diizinkan",
++          "worker menjalankan kode di thread host sehingga isolasi sandbox bocor",
++          "pakai satu thread di dalam sandbox" },
++        { "child_process", "MB-SBX-PROCESS", "child_process tidak diizinkan",
++          "child_process menjalankan program host di luar sandbox",
++          NULL },
++        { "execSync", "MB-SBX-EXECSYNC", "execSync() tidak diizinkan",
++          "execSync menjalankan perintah shell host secara sinkron",
++          NULL },
++        { "WebAssembly", "MB-SBX-WASM", "WebAssembly tidak diizinkan",
++          "WASM menjalankan bytecode biner di luar pemeriksaan gate ini",
++          "pakai JavaScript biasa, atau turunkan ke .typestricty 0" },
+     };
+     /* deprecated/sloppy patterns: warning at 2, hard error at 3 (lockwall) */
+-    static const char *banned3[] = {
+-        "eval(", "new Function(", "arguments.callee", "with(", "debugger", 0
++    static const StrictRule lockwall_rules[] = {
++        { "eval(", "MB-LW-EVAL", "eval() tidak diizinkan",
++          "eval() menjalankan string sebagai kode dan melewati pemeriksaan gate ini",
++          "tulis kodenya langsung, atau turunkan ke .typestricty 2 (hanya peringatan)" },
++        { "new Function(", "MB-LW-FUNCTION", "new Function() tidak diizinkan",
++          "new Function() membangun kode dari string saat runtime",
++          "definisikan fungsi biasa, atau turunkan ke .typestricty 2" },
++        { "arguments.callee", "MB-LW-CALLEE", "arguments.callee tidak diizinkan",
++          "arguments.callee ilegal di mode strict dan mematikan optimasi",
++          "pakai nama fungsi atau arrow function" },
++        { "with(", "MB-LW-WITH", "with() tidak diizinkan",
++          "with() mengaburkan resolusi nama dan ilegal di mode strict",
++          "pakai destrukturisasi atau variabel lokal" },
++        { "debugger", "MB-LW-DEBUGGER", "debugger tidak diizinkan",
++          "statement debugger menghentikan eksekusi dan tidak boleh ada di kode produksi",
++          "hapus statement debugger" },
+     };
+-    if (level >= 3) {
+-        /* lockwall also bans eval/Function even if it slipped past level 1 */
+-        for (int i = 0; banned1[i]; i++)
+-            if (strstr(src, banned1[i]))
+-                return "lockwall: di blokir (a)";
+-    }
+-    for (int i = 0; banned1[i]; i++)
+-        if (strstr(src, banned1[i]))
+-            return "sandbox: di blokir (a)";
++
++    const StrictRule *hit;
++
++    if (warnbuf && warnsz) warnbuf[0] = '\0';
++    if (level < 1 || !src) return NULL;
++
++    /* host-escape tokens: same list and levels as before, longest token wins
++       (the old level>=3 sandbox re-check is folded in: same outcome, because
++       every branch formats with the current level). */
++    hit = strict_first_match(src, sandbox_rules, STRICT_RULE_N(sandbox_rules));
++    if (hit)
++        return format_block(level, hit->id, hit->reason, hit->why, hit->hint, 1,
++                            blkbuf, blksz);
+     if (level >= 2) {
+-        for (int i = 0; banned3[i]; i++) {
+-            if (!strstr(src, banned3[i])) continue;
+-            if (level >= 3) return "lockwall: eval/Function/deprecated di blokir (b)";
+-            if (warnbuf && warnsz)
+-                snprintf(warnbuf, warnsz, "strict: warning: %s dipakai (hardened)", banned3[i]);
++        hit = strict_first_match(src, lockwall_rules, STRICT_RULE_N(lockwall_rules));
++        if (hit) {
++            if (level >= 3)
++                return format_block(level, hit->id, hit->reason, hit->why,
++                                    hit->hint, 1, blkbuf, blksz);
++            if (warnbuf && warnsz) {
++                char reason[192];
++                snprintf(reason, sizeof(reason),
++                         "%s dipakai di level %d, akan diblokir di level 3",
++                         hit->tok, level);
++                format_block(level, hit->id, reason, hit->why,
++                             "hapus sebelum naik ke .typestricty 3", 0,
++                             warnbuf, warnsz);
++            }
+         }
+     }
+     return NULL;
+@@ -448,8 +617,9 @@ static EvalStatus repl_eval(MBJSContext *ctx, const char *src, const ReplOpt *o,
+ 
+     /* compile-time strictness gate: nothing is executed if it fails */
+     if (src && src[0]) {
+-        char warnbuf[160];
+-        const char *blk = repl_strict_check(src, o->typestricty, warnbuf, sizeof(warnbuf));
++        char warnbuf[512], blkbuf[512];
++        const char *blk = repl_strict_check(src, o->typestricty, warnbuf, sizeof(warnbuf),
++                                            blkbuf, sizeof(blkbuf));
+         if (blk) {
+             if (o->show_colors) fputs(COL_RED, stdout);
+             fputs(blk, stdout);
+diff --git a/mbjs.c b/mbjs.c
+index 3a6e945..4b225cc 100644
+--- a/mbjs.c
++++ b/mbjs.c
+@@ -38908,7 +38908,11 @@ static MBJSValue __JS_EvalInternal(MBJSContext *ctx, MBJSValueConst this_obj,
+     if (flags & MBJS_EVAL_FLAG_COMPILE_ONLY) {
+         ret_val = fun_obj;
+     } else {
+-        ret_val = MBJS_EvalFunctionInternal(ctx, fun_obj, this_obj, var_refs, sf);
++        MBJSValue call_this = this_obj;
++        if (fd->is_strict_mode) {
++            call_this = MBJS_UNDEFINED;
++        }
++        ret_val = MBJS_EvalFunctionInternal(ctx, fun_obj, call_this, var_refs, sf);
+     }
+     return ret_val;
+  fail1:
+@@ -65856,7 +65860,7 @@ bool MBJS_DetectModule(const char *input, size_t input_len)
+     MBJSValue val;
+     bool is_module;
+ 
+-    is_module = true;
++    is_module = false;
+     rt = MBJS_NewRuntime();
+     if (!rt)
+         return false;

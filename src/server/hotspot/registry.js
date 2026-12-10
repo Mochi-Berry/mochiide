@@ -15,10 +15,11 @@
  */
 import * as std from "mbjs:std";
 import * as os from "mbjs:os";
-import { loadNative } from "E:/bcf/sevm/node_modules/mochinode/index.js";
+import { loadNative } from "../../../vendor/sevm/node_modules/mochinode/index.js";
 import { randomHex } from "./identity.js";
+import { WORKSPACE_ROOT, SEVM_ROOT } from "../paths.js";
 
-export const DEFAULT_HOTSPOT_ROOT = "E:/mochiide/.mbbide/hotspot";
+export const DEFAULT_HOTSPOT_ROOT = `${WORKSPACE_ROOT}/.mbbide/hotspot`;
 export const DEFAULT_BASE_PORT = 9000;
 export const MAX_DEVICES = 98;
 
@@ -28,7 +29,7 @@ let netError = "";
 async function nativeNet() {
   if (net) return net;
   try {
-    net = await loadNative("mochinode_net.dll", "E:/bcf/sevm");
+    net = await loadNative("mochinode_net", SEVM_ROOT);
   } catch (err) {
     netError = err instanceof Error ? err.message : String(err);
   }

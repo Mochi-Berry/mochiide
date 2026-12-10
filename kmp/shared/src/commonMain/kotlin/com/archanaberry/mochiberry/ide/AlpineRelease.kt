@@ -87,15 +87,21 @@ object AlpineRelease {
         )
     }
 
-    /** First-run setup inside the rootfs: DNS, repositories, and the packages the IDE needs. */
-    fun firstBootScript(withNode: Boolean): String = buildString {
+    /** User tools for a plain minirootfs; the CI rootfs already has them baked in. */
+    val EXTRA_PACKAGES = listOf("bash", "git", "curl", "ca-certificates")
+
+    /** Where MochiBerry lives inside the rootfs; its presence means the IDE can start. */
+    const val MBJS_IN_ROOTFS = "usr/bin/mbjs"
+
+    /**
+     * Optional extras for a plain minirootfs (DNS, repositories, shell comfort). The IDE itself needs
+     * none of it: MochiBerry is part of the embedded rootfs, and there is no Node.js to install.
+     */
+    fun firstBootScript(): String = buildString {
         appendLine("set -e")
         appendLine("[ -s /etc/resolv.conf ] || printf 'nameserver 1.1.1.1\\nnameserver 8.8.8.8\\n' > /etc/resolv.conf")
         appendLine("apk update")
-        // `script` (PTY for the terminal) is in util-linux-misc; bash is optional comfort.
-        val pkgs = mutableListOf("util-linux-misc", "bash", "git", "ca-certificates")
-        if (withNode) pkgs += listOf("nodejs", "npm")
-        appendLine("apk add --no-cache ${pkgs.joinToString(" ")}")
-        appendLine("touch /etc/mochi-ide-ready")
+        // the terminal PTY is MochiBerry's own (mochiproc, forkpty); these are user tools only
+        appendLine("apk add --no-cache ${EXTRA_PACKAGES.joinToString(" ")}")
     }
 }

@@ -2,7 +2,7 @@
 # Prepares the Android build inputs (run on CI from the repository root, Linux runner):
 #   1. proot + loader + libtalloc for arm64 from the Termux package repository (GPL-2.0 / LGPL-3.0)
 #      -> kmp/androidApp/src/main/jniLibs/arm64-v8a/lib{proot,proot-loader,talloc}.so
-#   2. the IDE bundle (public UI + Node backend + production node_modules)
+#   2. the IDE bundle (web UI + mbjs backend src/server.js; no Node.js, no node_modules)
 #      -> kmp/androidApp/src/main/assets/mochi-ide.zip
 # Packages are resolved from the repository index and verified against its SHA256 sums.
 set -euo pipefail
@@ -75,12 +75,20 @@ done
 cat "$ASSETS/proot-libs.txt"
 ls -la "$JNI"
 
-# IDE bundle: same files the desktop Node backend uses, production deps only.
+# IDE bundle for the mbjs backend (AlpineHost runs `mbjs -m src/server.js` in /opt/mochi-ide).
+# No Node.js and no npm install: the backend is plain ES modules for mbjs, its runtime pieces
+# live in vendor/sevm and mochi_modules, and `node` inside the rootfs is MochiBerry's Node layer.
+# Native modules (mochiproc, mochinode_net, mochinapi) come with MochiBerry in the rootfs.
 STAGE="$WORK/mochi-ide"
-mkdir -p "$STAGE/src/server"
-cp -r public server package.json package-lock.json "$STAGE/"
-cp src/version.js "$STAGE/src/"
-cp src/server/frontendCache.js "$STAGE/src/server/"
-(cd "$STAGE" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+mkdir -p "$STAGE"
+for d in src public vendor mochi_modules templates; do
+  [ -d "$d" ] || continue
+  tar cf - --exclude='*.o' --exclude='*.dll' --exclude='*.so' --exclude='*.dylib' \
+    --exclude='mochi_modules/*/test' --exclude='src/native/conpty' "$d" | (cd "$STAGE" && tar xf -)
+done
+cp package.json "$STAGE/"
+[ -d dist ] && cp -r dist "$STAGE/"
+[ -f "$STAGE/src/server.js" ] || { echo "::error::bundle has no src/server.js"; exit 1; }
 (cd "$STAGE" && rm -f "$OLDPWD/$ASSETS/mochi-ide.zip" && zip -qr "$OLDPWD/$ASSETS/mochi-ide.zip" .)
+echo "IDE bundle: $(cd "$STAGE" && find . -type f | wc -l) files"
 ls -la "$ASSETS"

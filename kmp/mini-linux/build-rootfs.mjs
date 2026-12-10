@@ -3,7 +3,7 @@
  * Mochi mini-linux rootfs builder — no Docker, no emulation, runs on Windows / Linux / macOS.
  *
  *   node kmp/mini-linux/build-rootfs.mjs [--arch aarch64] [--out <file>] [--cache <dir>]
- *                                        [--packages nodejs,npm,git,bash,util-linux-misc]
+ *                                        [--packages bash,git,curl] [--mochiberry <dir>] [--minimal]
  *
  * 1. Alpine minirootfs from latest-stable (sha256 from latest-releases.yaml).
  * 2. Packages + all dependencies resolved from APKINDEX (main + community), each .apk verified:
@@ -31,10 +31,11 @@ function arg(name, def) {
 const ARCH = arg("arch", "aarch64");
 const OUT = path.resolve(arg("out", path.join(KMP, "androidApp/src/main/jniLibs/arm64-v8a/libmochirootfs.so")));
 const CACHE = path.resolve(arg("cache", process.env.MOCHI_ALPINE_CACHE || path.join(KMP, ".alpine-cache")));
-// --minimal: the plain minirootfs (~4 MB; already has apk + wget + CA certs + repositories). The
-// app then installs node/git/bash/script with apk on first launch (needs internet once).
+// --minimal: the plain minirootfs (~4 MB; already has apk + wget + CA certs + repositories).
+// MochiBerry (--mochiberry) is the JavaScript runtime: there is no Node.js in this rootfs, and
+// nothing is installed on first launch. --packages adds plain Alpine packages (default: shell comfort).
 const MINIMAL = process.argv.includes("--minimal");
-const PACKAGES = MINIMAL ? [] : arg("packages", "nodejs,npm,git,bash,util-linux-misc").split(",").map((s) => s.trim()).filter(Boolean);
+const PACKAGES = MINIMAL ? [] : arg("packages", "bash,git,curl").split(",").map((s) => s.trim()).filter(Boolean);
 
 const log = (...a) => console.log("[rootfs]", ...a);
 fs.mkdirSync(CACHE, { recursive: true });
@@ -323,26 +324,90 @@ for (const p of PACKAGES) world.add(p);
 fileEntry("etc/apk/world", [...world].sort().join("\n") + "\n");
 fileEntry("etc/resolv.conf", "nameserver 1.1.1.1\nnameserver 8.8.8.8\n");
 fileEntry("etc/profile.d/mochi.sh", "export LANG=C.UTF-8\nexport PS1='\\[\\e[35m\\]mochi\\[\\e[0m\\]:\\w\\$ '\n");
-// MochiBerry toolchain (static musl builds of mbjs, mbjsc, cmochi from CI): --mochiberry <dir>
+/*
+ * MochiBerry is part of the system, not an add-on: --mochiberry <dir> takes the CI output in
+ * the usr/ layout (usr/bin/{mbjs,mbjsc,cmochi}, usr/lib/libmbjs.so, usr/include/mochiberry, ...)
+ * or a flat folder of binaries, and installs it under /usr like any Alpine package. musl
+ * itself comes from Alpine, so the bundled lib/ld-musl and etc/ld-musl-*.path are skipped.
+ */
 const MOCHIBERRY_DIR = arg("mochiberry", "");
+const mochiberry = { bins: [], libs: [], version: "", nodeLayer: false };
+const dirEntry = (n) => {
+  if (!files.has(n)) files.set(n, { name: n, type: "5", mode: 0o755, uid: 0, gid: 0, mtime: now, linkname: "", data: Buffer.alloc(0) });
+};
+const isElf = (b) => b.length > 4 && b.readUInt32BE(0) === 0x7f454c46;
+const isScript = (b) => b.length > 2 && b[0] === 0x23 && b[1] === 0x21; // "#!"
 if (MOCHIBERRY_DIR) {
-  const bins = fs.readdirSync(MOCHIBERRY_DIR).filter((n) => fs.statSync(path.join(MOCHIBERRY_DIR, n)).isFile() && n !== "VERSION");
-  if (!bins.length) throw new Error(`--mochiberry ${MOCHIBERRY_DIR}: no binaries`);
-  for (const n of ["usr/local", "usr/local/bin", "usr/local/share", "usr/local/share/mochiberry"]) {
-    if (!files.has(n)) files.set(n, { name: n, type: "5", mode: 0o755, uid: 0, gid: 0, mtime: now, linkname: "", data: Buffer.alloc(0) });
+  const root = path.resolve(MOCHIBERRY_DIR);
+  const usrLayout = fs.existsSync(path.join(root, "usr", "bin"));
+  const walk = (dir, rel) => {
+    for (const n of fs.readdirSync(dir)) {
+      const abs = path.join(dir, n);
+      const r = rel ? `${rel}/${n}` : n;
+      const st = fs.lstatSync(abs);
+      if (st.isDirectory()) { walk(abs, r); continue; }
+      let dest;
+      if (usrLayout) {
+        if (!r.startsWith("usr/")) continue; // lib/ld-musl-*, etc/ld-musl-*.path: Alpine has its own musl
+        if (/^usr\/lib\/libc\.musl/.test(r) || /^usr\/lib64\/libc\.musl/.test(r)) continue;
+        dest = r;
+      } else {
+        if (n === "VERSION") { dest = "usr/share/mochiberry/VERSION"; }
+        else if (/\.so(\.\d+)*$/.test(n)) dest = `usr/lib/${n}`;
+        else dest = `usr/bin/${n}`;
+      }
+      // lib64 is a mirror of lib: a symlink inside the rootfs instead of a second copy
+      if (dest.startsWith("usr/lib64/")) {
+        dirEntry("usr/lib64");
+        files.set(dest, { name: dest, type: "2", mode: 0o777, uid: 0, gid: 0, mtime: now, linkname: `../lib/${path.posix.basename(dest)}`, data: Buffer.alloc(0) });
+        continue;
+      }
+      const parts = dest.split("/");
+      for (let i = 1; i < parts.length; i++) dirEntry(parts.slice(0, i).join("/"));
+      if (st.isSymbolicLink()) {
+        files.set(dest, { name: dest, type: "2", mode: 0o777, uid: 0, gid: 0, mtime: now, linkname: fs.readlinkSync(abs), data: Buffer.alloc(0) });
+        continue;
+      }
+      const data = fs.readFileSync(abs);
+      const exec = dest.startsWith("usr/bin/") || /\.so(\.\d+)*$/.test(dest);
+      if (dest.startsWith("usr/bin/") && !isElf(data) && !isScript(data)) throw new Error(`${r} is neither an ELF binary nor a script`);
+      if (dest.startsWith("usr/lib/mochiberry/node/")) mochiberry.nodeLayer = true;
+      files.set(dest, { name: dest, type: "0", mode: exec ? 0o755 : 0o644, uid: 0, gid: 0, mtime: now, linkname: "", data });
+      if (dest.startsWith("usr/bin/")) mochiberry.bins.push(path.posix.basename(dest));
+      if (dest.startsWith("usr/lib/") && /\.so/.test(dest)) mochiberry.libs.push(path.posix.basename(dest));
+      if (dest === "usr/share/mochiberry/VERSION") mochiberry.version = data.toString("utf8").trim().split("\n")[0];
+      if (!dest.startsWith("usr/lib/mochiberry/node/")) log(`  ✓ mochiberry /${dest} (${(data.length / 1024).toFixed(0)} KB)`);
+    }
+  };
+  walk(root, "");
+  if (!mochiberry.bins.includes("mbjs")) throw new Error(`--mochiberry ${MOCHIBERRY_DIR}: no mbjs binary`);
+  // older layouts put the toolchain in /usr/local/bin; keep those names working
+  dirEntry("usr/local"); dirEntry("usr/local/bin");
+  for (const b of mochiberry.bins) {
+    const n = `usr/local/bin/${b}`;
+    if (!files.has(n)) files.set(n, { name: n, type: "2", mode: 0o777, uid: 0, gid: 0, mtime: now, linkname: `../../bin/${b}`, data: Buffer.alloc(0) });
   }
-  for (const n of bins) {
-    const data = fs.readFileSync(path.join(MOCHIBERRY_DIR, n));
-    if (data.readUInt32BE(0) !== 0x7f454c46) throw new Error(`${n} is not an ELF binary`);
-    files.set(`usr/local/bin/${n}`, { name: `usr/local/bin/${n}`, type: "0", mode: 0o755, uid: 0, gid: 0, mtime: now, linkname: "", data });
-    log(`  ✓ mochiberry ${n} (${(data.length / 1024).toFixed(0)} KB)`);
+  // `node` is MochiBerry: ide/mochiberry/install-node-layer.sh puts the Node layer in
+  // /usr/lib/mochiberry/node and the /usr/bin/node launcher in the prefix (there is no Node.js
+  // in this rootfs). A prefix without the layer still gets a plain mbjs alias.
+  if (mochiberry.nodeLayer) {
+    if (!files.has("usr/bin/node")) throw new Error(`--mochiberry ${MOCHIBERRY_DIR}: node layer without usr/bin/node`);
+    log("  ✓ node layer /usr/lib/mochiberry/node -> /usr/bin/node");
+  } else if (!files.has("usr/bin/node")) {
+    log("  ! no node layer in --mochiberry: /usr/bin/node is a bare mbjs alias (run install-node-layer.sh)");
+    files.set("usr/bin/node", { name: "usr/bin/node", type: "2", mode: 0o777, uid: 0, gid: 0, mtime: now, linkname: "mbjs", data: Buffer.alloc(0) });
   }
-  const ver = path.join(MOCHIBERRY_DIR, "VERSION");
-  fileEntry("usr/local/share/mochiberry/VERSION", fs.existsSync(ver) ? fs.readFileSync(ver, "utf8") : bins.join(" ") + "\n");
+  fileEntry("etc/profile.d/mochiberry.sh",
+    "# MochiBerry is the system JavaScript runtime of this rootfs\nexport MBJS_BIN=/usr/bin/mbjs\nexport MBJS_INCLUDE=/usr/include/mochiberry\n");
+  if (!mochiberry.version) fileEntry("usr/share/mochiberry/VERSION", mochiberry.bins.join(" ") + "\n");
 }
-// The ready marker means "node is installed": only then may the app skip the first-boot apk step.
-if (PACKAGES.includes("nodejs")) {
-  fileEntry("etc/mochi-ide-ready", `alpine=${field("version")}\narch=${ARCH}\npackages=${PACKAGES.join(",")}\nbuilt=${new Date().toISOString()}\n`);
+// The ready marker means "the IDE runtime (MochiBerry) is installed": the app needs no first-boot
+// download and no network. Without MochiBerry there is no marker and the app reports it.
+if (mochiberry.bins.includes("mbjs")) {
+  fileEntry("etc/mochi-ide-ready",
+    `alpine=${field("version")}\narch=${ARCH}\nruntime=mochiberry\nmochiberry=${mochiberry.version || "unknown"}\n` +
+    `node=${mochiberry.nodeLayer ? "mochiberry-node-layer" : "mbjs-alias"}\n` +
+    `packages=${PACKAGES.join(",")}\nbuilt=${new Date().toISOString()}\n`);
 }
 
 // parents before children
@@ -352,7 +417,7 @@ const gz = zlib.gzipSync(tar, { level: 9 });
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
 fs.writeFileSync(OUT, gz);
 const manifest = {
-  alpine: field("version"), branch, arch: ARCH, packages: PACKAGES, installed: want.map((p) => `${p.name}-${p.version}`),
+  alpine: field("version"), branch, arch: ARCH, packages: PACKAGES, mochiberry, installed: want.map((p) => `${p.name}-${p.version}`),
   files: sorted.length, tarBytes: tar.length, gzBytes: gz.length, sha256: sha256(gz)
 };
 fs.writeFileSync(OUT.replace(/\.so$/, "") + ".manifest.json", JSON.stringify(manifest, null, 2));

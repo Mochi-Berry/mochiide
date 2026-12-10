@@ -103,61 +103,100 @@ jobs:
           name: MochiShared-ios-framework
           path: kmp/shared/build/bin/iosArm64/releaseFramework/
 
-  # MochiBerry for the Android Alpine rootfs, built natively on an arm64 runner inside
-  # an Alpine (musl) container: mbjs + mbjsc from Mochi-Berry/libmochiberry and cmochi
-  # from Mochi-Berry/cmochicode.
-  # mbjs is linked dynamically against musl with exported symbols (--export-dynamic):
-  # native modules (.so, e.g. mochinode_net) are dlopen()ed and resolve the engine from the
-  # host executable, which a fully static musl binary cannot do.
+  # MochiBerry for every OS, from the pinned public trees (mochiberry/PINS) plus overlay/ and
+  # patches/ (0001 local engine, 0002 Node module resolution, 0003 libc fixes), built by
+  # mochiberry/build.sh, then given the Node layer (mochiberry/install-node-layer.sh): every
+  # prefix answers `node` with MochiBerry, so rsbuild runs without Node.js.
+  # Linux builds link mbjs dynamically with exported symbols: native modules (.so, e.g.
+  # mochinode_net, mochinapi) are dlopen()ed and resolve the engine from the host executable.
+  # linux-aarch64-musl is the one embedded in the Android Alpine rootfs.
   mochiberry:
-    name: MochiBerry (Alpine aarch64)
-    runs-on: ubuntu-24.04-arm
+    name: MochiBerry ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-aarch64-musl, os: ubuntu-24.04-arm, alpine: true, e2e: true }
+          - { target: linux-x86_64-musl, os: ubuntu-latest, alpine: true, e2e: true }
+          - { target: linux-aarch64-gnu, os: ubuntu-24.04-arm, e2e: true }
+          - { target: linux-x86_64-gnu, os: ubuntu-latest, e2e: true }
+          - { target: macos-aarch64, os: macos-latest, e2e: true }
+          # Windows: engine + net; no Node-API addons yet (mochinapi is POSIX-only)
+          - { target: windows-x86_64, os: windows-latest, msys: true }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
         with:
+          path: ide
+      - name: Pinned sources
+        id: pins
+        shell: bash
+        run: tr -d '\r' < ide/mochiberry/PINS >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v5
+        with:
           repository: Mochi-Berry/libmochiberry
+          ref: ${{ steps.pins.outputs.libmochiberry }}
           path: libmochiberry
       - uses: actions/checkout@v5
         with:
           repository: Mochi-Berry/cmochicode
+          ref: ${{ steps.pins.outputs.cmochicode }}
           path: cmochicode
-      - name: Build in Alpine (musl, aarch64)
+      - uses: actions/setup-node@v5
+        if: ${{ matrix.e2e && !matrix.alpine }}
+        with:
+          node-version: 22
+      - uses: msys2/setup-msys2@v2
+        if: ${{ matrix.msys }}
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc make git patch tar
+      - name: Build in Alpine (musl) + rsbuild end to end
+        if: ${{ matrix.alpine }}
         shell: bash
         run: |
           set -o pipefail
-          cat > build.sh <<'SH'
-          set -eux
-          apk add --no-cache build-base cmake linux-headers file git
+          cat > ci.sh <<'SH'
+          set -eu
+          apk add --no-cache build-base linux-headers git file curl npm >/dev/null
           git config --global --add safe.directory '*'
-          cd /w/libmochiberry
-          # the public CMakeLists omits mbts.c (TypeScript strip/superset) that mbjs-cli links
-          grep -q '^    mbts.c' CMakeLists.txt || { awk '{print} /^    libunicode.c$/{print "    mbts.c"}' CMakeLists.txt > CMakeLists.mochi && mv CMakeLists.mochi CMakeLists.txt; }
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc" -DCMAKE_C_FLAGS="-D_S_IFREG=S_IFREG -D_S_IFDIR=S_IFDIR -D_S_IFMT=S_IFMT" .
-          cmake --build build --target mbjs_exe -j"$(nproc)" -- -k
-          cmake --build build --target mbjsc -j"$(nproc)" -- -k
-          cd /w/cmochicode
-          make cmochi.exe CFLAGS="-std=c99 -O2 -I ccompiler -I runtime -static"
-          mkdir -p /w/out
-          install -m 0755 /w/libmochiberry/build/mbjs /w/out/mbjs
-          install -m 0755 /w/libmochiberry/build/mbjsc /w/out/mbjsc
-          install -m 0755 /w/cmochicode/cmochi.exe /w/out/cmochi
-          strip /w/out/mbjsc /w/out/cmochi
-          { echo "libmochiberry $(git -C /w/libmochiberry rev-parse --short HEAD)";
-            echo "cmochicode $(git -C /w/cmochicode rev-parse --short HEAD)"; } > /w/out/VERSION
-          file /w/out/*
-          scanelf -n /w/out/mbjs || readelf -d /w/out/mbjs | grep NEEDED
-          /w/out/mbjs -e 'console.log("mbjs ok", 6 * 7)'
+          sh ide/mochiberry/build.sh libmochiberry cmochicode out
+          sh ide/mochiberry/install-node-layer.sh out
+          file out/usr/bin/mbjs
+          # npm only downloads the packages; rsbuild then runs on MochiBerry's `node`
+          sh ide/tests/rsbuild-mochiberry/run.sh out
           SH
-          if ! docker run --rm -v "$PWD:/w" alpine:3.22 sh /w/build.sh 2>&1 | tee build.log; then
-            msg=$(grep -E 'error:|undefined reference|not found|No such file' build.log | head -15)
-            echo "::error title=MochiBerry build failed::$(printf '%s' "$msg" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+          if ! docker run --rm -v "$PWD:/w" -w /w alpine:3.22 sh ci.sh 2>&1 | tee build.log; then
+            msg=$(grep -E '\[!\]|error:|undefined reference|not found|No such file' build.log | head -15)
+            echo "::error title=MochiBerry ${{ matrix.target }} failed::$(printf '%s' "$msg" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
             exit 1
           fi
-          ls -la out
+      - name: Build (host toolchain)
+        if: ${{ !matrix.alpine && !matrix.msys }}
+        shell: bash
+        run: |
+          sh ide/mochiberry/build.sh libmochiberry cmochicode out
+          sh ide/mochiberry/install-node-layer.sh out
+      - name: Build (MSYS2 MinGW-w64)
+        if: ${{ matrix.msys }}
+        shell: msys2 {0}
+        run: |
+          sh ide/mochiberry/build.sh libmochiberry cmochicode out
+          sh ide/mochiberry/install-node-layer.sh out
+      - name: rsbuild end to end on MochiBerry's node
+        if: ${{ matrix.e2e && !matrix.alpine }}
+        shell: bash
+        run: sh ide/tests/rsbuild-mochiberry/run.sh out
+      # tar keeps the symlinks (usr/lib64) and exec bits that upload-artifact would drop
+      - name: Pack
+        shell: bash
+        run: |
+          tar czf mochiberry-${{ matrix.target }}.tar.gz -C out usr
+          ls -la mochiberry-${{ matrix.target }}.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: mochiberry-linux-aarch64
-          path: out/
+          name: mochiberry-${{ matrix.target }}
+          path: mochiberry-${{ matrix.target }}.tar.gz
 
   android:
     name: Android APK (Alpine + proot)
@@ -181,19 +220,23 @@ jobs:
         with:
           path: ~/.cache/mochi-alpine
           key: alpine-aarch64-${{ hashFiles('kmp/mini-linux/build-rootfs.mjs') }}
+      # Only the linux-aarch64-musl leg matters here: another leg failing does not hold back the APK.
       - uses: actions/download-artifact@v4
-        if: ${{ needs.mochiberry.result == 'success' }}
+        continue-on-error: true
         with:
-          name: mochiberry-linux-aarch64
-          path: ~/mochiberry-bin
+          name: mochiberry-linux-aarch64-musl
+          path: ~/mochiberry-dl
       - name: Embed the Alpine minirootfs + MochiBerry (verified) -> libmochirootfs.so
         shell: bash
         run: |
           extra=()
-          if [ -d ~/mochiberry-bin ]; then
+          if [ -f ~/mochiberry-dl/mochiberry-linux-aarch64-musl.tar.gz ]; then
+            mkdir -p ~/mochiberry-bin
+            tar xzf ~/mochiberry-dl/mochiberry-linux-aarch64-musl.tar.gz -C ~/mochiberry-bin
+            # engine + Node layer: /usr/bin/{mbjs,mbjsc,cmochi,node}, /usr/lib/mochiberry/{node,napi,mochinode_net}
             extra=(--mochiberry ~/mochiberry-bin)
           else
-            echo "::warning title=MochiBerry not bundled::the MochiBerry job did not produce binaries; this APK ships without mbjs/mbjsc/cmochi"
+            echo "::warning title=MochiBerry not bundled::the linux-aarch64-musl MochiBerry build did not finish; this APK ships without mbjs/node"
           fi
           node kmp/mini-linux/build-rootfs.mjs --arch aarch64 --minimal --cache ~/.cache/mochi-alpine "${extra[@]}"
       # Same debug signing key on every run, so a new APK installs over the previous one
@@ -233,3 +276,27 @@ jobs:
         with:
           name: mochi-ide-android-debug
           path: kmp/androidApp/build/outputs/apk/debug/*.apk
+
+  # Tags (v*): every MochiBerry prefix (engine + Node layer) as a release asset.
+  release:
+    name: Release MochiBerry builds
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    needs: mochiberry
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mochiberry-*
+          merge-multiple: true
+          path: dist
+      - name: Upload to the tag's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la dist
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS -R "$GITHUB_REPOSITORY" --clobber

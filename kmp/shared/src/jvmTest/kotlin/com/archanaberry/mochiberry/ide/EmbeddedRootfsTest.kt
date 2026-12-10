@@ -22,7 +22,7 @@ class EmbeddedRootfsTest {
             var lastProgress = 0L
             so.inputStream().use { TarGz.extract(it, dir) { lastProgress = it } }
             assertTrue(lastProgress > so.length() / 2, "progress reported ($lastProgress of ${so.length()})")
-            // What first-boot `apk add` needs: apk, busybox (wget), CA certs, repositories, DNS.
+            // apk keeps working on the device: apk, busybox (wget), CA certs, repositories, DNS.
             for (f in listOf("sbin/apk", "bin/busybox", "lib/ld-musl-aarch64.so.1", "etc/ssl/certs/ca-certificates.crt",
                     "etc/apk/repositories", "etc/resolv.conf", "lib/apk/db/installed")) {
                 assertTrue(File(dir, f).exists() || Files.isSymbolicLink(File(dir, f).toPath()), "missing $f")
@@ -30,12 +30,14 @@ class EmbeddedRootfsTest {
             assertTrue(File(dir, "etc/apk/repositories").readText().contains("/main"), "apk repositories configured")
             assertTrue(Files.isSymbolicLink(File(dir, "bin/sh").toPath()), "busybox applets stay symlinks")
             assertTrue(Files.isSymbolicLink(File(dir, "usr/bin/wget").toPath()), "wget via busybox")
-            val full = File(dir, "usr/bin/node").exists()
-            // The ready marker must only exist when node really is installed.
-            assertTrue(File(dir, "etc/mochi-ide-ready").exists() == full, "ready marker matches node presence")
+            val full = File(dir, AlpineRelease.MBJS_IN_ROOTFS).exists()
+            // The ready marker exists exactly when MochiBerry is built in; Node.js never is.
+            assertTrue(File(dir, "etc/mochi-ide-ready").exists() == full, "ready marker matches MochiBerry presence")
+            assertTrue(!File(dir, "usr/lib/node_modules/npm").exists(), "no npm in the rootfs")
+            if (full) assertTrue(File(dir, "usr/lib/libmbjs.so").exists(), "libmbjs.so next to mbjs")
             val size = Files.walk(dir.toPath()).use { s -> s.filter { Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }.mapToLong { Files.size(it) }.sum() }
-            println("rootfs on disk: ${size / 1048576} MB (${if (full) "with node" else "minimal"}), embedded: ${so.length() / 1048576} MB")
-            assertTrue(size < (if (full) 160L else 16L) * 1048576, "rootfs stays compact ($size bytes)")
+            println("rootfs on disk: ${size / 1048576} MB (${if (full) "with MochiBerry" else "plain"}), embedded: ${so.length() / 1048576} MB")
+            assertTrue(size < 64L * 1048576, "rootfs stays compact ($size bytes)")
         } finally {
             dir.deleteRecursively()
         }

@@ -7,12 +7,15 @@
  */
 import * as std from "mbjs:std";
 import * as os from "mbjs:os";
-import { exec } from "E:/bcf/sevm/node_modules/mochinode/index.js";
+import { exec } from "../../vendor/sevm/node_modules/mochinode/index.js";
 import { resolveMbjsPath } from "./mochiberryService.js";
+import { IDE_ROOT, WORKSPACE_ROOT, IS_WINDOWS, NATIVE_EXT, envVar as pathEnv } from "./paths.js";
 
-const NATIVE_DIR = "E:/mochiide/ide/src/native";
+const NATIVE_DIR = `${IDE_ROOT}/src/native`;
 const SRC_PATH = `${NATIVE_DIR}/mochiproc.c`;
-const DLL_PATH = `${NATIVE_DIR}/mochiproc.dll`;
+/* Windows compiles mochiproc.c on first use; POSIX hosts ship a prebuilt mochiproc.so/.dylib
+ * (from native/posix/mochiproc_posix.c), or point MOCHIPROC_PATH at one. */
+const DLL_PATH = pathEnv("MOCHIPROC_PATH", `${NATIVE_DIR}/mochiproc${NATIVE_EXT}`);
 
 const GCC_CANDIDATES = [
   "C:/Users/Administrator/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.MCF.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin/gcc.exe",
@@ -48,6 +51,10 @@ function findGcc() {
 }
 
 function compileNativeProcIfNeeded() {
+  if (!IS_WINDOWS) {
+    if (!statInfo(DLL_PATH)) throw new Error(`Missing ${DLL_PATH} (build native/posix/mochiproc_posix.c)`);
+    return;
+  }
   const srcStat = statInfo(SRC_PATH);
   if (!srcStat) throw new Error(`Missing native source file: ${SRC_PATH}`);
   const dllStat = statInfo(DLL_PATH);
@@ -58,7 +65,7 @@ function compileNativeProcIfNeeded() {
     const gcc = findGcc();
     const gccDir = gcc.includes("/") ? gcc.slice(0, gcc.lastIndexOf("/")).replace(/\//g, "\\") : "";
     const pathPrefix = gccDir ? `set "PATH=${gccDir};%PATH%" && ` : "";
-    const cmd = `${pathPrefix}cd /d "E:/mochiide/ide" && "${gcc}" -shared -O2 -o "${DLL_PATH}" "${SRC_PATH}" -I"E:/bcf/mochiberry" -I"E:/bcf/sevm/native"`;
+    const cmd = `${pathPrefix}cd /d "${IDE_ROOT}" && "${gcc}" -shared -O2 -o "${DLL_PATH}" "${SRC_PATH}" -I"E:/bcf/mochiberry" -I"E:/bcf/sevm/native"`;
     const res = exec(cmd, { mergeStderr: true });
     if (!res.ok) {
       throw new Error(`Failed to compile mochiproc.dll (${gcc}): ${res.stdout || `exit ${res.code}`}`);
@@ -83,13 +90,14 @@ export async function execBounded(command, { cwd = "", timeoutMs = 60000, maxByt
   if (!nativeProc || typeof nativeProc.closeStdin !== "function") {
     return null; // caller falls back to the legacy path
   }
-  const comspec = toNativePath(envVar("COMSPEC") || "C:/Windows/System32/cmd.exe");
+  const comspec = IS_WINDOWS ? toNativePath(envVar("COMSPEC") || "C:/Windows/System32/cmd.exe") : "";
   const useCwd = toNativePath(resolveValidCwd(cwd, DEFAULT_REPL_CWD));
   const startedAt = Date.now();
   let id;
   try {
     // /d: skip AutoRun; /s + outer quotes: the command line is passed through verbatim.
-    id = nativeProc.spawn(`"${comspec}" /d /s /c "${command}"`, useCwd, 200, 50, 1);
+    // POSIX mochiproc runs the line through /bin/sh -c itself.
+    id = nativeProc.spawn(IS_WINDOWS ? `"${comspec}" /d /s /c "${command}"` : String(command), useCwd, 200, 50, 1);
   } catch (err) {
     return { ok: false, exitCode: 1, output: String(err && err.message ? err.message : err), durationMs: 0 };
   }
@@ -127,7 +135,7 @@ export async function execBounded(command, { cwd = "", timeoutMs = 60000, maxByt
   if (timedOut) {
     const pid = nativeProc.pid(id);
     try {
-      if (pid) exec(`taskkill /F /T /PID ${pid}`, { mergeStderr: true });
+      if (pid) exec(IS_WINDOWS ? `taskkill /F /T /PID ${pid}` : `pkill -9 -P ${Number(pid)}; kill -9 ${Number(pid)}`, { mergeStderr: true });
     } catch {
       /* best effort */
     }
@@ -153,7 +161,7 @@ export async function initMbjsReplService() {
     compileNativeProcIfNeeded();
     nativeProc = await import(DLL_PATH);
     initError = "";
-    console.log(`[mbbide] mochiproc.dll loaded (ConPTY backend: ${conptyBackendName()})`);
+    console.log(IS_WINDOWS ? `[mbbide] mochiproc.dll loaded (ConPTY backend: ${conptyBackendName()})` : `[mbbide] ${DLL_PATH} loaded (forkpty)`);
     return { ok: true };
   } catch (err) {
     initError = err instanceof Error ? err.message : String(err);
@@ -214,7 +222,7 @@ function buildStartupDirectives(options) {
   return cmds;
 }
 
-export const DEFAULT_REPL_CWD = "E:/mochiide/ide";
+export const DEFAULT_REPL_CWD = `${IDE_ROOT}`;
 
 function isDirStat(p) {
   const st = statInfo(p);
@@ -223,7 +231,7 @@ function isDirStat(p) {
 
 function whereExe(name) {
   try {
-    const res = exec(`where ${name}`, { mergeStderr: true });
+    const res = exec(IS_WINDOWS ? `where ${name}` : `command -v ${name}`, { mergeStderr: true });
     if (!res.ok) return "";
     const first = String(res.stdout || "")
       .split(/\r?\n/)
@@ -419,7 +427,7 @@ function toNativePath(p) {
 }
 
 function resolveValidCwd(requestedCwd, fallbackCwd) {
-  const candidates = [requestedCwd, fallbackCwd, DEFAULT_REPL_CWD, "E:/mochiide"];
+  const candidates = [requestedCwd, fallbackCwd, DEFAULT_REPL_CWD, WORKSPACE_ROOT];
   for (const c of candidates) {
     if (!c) continue;
     const clean = String(c).replace(/\\/g, "/");

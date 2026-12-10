@@ -10,6 +10,7 @@ import * as std from "mbjs:std";
 import * as os from "mbjs:os";
 import { createNodeBuiltinMap, createPathModule } from "../ext_host/mochi_modules/node-compat/index.js";
 import { createVscodeApiShim } from "../ext_host/mochi_modules/vscode/index.js";
+import { WORKSPACE_ROOT } from "./paths.js";
 
 const activeHosts = new Map();
 
@@ -74,7 +75,7 @@ function resolvePackageDir(pkgDir) {
   return resolveFileInPackage(`${pkgDir}/index`);
 }
 
-export async function activateExtension(extRecord, workspaceRoot = "E:/mochiide") {
+export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROOT) {
   const extId = extRecord.id;
   if (!extRecord.compatible) {
     throw new Error(extRecord.native?.reason || "Incompatible native architecture.");

@@ -91,7 +91,7 @@ window.__MBB.define("components/modals/HvmBuildModal", (require, _exports, modul
           </div>
           <div class="meta-kv-row">
             <span>mbjs</span>
-            <strong>{{ status && status.mbjs && !status.mbjs.runnable ? 'cannot run Rspack (native N-API addon)' : '—' }}</strong>
+            <strong :title="status && status.mbjs ? status.mbjs.reason : ''">{{ !status || !status.mbjs ? '—' : status.mbjs.runnable ? 'runs Rspack (MochiBerry node layer)' : 'cannot run Rspack: ' + status.mbjs.reason }}</strong>
           </div>
           <div class="meta-kv-row">
             <span>Node</span>

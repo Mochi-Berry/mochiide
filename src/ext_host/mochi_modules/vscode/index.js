@@ -4,13 +4,14 @@
  * and captures runtime outputs/commands so IDE UI can invoke and inspect live extensions.
  */
 import { createEventsModule } from "../node-compat/index.js";
+import { WORKSPACE_ROOT } from "../../../server/paths.js";
 
 const { EventEmitter: NodeEmitter } = createEventsModule();
 
 export function createVscodeApiShim({
   extensionId = "unknown.extension",
   extensionPath = "",
-  workspaceRoot = "E:/mochiide"
+  workspaceRoot = WORKSPACE_ROOT
 } = {}) {
   const registeredCommands = new Map();
   const outputLogs = [];
