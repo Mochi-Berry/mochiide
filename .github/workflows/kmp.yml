@@ -270,17 +270,42 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! ./gradlew --no-configuration-cache --stacktrace -Pmochi.android=true :androidApp:assembleDebug 2>&1 | tee gradle-android.log; then
+          # every CI build is its own version: 0.0.2_alpha-ci<run> (versionCode = run number), so
+          # the installed APK can be told apart from older ones and always updates over them
+          base=$(sed -n 's/^mochi.version=//p' gradle.properties | tr -d '\r')
+          VER="$base-ci${{ github.run_number }}"
+          echo "MOCHI_APK_VERSION=$VER" >> "$GITHUB_ENV"
+          if ! ./gradlew --no-configuration-cache --stacktrace -Pmochi.android=true \
+               -Pmochi.version="$VER" -Pmochi.versionCode=${{ github.run_number }} \
+               :androidApp:assembleDebug 2>&1 | tee gradle-android.log; then
             # Surface the Gradle failure as a public annotation (job logs need admin rights).
             msg=$(awk '/What went wrong:/{f=1} f{print} /Try:/{exit}' gradle-android.log | head -40)
             [ -n "$msg" ] || msg=$(grep -E '^e: |error:' gradle-android.log | head -20)
             echo "::error title=Android build failed::$(printf '%s' "$msg" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
             exit 1
           fi
+      - name: Verify the APK carries MochiBerry (offline Linux image)
+        shell: bash
+        run: |
+          set -o pipefail
+          apk=$(ls kmp/androidApp/build/outputs/apk/debug/*.apk | head -1)
+          unzip -p "$apk" lib/arm64-v8a/libmochirootfs.so | tar tzf - > rootfs-files.txt
+          for f in usr/bin/mbjs usr/bin/node usr/lib/libmbjs.so usr/lib/mochiberry/node/_run.js \
+                   usr/lib/mochiberry/napi/lib/mochinapi_aarch64.so etc/mochi-ide-ready; do
+            grep -qx "$f" rootfs-files.txt || grep -qx "./$f" rootfs-files.txt \
+              || { echo "::error title=APK without MochiBerry::$f is not in the APK's Linux image"; exit 1; }
+          done
+          ! grep -q -E '(^|/)usr/bin/nodejs$|(^|/)usr/lib/node_modules/npm/' rootfs-files.txt \
+            || { echo "::error title=Node.js in the APK::the Linux image must not contain Node.js"; exit 1; }
+          unzip -l "$apk" | grep -q "assets/mochi-ide.zip" || { echo "::error::assets/mochi-ide.zip missing"; exit 1; }
+          mkdir -p apk-out
+          cp "$apk" "apk-out/mochi-ide-$MOCHI_APK_VERSION-${GITHUB_SHA::7}.apk"
+          echo "APK $MOCHI_APK_VERSION: Linux image $(wc -l < rootfs-files.txt) files, MochiBerry + node layer, no Node.js"
+          echo "::notice title=APK $MOCHI_APK_VERSION::install mochi-ide-$MOCHI_APK_VERSION-${GITHUB_SHA::7}.apk; the boot screen shows $MOCHI_APK_VERSION"
       - uses: actions/upload-artifact@v4
         with:
-          name: mochi-ide-android-debug
-          path: kmp/androidApp/build/outputs/apk/debug/*.apk
+          name: mochi-ide-android-${{ env.MOCHI_APK_VERSION }}-${{ github.sha }}
+          path: apk-out/*.apk
 
   # Tags (v*): every MochiBerry prefix (engine + Node layer) as a release asset.
   release:

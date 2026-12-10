@@ -2,7 +2,6 @@ package com.archanaberry.mochiberry.ide.android
 
 import android.content.Context
 import android.system.Os
-import com.archanaberry.mochiberry.ide.AlpineInstaller
 import com.archanaberry.mochiberry.ide.AlpineRelease
 import com.archanaberry.mochiberry.ide.CpuArch
 import com.archanaberry.mochiberry.ide.MochiIde
@@ -18,9 +17,10 @@ import java.util.zip.ZipInputStream
  * (Android only allows exec from nativeLibraryDir, and those files are extracted at install time):
  *   libproot.so / libproot-loader.so / libtalloc.so   proot (Termux build)
  *   libmochirootfs.so                                 Alpine rootfs tar.gz with MochiBerry built in
- *                                                     (/usr/bin/mbjs, mbjsc, cmochi, libmbjs.so) plus
- *                                                     bash, git and curl. There is no Node.js.
- * First launch unpacks the rootfs (no network). Layout:
+ *                                                     (/usr/bin/mbjs, mbjsc, cmochi, libmbjs.so, and
+ *                                                     /usr/bin/node = MochiBerry's Node layer in
+ *                                                     /usr/lib/mochiberry). There is no Node.js.
+ * 100% offline: first launch unpacks the rootfs, nothing is ever downloaded. Layout:
  *   files/alpine          rootfs            files/projects -> /root/projects
  *   files/lib             libtalloc.so.2    rootfs/opt/mochi-ide  the IDE (web UI + mbjs backend)
  */
@@ -43,6 +43,27 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
     private val nativeDir = File(context.applicationInfo.nativeLibraryDir)
     private val embeddedRootfs = File(nativeDir, "libmochirootfs.so")
     private val rootfsStamp = File(files, "alpine.stamp")
+
+    private val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+    /** e.g. "0.0.2_alpha-ci57 (57)": tells one CI build of the APK from another. */
+    @Suppress("DEPRECATION")
+    val buildLabel: String = "${packageInfo.versionName} (${packageInfo.versionCode})"
+    private val apkUpdateTime: Long = packageInfo.lastUpdateTime
+
+    private fun unpackEmbeddedRootfs(stamp: String, progress: (Progress) -> Unit) {
+        progress(Progress("Unpacking Linux", 0f))
+        val staging = File(files, "alpine.partial")
+        staging.deleteRecursively()
+        staging.mkdirs()
+        val total = embeddedRootfs.length().toFloat()
+        embeddedRootfs.inputStream().use { input ->
+            TarGz.extract(input, staging) { done -> progress(Progress("Unpacking Linux", (done / total).coerceIn(0f, 1f))) }
+        }
+        rootfs.deleteRecursively()
+        if (!staging.renameTo(rootfs)) throw IOException("Could not move the rootfs into place")
+        rootfsStamp.writeText(stamp)
+        log("Alpine rootfs unpacked from the APK ($buildLabel, ${embeddedRootfs.length()} bytes)")
+    }
 
     val layout: ProotLayout
         get() = ProotLayout(
@@ -69,37 +90,33 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
         tmp.mkdirs(); projects.mkdirs(); libDir.mkdirs()
         linkProotLibs()
 
-        if (embeddedRootfs.isFile) {
-            // Re-extract only when the embedded image changed (app update).
-            val stamp = "${embeddedRootfs.length()}:${embeddedRootfs.lastModified()}:${MochiIde.version}"
-            if (!rootfs.isDirectory || !rootfsStamp.exists() || rootfsStamp.readText() != stamp) {
-                progress(Progress("Unpacking Linux", 0f))
-                val staging = File(files, "alpine.partial")
-                staging.deleteRecursively()
-                staging.mkdirs()
-                val total = embeddedRootfs.length().toFloat()
-                embeddedRootfs.inputStream().use { input ->
-                    TarGz.extract(input, staging) { done -> progress(Progress("Unpacking Linux", (done / total).coerceIn(0f, 1f))) }
-                }
-                rootfs.deleteRecursively()
-                if (!staging.renameTo(rootfs)) throw IOException("Could not move the rootfs into place")
-                rootfsStamp.writeText(stamp)
-                log("Alpine rootfs unpacked from the APK")
-            }
-        } else {
-            // Fallback for builds without the embedded image: download the minirootfs.
-            progress(Progress("Downloading Linux", 0f))
-            AlpineInstaller(rootfs, File(context.cacheDir, "alpine-dl"), log = log).install(arch) { done, total ->
-                if (total > 0) progress(Progress("Downloading Linux", done.toFloat() / total))
-            }
+        // 100% offline: the Linux image (Alpine + MochiBerry, no Node.js) ships inside the APK.
+        // Nothing is downloaded, on first launch or ever.
+        if (!embeddedRootfs.isFile) {
+            throw IOException("This APK ($buildLabel) has no embedded Linux image (libmochirootfs.so); install an APK built by the CI workflow.")
         }
-        // MochiBerry is part of the embedded rootfs: nothing to download or install on first launch.
-        if (!File(rootfs, AlpineRelease.MBJS_IN_ROOTFS).exists()) {
+        // Re-extract when the APK changed. Native libraries keep a fixed 1981 mtime inside the APK
+        // and the version name rarely changes, so the stamp uses the install's update time too.
+        val stamp = "${embeddedRootfs.length()}:$apkUpdateTime:$buildLabel"
+        var unpacked = false
+        if (!rootfs.isDirectory || !rootfsStamp.exists() || rootfsStamp.readText() != stamp) {
+            unpackEmbeddedRootfs(stamp, progress)
+            unpacked = true
+        }
+        val mbjs = File(rootfs, AlpineRelease.MBJS_IN_ROOTFS)
+        if (!mbjs.exists() && !unpacked) {
+            // a rootfs left over from an older APK: unpack this APK's image once more
+            log("mbjs missing from the unpacked rootfs; unpacking the APK's image again")
+            unpackEmbeddedRootfs(stamp, progress)
+        }
+        if (!mbjs.exists()) {
             throw IOException(
                 "MochiBerry (mbjs) is missing from this APK's Linux image, so the IDE server cannot start. " +
-                    "Rebuild the APK with the CI workflow (the MochiBerry job must succeed)."
+                    "This APK ($buildLabel, image ${embeddedRootfs.length()} bytes) was built without MochiBerry: " +
+                    "install an APK whose CI run passed the \"MochiBerry linux-aarch64-musl\" job."
             )
         }
+        log("MochiBerry: /${AlpineRelease.MBJS_IN_ROOTFS}" + (if (File(rootfs, "usr/bin/node").exists()) ", node = MochiBerry node layer" else ""))
         progress(Progress("Installing Mochi IDE"))
         installIdeBundle()
     }
