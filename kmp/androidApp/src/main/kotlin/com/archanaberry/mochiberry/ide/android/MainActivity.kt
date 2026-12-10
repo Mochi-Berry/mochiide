@@ -2,7 +2,9 @@ package com.archanaberry.mochiberry.ide.android
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -14,6 +16,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -24,13 +27,6 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import com.archanaberry.mochiberry.ide.MochiIde
-import com.archanaberry.mochiberry.ide.TerminalPlan
-import com.archanaberry.mochiberry.ide.detectHost
-import com.archanaberry.mochiberry.ide.planTerminal
-import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import kotlin.concurrent.thread
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -54,11 +50,8 @@ class MainActivity : Activity() {
     private lateinit var bar: ProgressBar
     private lateinit var errorBox: LinearLayout
     private lateinit var errorText: TextView
-    private var server: Process? = null
     private var fullscreen = false
     private var webShown = false
-    private val logLines = ArrayDeque<String>()
-    private val bootLog by lazy { File(filesDir, "boot.log") }
     private var insetsCss = Insets(0, 0, 0, 0)
     /** true = black status/nav icons (light page); false = white icons for a dark theme. */
     private var lightBars = true
@@ -74,7 +67,10 @@ class MainActivity : Activity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true // chats, layout and terminal sessions live in storage
             settings.mediaPlaybackRequiresUserGesture = false
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean =
+                    openFileChooser(callback, params)
+            }
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String) {
                     pushInsetsToPage()
@@ -104,7 +100,8 @@ class MainActivity : Activity() {
         // memanggilnya sebelum itu memicu NullPointerException pada DecorView.getWindowInsetsController().
         setupEdgeToEdge()
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
-        boot()
+        IdeService.createChannel(this) // before the first notification; Android 13 asks for it here
+        startWhenReady()
     }
 
     /* ---------------- window: transparent bars, dark icons, edge-to-edge ---------------- */
@@ -268,7 +265,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 errorBox.visibility = View.GONE
                 bar.visibility = View.VISIBLE
-                boot()
+                IdeService.start(this@MainActivity, IdeService.ACTION_RETRY)
             }
         }
         errorBox = LinearLayout(this).apply {
@@ -301,24 +298,37 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun log(line: String) {
-        synchronized(logLines) {
-            logLines.addLast(line)
-            while (logLines.size > 400) logLines.removeFirst()
+    /** Renders the background service's boot state (IdeService owns the server process). */
+    private val onServiceState: (IdeService.State) -> Unit = { s ->
+        when {
+            s.error != null -> {
+                if (webShown) {
+                    // the server went away under a loaded page: show the splash again
+                    webShown = false
+                    web.alpha = 0f
+                    splash.alpha = 1f
+                    splash.visibility = View.VISIBLE
+                }
+                stage.text = "Couldn't start: ${s.error}"
+                bar.visibility = View.GONE
+                errorText.text = s.logTail
+                errorBox.visibility = View.VISIBLE
+            }
+            s.url != null -> {
+                if (loadedUrl != s.url) {
+                    loadedUrl = s.url
+                    setStage(s.stage)
+                    web.loadUrl(s.url)
+                }
+            }
+            else -> {
+                errorBox.visibility = View.GONE
+                bar.visibility = View.VISIBLE
+                setStage(s.stage, s.fraction)
+            }
         }
-        runCatching { bootLog.appendText(line + "\n") }
     }
-
-    private fun fail(t: Throwable) {
-        log("✗ ${t.message ?: t}")
-        val tail = synchronized(logLines) { logLines.takeLast(60).joinToString("\n") }
-        runOnUiThread {
-            stage.text = "Couldn't start: ${t.message ?: t.javaClass.simpleName}"
-            bar.visibility = View.GONE
-            errorText.text = tail + "\n\n(full log: ${bootLog.absolutePath})"
-            errorBox.visibility = View.VISIBLE
-        }
-    }
+    private var loadedUrl: String? = null
 
     private fun revealWeb() {
         webShown = true
@@ -328,41 +338,87 @@ class MainActivity : Activity() {
 
     /* ---------------- boot ---------------- */
 
-    private fun boot() = thread(name = "mochi-boot") {
-        runCatching { bootLog.writeText("${MochiIde.NAME} v${MochiIde.version} boot\n") }
-        try {
-            val host = detectHost()
-            val plan = planTerminal(host)
-            log("Terminal: ${plan.summary}")
-            if (plan !is TerminalPlan.ProotAlpine) throw IllegalStateException("This device's CPU is not supported (${host.arch}).")
-            val alpine = AlpineHost(this, ::log)
-            alpine.prepare(plan.arch) { p -> setStage(p.stage + if (p.fraction >= 0) " ${(p.fraction * 100).roundToInt()}%" else "…", p.fraction) }
-            val url = "http://127.0.0.1:${MochiIde.NODE_PORT}"
-            if (!ping("$url/api/version")) {
-                setStage("Starting the IDE server…")
-                val p = alpine.startIdeServer()
-                server = p
-                thread(name = "mochi-server-log") { p.inputStream.bufferedReader().forEachLine { log(it) } }
-                val deadline = System.currentTimeMillis() + 90_000
-                while (!ping("$url/api/version")) {
-                    if (!p.isAlive) throw IllegalStateException("The IDE server exited (code ${p.exitValue()}).")
-                    if (System.currentTimeMillis() > deadline) throw IllegalStateException("The IDE server did not start within 90 s.")
-                    Thread.sleep(300)
-                }
-            }
-            setStage("Opening the workbench…")
-            runOnUiThread { web.loadUrl(url) }
-        } catch (t: Throwable) {
-            fail(t)
+    /**
+     * Permissions first (All files access, battery exemption), then the background service.
+     * The storage binds of the Alpine rootfs are decided when the service boots, so it starts only
+     * after the user came back from the permission screens.
+     */
+    private var waitingForPermission = false
+    private var pausedSinceAsk = false
+
+    private fun startWhenReady() {
+        if (Permissions.requestIfNeeded(this, askStorage = !storageAsked)) {
+            storageAsked = true
+            waitingForPermission = true
+            pausedSinceAsk = false
+            return
+        }
+        waitingForPermission = false
+        IdeService.start(this)
+    }
+    private var storageAsked = false
+
+    override fun onPause() {
+        super.onPause()
+        if (waitingForPermission) pausedSinceAsk = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (waitingForPermission && pausedSinceAsk) startWhenReady()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        IdeService.observe(onServiceState)
+    }
+
+    override fun onStop() {
+        IdeService.unobserve(onServiceState)
+        super.onStop()
+    }
+
+    /* ---------------- <input type="file"> -> system file picker ---------------- */
+
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+
+    private fun openFileChooser(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
+        fileCallback?.onReceiveValue(null)
+        fileCallback = callback
+        val get = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            val types = params.acceptTypes.filter { it.isNotBlank() }
+            type = if (types.size == 1 && types[0].contains("/")) types[0] else "*/*"
+            if (types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types.filter { it.contains("/") }.toTypedArray())
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
+        }
+        // A chooser lists Files (DocumentsUI) and every installed file manager.
+        val chooser = Intent.createChooser(get, params.title ?: "Choose a file")
+        return try {
+            startActivityForResult(chooser, REQUEST_FILE)
+            true
+        } catch (_: Exception) {
+            fileCallback = null
+            false
         }
     }
 
-    private fun ping(url: String): Boolean = runCatching {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 800
-        c.readTimeout = 2000
-        try { c.responseCode in 200..299 } finally { c.disconnect() }
-    }.getOrDefault(false)
+    @Deprecated("Activity result handling")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != REQUEST_FILE) return super.onActivityResult(requestCode, resultCode, data)
+        val cb = fileCallback ?: return
+        fileCallback = null
+        if (resultCode != RESULT_OK || data == null) { cb.onReceiveValue(null); return }
+        val uris = mutableListOf<Uri>()
+        data.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris += clip.getItemAt(i).uri }
+        if (uris.isEmpty()) data.data?.let { uris += it }
+        cb.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == Permissions.REQUEST_STORAGE && waitingForPermission) startWhenReady()
+    }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -378,8 +434,10 @@ class MainActivity : Activity() {
         }
     }
 
-    override fun onDestroy() {
-        if (isFinishing) server?.destroy()
-        super.onDestroy()
+    // The server is owned by IdeService and keeps running after the activity is closed;
+    // stop it from the notification's "Stop" action.
+
+    private companion object {
+        const val REQUEST_FILE = 42
     }
 }

@@ -29,7 +29,15 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
     private val files = context.filesDir
     val rootfs = File(files, "alpine")
     private val libDir = File(files, "lib")
-    private val projects = File(files, "projects")
+    /** Shared storage (/storage/emulated/0), readable once "All files access" is granted. */
+    private val sdcard: File? = Permissions.sharedStorageRoot().takeIf { Permissions.hasAllFilesAccess(context) }
+    /**
+     * Projects live on shared storage when allowed: /sdcard/mochiide (the IDE's own state in
+     * /sdcard/mochiide/.ide), seen inside Alpine as /mnt/sdcard/mochiide and /root/projects.
+     * Without the permission they stay in app storage (files/projects).
+     */
+    private val projects: File = sdcard?.let { File(it, "mochiide") } ?: File(files, "projects")
+    val projectsInGuest: String = if (sdcard != null) "/mnt/sdcard/mochiide" else "/root/projects"
     private val tmp = File(context.cacheDir, "proot-tmp")
     private val nativeDir = File(context.applicationInfo.nativeLibraryDir)
     private val embeddedRootfs = File(nativeDir, "libmochirootfs.so")
@@ -42,7 +50,15 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
             rootfs = rootfs.absolutePath,
             tmpDir = tmp.absolutePath,
             libDir = libDir.absolutePath,
-            binds = listOf(projects.absolutePath to "/root/projects")
+            binds = buildList {
+                add(projects.absolutePath to "/root/projects")
+                sdcard?.let { sd ->
+                    // the whole shared storage, under every path Android apps and scripts expect
+                    add("/storage" to "/storage")
+                    add(sd.absolutePath to "/sdcard")
+                    add(sd.absolutePath to "/mnt/sdcard")
+                }
+            }
         )
 
     fun prepare(arch: CpuArch, progress: (Progress) -> Unit) {
@@ -149,7 +165,7 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
     fun startIdeServer(port: Int = MochiIde.NODE_PORT): Process = start(
         listOf(
             "/bin/sh", "-c",
-            "export MBBIDE_UI=public HOST=127.0.0.1 PORT=$port MBBIDE_PROJECTS_ROOT=/root/projects; " +
+            "export MBBIDE_UI=public HOST=127.0.0.1 PORT=$port MBBIDE_PROJECTS_ROOT=$projectsInGuest; " +
                 "cd /opt/mochi-ide && exec node server/index.js"
         ),
         workdir = "/opt/mochi-ide"
