@@ -214,9 +214,21 @@ Object.assign(proc, {
             exiting = true;
             try { proc.emit("exit", c); } catch (e) { std.err.puts(String(e && e.stack || e) + "\n"); }
         }
+        proc._napiTeardown();
         std.out.flush();
         std.err.flush();
         std.exit(c);
+    },
+    // Node-API environment teardown before exit (env cleanup hooks, threadsafe functions).
+    // Returns true when a native addon was loaded in this process.
+    _napiTeardown() {
+        const n = globalThis.__mochiNapi;
+        if (!n || typeof n.hasAddons !== "function" || !n.hasAddons()) return false;
+        try {
+            const hooks = n.shutdown();
+            if (std.getenv("MOCHI_NODE_DEBUG")) std.err.puts(`[node] napi shutdown: ${hooks} cleanup hook(s)\n`);
+        } catch (e) { std.err.puts(`napi shutdown: ${(e && e.stack) || e}\n`); }
+        return true;
     },
     reallyExit(code) { std.exit(code | 0); },
     abort() { std.exit(134); },

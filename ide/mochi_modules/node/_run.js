@@ -169,7 +169,11 @@ loop.onIdle(() => {
         const c = process.exitCode === undefined ? 0 : Number(process.exitCode) | 0;
         process._exiting = true;
         try { process.emit("exit", c); } catch (e) { std.err.puts(String((e && e.stack) || e) + "\n"); }
-        if (c !== 0) { std.out.flush(); std.err.flush(); std.exit(c); }
+        // A native addon (rspack, ...) may keep threads and native state that the engine cannot
+        // see: tear the Node-API env down like Node does and leave without freeing the runtime
+        // under it (freeing it while addon threads still run crashed on glibc).
+        const addons = process._napiTeardown();
+        if (c !== 0 || addons) { std.out.flush(); std.err.flush(); std.exit(c); }
     });
 });
 }

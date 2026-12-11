@@ -17,8 +17,8 @@
 # Adds to <out>/usr:
 #   bin/node                         mbjs -m lib/mochiberry/node/_run.js "$@" (node.cmd on Windows)
 #   lib/mochiberry/node/             builtins + _run.js (node CLI) + _globals.js
-#   lib/mochiberry/napi/             index.js + lib/mochinapi_<arch>.so|dylib (POSIX)
-#   lib/mochiberry/mochinode_net/    lib/mochinode_net_<arch>.so|dylib|dll
+#   lib/mochiberry/napi/             index.js + lib/mochinapi_<arch>.so (POSIX, macOS too)
+#   lib/mochiberry/mochinode_net/    lib/mochinode_net_<arch>.so|dll
 #   lib/mochiberry/mochiproc.<ext>   terminal (forkpty) for the IDE backend (POSIX)
 # then runs a smoke test through the new `node`.
 set -eu
@@ -41,10 +41,13 @@ else
     *) echo "unsupported host $(uname -s)"; exit 1 ;;
   esac
 fi
+# EXT: native modules the engine import()s. mbjs only treats MBJS_NATIVE_MODULE_SUFFIX as native,
+# which is ".so" on every POSIX system (macOS too), so macOS modules are Mach-O files named .so.
+# LIBEXT: the engine library itself (libmbjs) the modules link against.
 case "$OS" in
-  linux) EXT=so; MODFLAGS="-shared -fPIC" ;;
-  macos) EXT=dylib; MODFLAGS="-dynamiclib -undefined dynamic_lookup" ;;
-  windows) EXT=dll; MODFLAGS="-shared" ;;
+  linux) EXT=so; LIBEXT=so; MODFLAGS="-shared -fPIC" ;;
+  macos) EXT=so; LIBEXT=dylib; MODFLAGS="-dynamiclib -undefined dynamic_lookup" ;;
+  windows) EXT=dll; LIBEXT=dll; MODFLAGS="-shared" ;;
   *) echo "unsupported MOCHI_TARGET_OS $OS"; exit 1 ;;
 esac
 ARCH=$(uname -m)
@@ -74,7 +77,7 @@ else
   echo "[!] mochinode_net failed: net/http will throw ENOSYS"
 fi
 if [ "$OS" != windows ]; then
-  NAPI_LINK=""; [ -f "$P/lib/libmbjs.$EXT" ] && NAPI_LINK="-L$P/lib -lmbjs"
+  NAPI_LINK=""; [ -f "$P/lib/libmbjs.$LIBEXT" ] && NAPI_LINK="-L$P/lib -lmbjs"
   if $CC $MODFLAGS $CF -o "$L/napi/lib/mochinapi_$ARCH.$EXT" \
        "$M/napi/src/mochinapi.c" -I "$M/napi/include" -I "$INC" $NAPI_LINK -ldl -lpthread; then
     echo "[ok] mochinapi_$ARCH.$EXT"

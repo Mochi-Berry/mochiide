@@ -19,7 +19,10 @@ echo "::error title=rsbuild e2e $TARGET failed (exit $status)::$(tail -25 "$LOG"
 
 # exit >= 128: killed by a signal (139 = SIGSEGV). Find what crashed and get a backtrace.
 if [ "$status" -ge 128 ]; then
-  command -v gdb >/dev/null 2>&1 || { sudo apt-get install -y -qq gdb >/dev/null 2>&1 || brew install gdb >/dev/null 2>&1 || true; }
+  # Linux runners: gdb (package lists first); macOS runners: lldb from the Xcode tools
+  if ! command -v gdb >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+    { sudo apt-get update -qq && sudo apt-get install -y -qq gdb; } >/dev/null 2>&1 || true
+  fi
   P="$OUT/usr"
   cd "$T"
   for probe in "-e console.log(1)" \
@@ -31,12 +34,16 @@ if [ "$status" -ge 128 ]; then
     rc=$?
     echo "[probe] node $probe -> exit $rc"
     if [ "$rc" -ge 128 ]; then
-      bt="no gdb"
+      bt="no gdb/lldb"
       if command -v gdb >/dev/null 2>&1; then
         # shellcheck disable=SC2086
         bt=$(MOCHI_NODE_BIN="$P/bin/node" MBJS_NODE_LIB="$P/lib/mochiberry/node" \
           gdb -q -batch -ex run -ex bt -ex 'info sharedlibrary' \
           --args "$P/bin/mbjs" -m "$P/lib/mochiberry/node/_run.js" $probe 2>&1 | grep -E '^#|signal|SIG|mochinapi|libmbjs|rspack' | head -40)
+      elif command -v lldb >/dev/null 2>&1; then
+        # shellcheck disable=SC2086
+        bt=$(MOCHI_NODE_BIN="$P/bin/node" MBJS_NODE_LIB="$P/lib/mochiberry/node" \
+          lldb --batch -o run -k bt -k quit -- "$P/bin/mbjs" -m "$P/lib/mochiberry/node/_run.js" $probe 2>&1 | grep -E 'frame #|stop reason|EXC_|mochinapi|libmbjs|rspack' | head -40)
       fi
       echo "$bt"
       echo "::error title=crash in $TARGET: node $probe (exit $rc)::$(printf '%s\n' "$bt" | esc)"

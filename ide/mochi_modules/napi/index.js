@@ -3,7 +3,7 @@
  *
  * Node addons (*.node, built with node-addon-api / napi-rs, e.g. @rspack/binding) are plain
  * shared objects whose undefined napi_* symbols Node normally provides. Here those symbols
- * come from mochinapi (lib/mochinapi_<arch>.so|dylib), so an addon loads under mbjs with no
+ * come from mochinapi (lib/mochinapi_<arch>.so|dll), so an addon loads under mbjs with no
  * Node.js anywhere:
  *
  *   import { loadAddon, installProcessDlopen } from ".../mochi_modules/napi/index.js";
@@ -32,7 +32,9 @@ const SELF_DIR = (() => {
 })();
 
 const PLATFORM = os.platform;                                  // "linux" | "darwin" | "win32"
-const EXT = PLATFORM === "win32" ? ".dll" : PLATFORM === "darwin" ? ".dylib" : ".so";
+// mbjs import()s native modules by its native suffix: ".dll" on Windows, ".so" on every POSIX
+// system (macOS included: the file is Mach-O, only the name ends in .so)
+const EXT = PLATFORM === "win32" ? ".dll" : ".so";
 
 function hostArch() {
     const env = std.getenv("MOCHI_ARCH");
@@ -80,6 +82,7 @@ async function native() {
             if (!p) throw new Error(`napi: mochinapi_${arch}${EXT} is not built (run mochi_modules/build-native.sh)`);
             const m = await import(p);
             wireLoop(m);
+            loadedNative = m;
             return m;
         })();
     }
@@ -102,6 +105,20 @@ function wireLoop(m) {
 }
 
 const cache = new Map();          // realpath -> exports (Node caches addons per process)
+let loadedNative = null;
+
+/* true once any addon has been loaded into this process */
+export function hasAddons() { return cache.size > 0; }
+
+/*
+ * Tear down the Node-API environment the way Node does before the process exits: env cleanup
+ * hooks (napi-rs stops its tokio runtime there), threadsafe functions closed, instance data and
+ * queued finalizers run. Returns the number of cleanup hooks run; safe to call more than once.
+ */
+export function shutdown() {
+    if (!loadedNative || typeof loadedNative.shutdown !== "function") return 0;
+    return loadedNative.shutdown() | 0;
+}
 
 function realpath(p) {
     const [r, err] = os.realpath(p);
@@ -120,10 +137,17 @@ export async function loadAddon(file) {
 
 /* Synchronous variant for callers that already awaited ready() (require() is sync). */
 let nativeSync = null;
-export async function ready() { nativeSync = await native(); return nativeSync; }
+let readyError = null;
+export async function ready() {
+    try { nativeSync = await native(); readyError = null; } catch (e) { readyError = e; throw e; }
+    return nativeSync;
+}
 
 export function loadAddonSync(file) {
-    if (!nativeSync) throw new Error("napi: call `await napi.ready()` before synchronous addon loads");
+    if (!nativeSync) {
+        if (readyError) throw new Error(`napi: the Node-API layer did not load: ${readyError.message || readyError}`);
+        throw new Error("napi: call `await napi.ready()` before synchronous addon loads");
+    }
     const p = realpath(String(file));
     if (cache.has(p)) return cache.get(p);
     const exports = nativeSync.load(p);

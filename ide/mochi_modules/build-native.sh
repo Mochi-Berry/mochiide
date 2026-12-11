@@ -17,8 +17,10 @@ CC=${CC:-cc}
 ARCH=$(uname -m)
 case "$ARCH" in arm64) ARCH=aarch64 ;; amd64) ARCH=x86_64 ;; esac
 EXT=so
+LIBEXT=so
 SHARED="-shared -fPIC"
-if [ "$(uname -s)" = "Darwin" ]; then EXT=dylib; SHARED="-dynamiclib -undefined dynamic_lookup"; fi
+# EXT stays "so" on macOS: mbjs import()s only files ending in its native suffix (".so" on POSIX)
+if [ "$(uname -s)" = "Darwin" ]; then LIBEXT=dylib; SHARED="-dynamiclib -undefined dynamic_lookup"; fi
 CFLAGS="${CFLAGS:--O2} -std=gnu11 -D_GNU_SOURCE -w"
 M="$IDE/mochi_modules"
 ok=0; fail=0
@@ -43,7 +45,7 @@ build mochiossil "$M/mochiossil/lib/mochiossil_$ARCH.$EXT" \
 if [ -f "$M/napi/src/mochinapi.c" ]; then
   NAPI_LINK=""
   for d in "$MBJS_LIBDIR" /usr/lib "$(dirname "$MBINC")/../lib"; do
-    [ -n "$d" ] && [ -f "$d/libmbjs.$EXT" ] && { NAPI_LINK="-L$d -lmbjs"; break; }
+    [ -n "$d" ] && [ -f "$d/libmbjs.$LIBEXT" ] && { NAPI_LINK="-L$d -lmbjs"; break; }
   done
   build mochinapi "$M/napi/lib/mochinapi_$ARCH.$EXT" \
     "$M/napi/src/mochinapi.c" -I "$M/napi/include" -I "$MBINC" $NAPI_LINK -ldl -lpthread

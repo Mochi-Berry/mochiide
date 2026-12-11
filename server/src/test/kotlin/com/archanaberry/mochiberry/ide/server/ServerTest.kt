@@ -54,8 +54,16 @@ class ServerTest {
             assertEquals(true, start["ok"])
             val id = start["sessionId"] as String
             var out = start["data"].toString()
-            out += t.send(mapOf("sessionId" to id, "data" to "echo mochi-\$((6*7))".let { if (isWin()) "echo mochi-42" else it } + "\r"))["data"]
-            repeat(40) { if ("mochi-42" !in out) out += t.poll(mapOf("sessionId" to id, "waitMs" to 500))["data"] }
+            val cmd = (if (isWin()) "echo mochi-42" else "echo mochi-\$((6*7))") + "\r"
+            out += t.send(mapOf("sessionId" to id, "data" to cmd))["data"]
+            // A shell still starting up can drop typeahead (macOS: the startup "stty" flushes
+            // pending input), so the command is sent again while its output has not appeared.
+            repeat(60) { i ->
+                if ("mochi-42" !in out) {
+                    if (i > 0 && i % 8 == 0) out += t.send(mapOf("sessionId" to id, "data" to cmd))["data"]
+                    out += t.poll(mapOf("sessionId" to id, "waitMs" to 500))["data"]
+                }
+            }
             assertTrue("mochi-42" in out, "shell output (tail): ${out.takeLast(400)}")
             val replay = t.attach(mapOf("sessionId" to id))["data"].toString()
             assertTrue("mochi-42" in replay, "replay after reload")

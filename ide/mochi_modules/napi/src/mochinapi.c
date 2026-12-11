@@ -190,6 +190,7 @@ struct napi_env__ {
     size_t refd_tsfns, pending_deferreds;
     int32_t keepalive_slot;         /* JS (on:boolean) => void, set by the loader; -1 if none */
     int keepalive_on;
+    int shut_down;                  /* shutdown() ran: cleanup hooks done, tsfns closed */
     char *filename;
 };
 
@@ -2263,6 +2264,52 @@ static MBJSValue js_set_keepalive(MBJSContext *ctx, MBJSValueConst this_val, int
     return MBJS_UNDEFINED;
 }
 
+/*
+ * shutdown(): what Node does when an environment goes away, before the process exits.
+ * Env cleanup hooks run newest first (napi-rs stops its tokio runtime there, so its worker
+ * threads are gone before the engine frees the runtime), every live threadsafe function is
+ * closed (threads blocked on a full queue get napi_closing), then the instance-data finalizer
+ * and queued finalizers run. Idempotent; JS calls it from the "exit" path of the Node layer.
+ */
+static MBJSValue js_shutdown(MBJSContext *ctx, MBJSValueConst this_val, int argc, MBJSValueConst *argv)
+{
+    (void)this_val; (void)argc; (void)argv;
+    napi_env env = g_env;
+    if (!env || env->shut_down) return MBJS_UNDEFINED;
+    env->shut_down = 1;
+    int hooks = 0;
+    while (env->cleanup) {
+        CleanupHook *h = env->cleanup;
+        env->cleanup = h->next;
+        size_t mark = env->nh;
+        h->fn(h->arg);
+        close_to(env, mark);
+        free(h);
+        hooks++;
+    }
+    pthread_mutex_lock(&env->q_lock);
+    for (napi_threadsafe_function t = env->tsfns; t; t = t->next_live) {
+        t->closing = 1;
+        t->aborted = 1;
+        pthread_cond_broadcast(&t->space);
+    }
+    pthread_mutex_unlock(&env->q_lock);
+    if (env->instance_finalize) {
+        napi_finalize fin = env->instance_finalize;
+        env->instance_finalize = NULL;
+        size_t mark = env->nh;
+        fin(env, env->instance_data, env->instance_hint);
+        close_to(env, mark);
+    }
+    run_finalizers(env);
+    if (env->has_pending) {          /* an exception from a hook cannot go anywhere now */
+        env->has_pending = 0;
+        MBJS_FreeValue(ctx, env->pending);
+        env->pending = MBJS_UNDEFINED;
+    }
+    return MBJS_NewInt32(ctx, hooks);
+}
+
 static MBJSValue js_stats(MBJSContext *ctx, MBJSValueConst this_val, int argc, MBJSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
@@ -2284,6 +2331,7 @@ static const MBJSCFunctionListEntry napi_funcs[] = {
     MBJS_CFUNC_DEF("wakeFd", 0, js_wake_fd),
     MBJS_CFUNC_DEF("setKeepAlive", 1, js_set_keepalive),
     MBJS_CFUNC_DEF("stats", 0, js_stats),
+    MBJS_CFUNC_DEF("shutdown", 0, js_shutdown),
 };
 
 static int napi_mod_init(MBJSContext *ctx, MBJSModuleDef *m)

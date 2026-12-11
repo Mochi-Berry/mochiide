@@ -67,7 +67,7 @@ const IS_WIN = os.platform === "win32";
 let native = null, nativeErr = null;
 const nativeReady = (async () => {
     const here = decodeURIComponent(String(import.meta.url).replace(/^file:\/\//, "")).replace(/\/[^/]*$/, "");
-    const ext = IS_WIN ? "dll" : os.platform === "darwin" ? "dylib" : "so";
+    const ext = IS_WIN ? "dll" : "so"; // mbjs native suffix: .so on every POSIX system, macOS too
     const archs = ["aarch64", "arm64", "x86_64", "x64", "armv7", "arm", "riscv64", "i686"];
     const cands = [];
     const env = std.getenv("MOCHINODE_NET_PATH");

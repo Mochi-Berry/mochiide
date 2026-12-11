@@ -76,7 +76,9 @@ export const WORKSPACE_ROOT = trimEnd(slash(envVar("MBBIDE_WORKSPACE_ROOT", pare
 export const VENDOR_SEVM = `${IDE_ROOT}/vendor/sevm`;
 
 /** The native plugin extension of this host. */
-export const NATIVE_EXT = IS_WINDOWS ? ".dll" : PLATFORM === "darwin" ? ".dylib" : ".so";
+// the engine import()s native modules by its native suffix: .dll on Windows, .so on every POSIX
+// system (macOS included)
+export const NATIVE_EXT = IS_WINDOWS ? ".dll" : ".so";
 
 function hasNativePlugins(root) {
   const dir = `${root}/mochi_modules`;
