@@ -1,0 +1,163 @@
+# Settings, debug, MCP, language, extra keys, save.
+- || Language || Bahasa
+- || Language — follows the system with Auto || Bahasa — Otomatis mengikuti bahasa sistem
+- || Auto (system language) || Otomatis (bahasa sistem)
+- || System language: || Bahasa sistem:
+- || Translated: || Diterjemahkan:
+- || Untranslated text on screen: || Teks di layar yang belum diterjemahkan:
+- || Mobile Extra Keys (ESC · FN F1–F12 · CTRL · ALT · SHIFT · ⇥ · arrows) || Tombol Tambahan HP (ESC · FN F1–F12 · CTRL · ALT · SHIFT · ⇥ · panah)
+- || Auto (phone & tablet) || Otomatis (HP & tablet)
+- || Always show || Selalu tampil
+- || Disabled || Mati
+- || Enabled || Aktif
+- || Show extra keys permanently (ESC · CTRL · ALT · F1–F12) || Tampilkan keyboard tambahan permanen (ESC · CTRL · ALT · F1–F12)
+- || Hide the extra keys || Sembunyikan keyboard tambahan
+- || Extension Host (developer) — EXTENSION HOST tab, ▶ Activate / ↻ Restart on extension pages || Extension Host (developer) — tab EXTENSION HOST, ▶ Aktifkan / ↻ Mulai ulang di halaman ekstensi
+- || Debug — boot.log · ide.log · parameter.log (.ide/logs) || Debug — boot.log · ide.log · parameter.log (.ide/logs)
+- || Debug — gaps.log · ide.log · parameter.log · boot.log (.ide/logs) || Debug — gaps.log · ide.log · parameter.log · boot.log (.ide/logs)
+- || Verbose (every movement) || Verbose (semua gerakan)
+- || Reload the IDE for the new level to apply. || Muat ulang IDE agar level baru berlaku.
+- || Marker name, e.g. 'drag select editor' || Nama penanda, mis. 'drag select editor'
+- || Mark logs || Tandai log
+- || GAP summary || Ringkasan GAP
+- || No GAP recorded since the server started. || Belum ada GAP tercatat sejak server menyala.
+- || Latest failures: || Gagal terakhir:
+- || still running || masih berjalan
+- || calls · || panggilan ·
+- || failed · || gagal ·
+- || Fetch logs || Ambil log
+- || Report || Laporan
+- || Missing features || Fitur kurang
+- || Missing tools: || Tool hilang:
+- || Cannot run (missing tool): || Tidak bisa jalan (tool kurang):
+- || Failed in use: || Gagal saat dipakai:
+- || No blocked or failing features. || Tidak ada fitur yang terblokir atau gagal.
+- || grep, e.g. GAP|FAIL|ERROR || grep, mis. GAP|FAIL|ERROR
+- || MCP — agents (Claude Code, etc.) drive this IDE || MCP — agen (Claude Code, dll.) mengendalikan IDE ini
+- || Show MCP connection || Tampilkan koneksi MCP
+- || UI bridge: || UI bridge:
+- || Tools: || Tool:
+- || Token: || Token:
+- || Show || Lihat
+- || Hide || Sembunyikan
+- || Copied || Tersalin
+- || Copy Claude Code command || Salin perintah Claude Code
+- || Copy JSON (.mcp.json) || Salin JSON (.mcp.json)
+- || Android from a PC: run || Android dari PC: jalankan
+- || first. The token is a full access key (shell, files): do not share it. || dulu. Token adalah kunci akses penuh (shell, file): jangan dibagikan.
+- || connected || terhubung
+- || not yet || belum
+- || ✓ Marker written to boot.log, ide.log, parameter.log || ✓ Penanda ditulis di boot.log, ide.log, parameter.log
+- || Could not write the marker || Gagal menulis penanda
+- || Auto Save on — files are saved as you type || Auto Save aktif — file disimpan otomatis saat mengetik
+- || Auto Save off — save with 💾 / Ctrl+S || Auto Save mati — simpan dengan 💾 / Ctrl+S
+- || Save As… — choose a place in Files (DocumentsUI) || Save As… — pilih lokasi di Files (DocumentsUI)
+- || Save As… — save a copy of the file elsewhere || Save As… — simpan salinan file ke lokasi lain
+- || Save (Ctrl+S) — unsaved files: || Simpan (Ctrl+S) — file belum disimpan:
+- || Saved! || Tersimpan!
+- || Saved all! || Semua tersimpan!
+- || Saved as || Disimpan sebagai
+- || Could not save || Gagal simpan
+- || Save As failed || Save As gagal
+- || Could not open || Gagal membuka
+- || Template || Template
+- || Loaded! || Dimuat!
+- || Delete cache || Hapus cache
+- || Delete cache: rebuild and reload the IDE || Hapus cache: bangun ulang dan muat ulang IDE
+- || Flushing build… || Membersihkan build…
+- || New build — reload || Build baru — muat ulang
+- || Continuing after page reload… || Melanjutkan setelah halaman dimuat ulang…
+- || Mochi Setup || Mochi Setup
+- || Mochi Setup (Runtime & Packages) || Mochi Setup (Runtime & Paket)
+- || Mochi Setup — Visual Runtime & Package Config || Mochi Setup — Konfigurasi Runtime & Paket Visual
+- || Mochi Setup: || Mochi Setup:
+- || Configure Runtime & Target... || Atur Runtime & Tujuan...
+- || Save to berry.json || Simpan ke berry.json
+- || ENGINE EXECUTION MODE (Replaces mbjs CLI flags) || MODE EKSEKUSI ENGINE (Pengganti flag CLI mbjs)
+- || ENGINE CLI FLAGS &amp; RUNTIME LIMITS || FLAG CLI ENGINE &amp; BATAS RUNTIME
+- || ENGINE STATUS || STATUS ENGINE
+- || TARGET PLATFORM &amp; RENDERER || PLATFORM TUJUAN &amp; RENDERER
+- || STRICTNESS (--typestricty=N) &amp; LANGUAGE SUPERSET || KETAT (--typestricty=N) &amp; SUPERSET BAHASA
+- || MOCHI MODULES (Replaces CLI installs — Click to toggle) || MOCHI MODULES (Pengganti instalasi CLI — Klik untuk mengaktifkan)
+- || Exec Mode || Mode Eksekusi
+- || Host Arch: || Arsitektur Host:
+- || Host Exec || Eksekusi Host
+- || Interpreter || Interpreter
+- || JIT Fast (--jit) || JIT Cepat (--jit)
+- || Native AOT || AOT Native
+- || Compile .mbc || Kompilasi .mbc
+- || JavaScript (default) || JavaScript (bawaan)
+- || Entry || Entri
+- || Entry JS: || Entri JS:
+- || Entry Point &amp; Compatibility || Titik Masuk &amp; Kompatibilitas
+- || Optional file to load at start || File opsional yang dimuat saat mulai
+- || mbjs.exe CLI Flags... || Flag CLI mbjs.exe...
+- || BONUS REPL STARTUP DIRECTIVES (.help) || DIREKTIF STARTUP REPL BONUS (.help)
+- || Launch Interactive REPL || Jalankan REPL Interaktif
+- || Launch MochiBerry REPL (mbjs.exe PTY) || Jalankan REPL MochiBerry (mbjs.exe PTY)
+- || MochiBerry Engine REPL || REPL Engine MochiBerry
+- || Start Execution (mbjs.exe) || Mulai Eksekusi (mbjs.exe)
+- || Execute the active file with the configured runtime or open an interactive PTY terminal session. || Jalankan file aktif dengan runtime yang diatur atau buka sesi terminal PTY interaktif.
+- || Run Default || Jalankan Bawaan
+- || Run App || Jalankan Aplikasi
+- || Run Sample || Jalankan Contoh
+- || Run Sample Benchmark || Jalankan Benchmark Contoh
+- || Run with MochiBerry (mbjs) || Jalankan dengan MochiBerry (mbjs)
+- || Run Output || Output Run
+- || View Run Output || Lihat Output Run
+- || MochiBerry Engine Output (mbjs.exe) || Output Engine MochiBerry (mbjs.exe)
+- || Exit Code || Kode Keluar
+- || Run and Debug || Jalankan dan Debug
+- || RUN AND DEBUG || JALANKAN DAN DEBUG
+- || Active Launch Profile || Profil Peluncuran Aktif
+- || running… || berjalan…
+- || Build with Rspack || Build dengan Rspack
+- || Build (development) || Build (development)
+- || Build (production) || Build (production)
+- || Dev server || Server dev
+- || Dev server command || Perintah server dev
+- || Dependencies missing — run || Dependensi belum ada — jalankan
+- || in the project directory. || di folder proyek.
+- || Has node_modules: || Ada node_modules:
+- || HVM · Rspack build || HVM · Build Rspack
+- || Settings || Pengaturan
+- || Theme || Tema
+- || Integrated Terminal || Terminal Terpadu
+- || Clear Terminal || Bersihkan Terminal
+- || Clear terminal output || Bersihkan output terminal
+- || Close terminal tab || Tutup tab terminal
+- || Hide terminal panel || Sembunyikan panel terminal
+- || New Terminal Profile || Profil Terminal Baru
+- || Select Terminal Shell Profile (mbjs.exe, powershell, cmd, bash, sh, git-bash) || Pilih Profil Shell Terminal (mbjs.exe, powershell, cmd, bash, sh, git-bash)
+- || Switch Active Shell || Ganti Shell Aktif
+- || Switch active shell mode (auto-detected OS profiles) || Ganti mode shell aktif (profil OS terdeteksi otomatis)
+- || Switch MochiCode / MBJS Mode || Ganti Mode MochiCode / MBJS
+- || New MochiCode Tab (mochicode) || Tab MochiCode Baru (mochicode)
+- || New MochiBerry Tab (mbjs)... || Tab MochiBerry Baru (mbjs)...
+- || MochiCode IDE Inspector Shell || Shell Inspector IDE MochiCode
+- || Inspect/edit live IDE state, config, files & modals. Try: mochi.help(), mochi.newfile(), mochi.config || Periksa/ubah state IDE, konfigurasi, file & modal secara langsung. Coba: mochi.help(), mochi.newfile(), mochi.config
+- || MochiBerry PTY Keyboard Input || Input Keyboard PTY MochiBerry
+- || Paste into PTY || Tempel ke PTY
+- || Send Ctrl+C (SIGINT) || Kirim Ctrl+C (SIGINT)
+- || Command line to run || Baris perintah yang dijalankan
+- || Session: || Sesi:
+- || Buffer: || Buffer:
+- || Toggle Path Installer || Buka/Tutup Pemasang Path
+- || HOST LOGS &amp; NOTIFICATIONS || LOG HOST &amp; NOTIFIKASI
+# Theme Studio
+- || Color Theme… || Tema Warna…
+- || Color Theme — Theme Studio || Tema Warna — Theme Studio
+- || Workbench Panel Style (layout look, not the colors) || Gaya Panel Workbench (tampilan tata letak, bukan warna)
+- || Search themes… || Cari tema…
+- || ▾ Expand all || ▾ Buka semua
+- || ▴ Collapse all || ▴ Tutup semua
+- || Export Active Theme || Ekspor Tema Aktif
+- || ✓ Installed || ✓ Terpasang
+- || ⬇ Install || ⬇ Pasang
+- || 🔎 Search || 🔎 Cari
+- || Any color theme .vsix works: install it in Extensions or import it here; its themes join this list. || Semua .vsix tema warna bisa dipakai: pasang di Ekstensi atau impor di sini; temanya masuk ke daftar ini.
+- || 🛒 VS Code Marketplace (Open VSX) || 🛒 VS Code Marketplace (Open VSX)
+- || 🧩 VS Code — Built-in || 🧩 VS Code — Bawaan
+- || 📦 Installed Extensions (.vsix) || 📦 Ekstensi Terpasang (.vsix)
+- || 🎨 Imported Themes || 🎨 Tema Impor
+- || Quick Presets || Preset Cepat

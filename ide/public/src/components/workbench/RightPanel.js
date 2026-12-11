@@ -86,7 +86,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         {
           id: makeId("msg"),
           role: "assistant",
-          text: "Mochi Agent ready. Ketik perintah shell (mis. `dir`, `git status`, `mbjs --version`) atau buka Side Chat di kanan untuk ngobrol cepat.",
+          text: "Mochi Agent ready. Type a shell command (e.g. `dir`, `git status`, `mbjs --version`) or open Side Chat on the right for a quick talk.",
           ts: Date.now()
         }
       ],

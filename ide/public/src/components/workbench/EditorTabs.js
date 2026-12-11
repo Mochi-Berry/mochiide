@@ -302,6 +302,7 @@ window.__MBB.define("components/workbench/EditorTabs", (require, _exports, modul
           @contextmenu.prevent.stop="onTabContext($event, tab)"
         >
           <span>{{ iconFor(tab.badge) }} {{ fileName(tab.path) }}</span>
+          <span v-if="tab.dirty" class="tab-dirty" title="Belum disimpan (Ctrl+S)">●</span>
           <button
             type="button"
             class="tab-close"

@@ -8,9 +8,14 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
       primarySidebarVisible: { type: Boolean, default: true },
       bottomPanelVisible: { type: Boolean, default: false },
       rightPanelVisible: { type: Boolean, default: false },
-      statusBarVisible: { type: Boolean, default: true }
+      statusBarVisible: { type: Boolean, default: true },
+      unsavedCount: { type: Number, default: 0 },
+      hasActiveFile: { type: Boolean, default: false }
     },
     emits: [
+      "save",
+      "save-as",
+      "toggle-auto-save",
       "minimize",
       "maximize",
       "reset",
@@ -28,6 +33,12 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
       const xkeysMode = ref(extraKeys.getMode());
       const offPin = extraKeys.onPinnedChange((v) => { xkeysPinned.value = v; });
       const offMode = extraKeys.onModeChange((v) => { xkeysMode.value = v; });
+      // Auto Save switch + Save / Save As (VS Code File menu, also Ctrl+S / Ctrl+Shift+S)
+      const featureFlags = _require("services/featureFlags").flags;
+      const saveAsTitle = _require("services/fileSave").hasAndroidSaveAs()
+        ? "Save As… — pilih lokasi di Files (DocumentsUI)"
+        : "Save As… — simpan salinan file ke lokasi lain";
+
       function toggleExtraKeys() {
         extraKeys.togglePinned();
       }
@@ -76,6 +87,8 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
         closeCustomize,
         xkeysPinned,
         xkeysMode,
+        featureFlags,
+        saveAsTitle,
         toggleExtraKeys,
         runLayoutAction
       };
@@ -97,6 +110,38 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
             @mousedown.prevent
             @click="toggleExtraKeys"
           >⌨</button>
+          <button
+            v-if="!featureFlags.autoSave && unsavedCount"
+            type="button"
+            class="layout-btn save-btn"
+            :title="'Save (Ctrl+S) — ' + unsavedCount + ' file belum disimpan'"
+            @pointerdown.prevent
+            @mousedown.prevent
+            @click="$emit('save')"
+          >💾<span class="save-count">{{ unsavedCount }}</span></button>
+          <button
+            v-if="hasActiveFile"
+            type="button"
+            class="layout-btn"
+            :title="saveAsTitle"
+            @pointerdown.prevent
+            @mousedown.prevent
+            @click="$emit('save-as')"
+          >📤</button>
+          <button
+            type="button"
+            role="switch"
+            class="autosave-switch"
+            :class="{ on: featureFlags.autoSave }"
+            :aria-checked="featureFlags.autoSave ? 'true' : 'false'"
+            :title="featureFlags.autoSave ? 'Auto Save aktif — file disimpan otomatis saat mengetik' : 'Auto Save mati — simpan dengan 💾 / Ctrl+S'"
+            @pointerdown.prevent
+            @mousedown.prevent
+            @click="$emit('toggle-auto-save')"
+          >
+            <span class="autosave-label">Auto Save</span>
+            <span class="autosave-track"><span class="autosave-knob"></span></span>
+          </button>
           <div class="layout-customize-wrap">
             <button
               type="button"

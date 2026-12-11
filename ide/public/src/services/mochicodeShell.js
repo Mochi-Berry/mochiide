@@ -74,11 +74,43 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
       '  mochi.terminal("mochicode" | "mbjs")    Open a new terminal tab',
       "",
       "Live Config & State Inspection / Mutation:",
+      "  mochi.tree()                            Folder/file tree of the open workspace",
+      "  mochi.stat(\"app.js\")                    size, lines, lang, active? of one file",
+      "  mochi.tabs() / mochi.dirty()            Open editor tabs; files with unsaved edits",
+      "  mochi.find(\"pattern\")                  Structured matches [{path, line, text}] in project",
+      "  mochi.grep(/TODO/i)                    Same as text grep, plain output",
+      "  mochi.scm()                              git branch + changed files",
+      "  mochi.diff(\"path\", false)             git diff (staged=true for staged)",
+      "  mochi.engine()                          MochiBerry engine status (version, binary)",
+      "  mochi.build()                           Run the Rspack build of the HVM project",
+      "",
+      "Editor (the Monaco-like code area):",
+      "  mochi.editor()                       path, cursor, selection, line/char counts of active file",
+      '  mochi.type("const x = 1")             Insert at caret (options: { replaceSelection: true })',
+      "",
+      "UI control (agents drive the workbench through these):",
+      "  mochi.click(\"Save\" | \".css-sel\")      Click a button/menu item by label or selector",
+      "  mochi.fill(\"#id\", \"text\")              Type into an input",
+      "  mochi.hotkey(\"mod+s\")                  key combo (ctrl/cmd auto for mod, ctrl/alt/shift)",
+      "  mochi.select(\".selector\")              Focus an element + describe it",
+      "  mochi.wait(500) / mochi.until(\"#id\")  Wait for ms / wait for an element",
+      "  mochi.snapshot()                        State + modal/menu/banners/focus snapshot",
+      "  mochi.errors()                          Recent GAP.* / api.FAIL / console.error lines",
+      "",
+      "Diagnostics (.ide/logs):",
+      "  mochi.logs(\"boot|ide|parameter|gaps\")   Tail a diagnostic log (grep via {grep: ...})",
+      "  mochi.gaps()                            Feature gaps recorded since server start",
+      "  mochi.features()                        Blocked / failing / used features",
+      "  mochi.search(\"GAP|FAIL\", {file:\"all\"}) grep all four logs",
+      "  mochi.report()                          Full debug report as text",
+      "  mochi.mark(\"label\")                    Write a MARK separator into all logs",
+      "",
       "  mochi.config                            Inspect & mutate fontSize, mascotMood,",
       "                                          statusBar, execMode, targetOs, packages,",
       "                                          terminalOpen, terminalHeight, projectName",
       "  mochi.setConfig({ fontSize: 16 })       Apply multiple config updates at once",
       "  mochi.state                             Read live snapshot of IDE & workspace state",
+      "  clear / cls / mochi.clear()             Clear active terminal screen",
       "",
       "UI Inspection:",
       "  mochi.snapshot()                        state + open modal/menu, banners, focus, viewport",
@@ -100,6 +132,7 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
       '  mochi.ext() / ("activate", "pub.id")    Extensions: list, activate, details',
       '  mochi.api("/api/scm/status")            Call any IDE route (body => POST)',
       "  mochi.mcp()                             Connect an agent (Claude Code) over MCP",
+      '  mochi.lang() / ("id" | "en" | "auto")   Language status, untranslated text, switch',
       '  mochi.agent("pesan")                    Send a message to the connected agent',
       "  mochi.agent()                           Agent bridge status + its recent commands",
       "  clear / cls / mochi.clear()             Clear active terminal screen"
@@ -589,6 +622,152 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
 
       /* ---------- UI inspection (also used by agents through MCP ide_inspector) ---------- */
 
+      /** folder tree of the open workspace as text */
+      tree() {
+        const dirs = [...workspace.folders.value].sort();
+        const files = Object.values(workspace.files.value || {}).map((f) => f.path);
+        const showDir = (dir) => ({
+          subDirs: dirs.filter((d) => d.startsWith(`${dir}/`) && !d.slice(dir.length + 1).includes("/")),
+          files: files.filter((p) => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes("/"))
+        });
+        const lines = [];
+        const walk = (dir, depth) => {
+          const { subDirs, files: own } = showDir(dir);
+          for (const f of own) lines.push(`${"  ".repeat(depth)}${f.slice(dir.length + 1)}`);
+          for (const d of subDirs) {
+            lines.push(`${"  ".repeat(depth)}${d.slice(dir.length + 1)}/`);
+            walk(d, depth + 1);
+          }
+        };
+        for (const f of files.filter((p) => !p.includes("/"))) lines.push(f);
+        for (const d of dirs.filter((d) => !d.includes("/"))) {
+          lines.push(`${d}/`);
+          walk(d, 1);
+        }
+        return lines.length ? lines.join("\n") : "(workspace kosong — mochi.modal('newProject') untuk membuat)";
+      },
+
+      /** metadata of one file (size, lines, lang, banner) */
+      stat(name) {
+        const key = resolveFileKey(workspace, name);
+        if (!key) throw new Error(`File not found: ${name || "(active)"}`);
+        const f = workspace.files.value[key];
+        const content = typeof f.content === "string" ? f.content : "";
+        return {
+          path: f.path,
+          key,
+          lang: f.lang,
+          badge: f.badge,
+          chars: content.length,
+          lines: content ? content.split("\n").length : 0,
+          lazyContent: f.lazyContent || undefined,
+          active: workspace.activeFileKey.value === key
+        };
+      },
+
+      /** open editor tabs with their active flag */
+      tabs() {
+        return workspace.openTabs.value.map((t) => ({
+          path: t.path,
+          active: t.key === workspace.activeFileKey.value
+        }));
+      },
+
+      /** files with unsaved-looking content (content differs from disk) — best effort */
+      dirty() {
+        return Object.values(workspace.files.value || {})
+          .filter((f) => f && f.content !== undefined && f.lazyContent !== true)
+          .map((f) => f.path)
+          .slice(0, 200);
+      },
+
+      /** structured search in the loaded files: [{ path, line, text }] */
+      find(pattern, limit = 40) {
+        const re = pattern instanceof RegExp ? pattern : new RegExp(String(pattern).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+        const hits = [];
+        let skipped = 0;
+        for (const f of Object.values(workspace.files.value || {})) {
+          if (f.lazyContent) { skipped += 1; continue; }
+          const lines = String(f.content || "").split("\n");
+          for (let i = 0; i < lines.length && hits.length < limit; i += 1) {
+            if (re.test(lines[i])) hits.push({ path: f.path, line: i + 1, text: lines[i].trim().slice(0, 160) });
+          }
+          if (hits.length >= limit) break;
+        }
+        if (!hits.length && !skipped) return [];
+        return { hits, skippedLazy: skipped };
+      },
+
+      async scm() {
+        flushTrace();
+        const j = await apiClient.getScmStatus();
+        if (j.ok === false) throw new Error(j.error || "scm status failed");
+        const files = j.files || j.changes || [];
+        return [
+          j.branch || j.head ? `branch: ${j.branch || j.head}` : "",
+          files.length ? files.map((c) => `${c.status || c.code || "?"} ${c.path || c.file}`).join("\n") : "(clean)"
+        ].filter(Boolean).join("\n");
+      },
+
+      async diff(path = "", staged = false) {
+        flushTrace();
+        const j = await apiClient.getScmDiff({ path: String(path || ""), staged: Boolean(staged) });
+        const out = j.diff || j.output || j.stdout || "";
+        if (!out) throw new Error(j.error || "no diff output");
+        return out;
+      },
+
+      async engine() {
+        flushTrace();
+        return apiClient.getEngineStatus();
+      },
+
+      /** run the Rspack build of the open HVM project, or open the build modal */
+      async build(action = "run") {
+        if (action === "open") {
+          modals.openModal("runOutput");
+          return "Opened build output modal.";
+        }
+        const j = await apiClient.runRspackBuild({});
+        if (j && j.ok === false) throw new Error(j.error || "build failed");
+        return j;
+      },
+
+      /** the active code editor textarea: path, cursor, selection, a slice of the visible text */
+      editor() {
+        const el = document.querySelector("textarea");
+        if (!el) throw new Error("No editor open.");
+        const active = workspace.activeFile.value?.path || null;
+        return {
+          file: active,
+          chars: (el.value || "").length,
+          lines: (el.value || "").split("\n").length,
+          cursor: { pos: el.selectionStart || 0, line: el.value.slice(0, el.selectionStart || 0).split("\n").length },
+          selection: el.selectionStart === el.selectionEnd ? null : el.value.slice(el.selectionStart, el.selectionEnd).slice(0, 200),
+          lang: workspace.activeFile.value?.lang || null,
+          tail: (el.value || "").slice(Math.max(0, (el.selectionStart || 0) - 200), Math.max(0, (el.selectionStart || 0) - 200) + 400)
+        };
+      },
+
+      /** insert / replace text at the editor caret, like a user typing it */
+      type(text, { replaceSelection = false, at = null } = {}) {
+        const el = document.querySelector("textarea");
+        if (!el) throw new Error("No editor open.");
+        const replacement = String(text ?? "");
+        const start = at === null ? (replaceSelection ? el.selectionStart : el.selectionEnd || 0) : Number(at) || 0;
+        const end = replaceSelection ? el.selectionEnd : start;
+        const focused = document.activeElement === el;
+        el.focus();
+        if (typeof el.setRangeText === "function") el.setRangeText(replacement, Math.min(start, end), Math.max(start, end), "end");
+        else {
+          el.value = el.value.slice(0, start) + replacement + el.value.slice(Math.max(start, end));
+          el.selectionStart = el.selectionEnd = start + replacement.length;
+        }
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        if (!focused) el.blur();
+        return `Typed ${replacement.length} chars at ${Math.min(start, end)} (now ${el.value.length} total).`;
+      },
+
       snapshot() {
         const doc = document;
         const txt = (el, n = 80) => (el ? el.textContent.replace(/\s+/g, " ").trim().slice(0, n) : null);
@@ -653,6 +832,58 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
         return `Filled ${traceDescribe(el)} (${el.value.length} chars)`;
       },
 
+      /** focus an element and describe it (before a click / fill) */
+      select(selector) {
+        const el = document.querySelector(String(selector));
+        if (!el) throw new Error(`No element for: ${selector}`);
+        el.focus();
+        const r = el.getBoundingClientRect();
+        return {
+          el: traceDescribe(el),
+          text: el.textContent.replace(/\s+/g, " ").trim().slice(0, 100),
+          rect: `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`,
+          disabled: el.disabled || undefined
+        };
+      },
+
+      /** press a key combination, e.g. mochi.hotkey("mod+s"), mochi.hotkey("ctrl+shift+p") */
+      hotkey(combo) {
+        const raw = String(combo || "").trim().toLowerCase();
+        if (!raw) throw new Error('Usage: mochi.hotkey("mod+s")');
+        const parts = raw.split("+").map((p) => p.trim()).filter(Boolean);
+        let key = parts.pop() || "";
+        const mods = parts.map((p) => (p === "mod" ? (String(navigator.platform || "").toLowerCase().includes("mac") ? "meta" : "ctrl") : p));
+        const named = { esc: "Escape", enter: "Enter", tab: "Tab", space: " ", del: "Delete", backspace: "Backspace", up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight" };
+        key = named[key] || key;
+        const target = document.activeElement && document.activeElement !== document.body ? document.activeElement : document.body;
+        const init = { key, bubbles: true, cancelable: true, ctrlKey: mods.includes("ctrl"), altKey: mods.includes("alt"), shiftKey: mods.includes("shift"), metaKey: mods.includes("meta") };
+        target.dispatchEvent(new KeyboardEvent("keydown", init));
+        window.setTimeout(() => target.dispatchEvent(new KeyboardEvent("keyup", init)), 30);
+        return `Pressed ${raw} on ${traceDescribe(target)}`;
+      },
+
+      /** wait for the UI to settle (ms) */
+      async wait(ms = 300) {
+        const t = Math.max(0, Math.min(10000, Number(ms) || 0));
+        await new Promise((r) => setTimeout(r, t));
+        return `Waited ${t} ms`;
+      },
+
+      /** wait until a selector appears (or the timeout passes): mochi.until(".pastel-modal", 3000) */
+      async until(selector, timeoutMs = 3000) {
+        const sel = String(selector || "").trim();
+        if (!sel) throw new Error('Usage: mochi.until(".selector", 3000)');
+        const limit = Math.max(50, Math.min(30000, Number(timeoutMs) || 3000));
+        const step = 80;
+        const t0 = Date.now();
+        while (Date.now() - t0 < limit) {
+          const el = document.querySelector(sel);
+          if (el) return `Found ${sel} after ${Date.now() - t0} ms`;
+          await new Promise((r) => setTimeout(r, step));
+        }
+        throw new Error(`Timed out after ${limit} ms waiting for ${sel}`);
+      },
+
       menu() {
         const m = document.querySelector(".pastel-popup-menu");
         return m ? [...m.querySelectorAll(".popup-item")].map((b) => b.textContent.replace(/\s+/g, " ").trim()) : "No menu open.";
@@ -682,6 +913,45 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
           `API ${j.api.total} calls · ${j.api.failed} failed · ${j.api.errors} errors · ${j.api.slow} slow`,
           ...j.gaps.map((g) => `${g.kind.padEnd(15)} ${g.detail}  ×${g.count}${g.extension ? `  [${g.extension}]` : ""}`)
         ].join("\n");
+      },
+
+      /** features that cannot work (missing tools) or that failed at runtime */
+      async features() {
+        flushTrace();
+        const j = await (await fetch("/api/debug/features")).json();
+        const f = (j && j.features) || {};
+        const lines = [`run ${j && j.runId ? j.runId : "?"}`];
+        if ((f.blocked || []).length) {
+          lines.push("BLOCKED (tool kurang):");
+          for (const b of f.blocked) lines.push(`  ${b.feature} — butuh ${(b.needs || []).join("|")}${b.why ? ` (${b.why})` : ""}`);
+        }
+        if ((f.failing || []).length) {
+          lines.push("FAILING:");
+          for (const b of f.failing.slice(0, 20)) lines.push(`  ${b.feature} ×${b.fail}${b.extra && b.extra.error ? ` — ${b.extra.error}` : ""}`);
+        }
+        if ((f.used || []).length) {
+          lines.push("USED:");
+          for (const b of f.used.slice(0, 12)) lines.push(`  ${b.feature} ×${b.used}`);
+        }
+        if (lines.length === 1) lines.push("No blocked or failing feature recorded.");
+        return lines.join("\n");
+      },
+
+      /** grep the diagnostic logs (all four): mochi.search("GAP|FAIL", { file: "all" }) */
+      async search(query, opts = {}) {
+        const o = typeof opts === "string" ? { file: opts } : opts || {};
+        const q = new URLSearchParams({ q: String(query || ""), file: String(o.file || "all"), limit: String(o.limit || 120) });
+        const j = await (await fetch(`/api/debug/search?${q}`)).json();
+        if (!j.ok) throw new Error(j.error || "search failed");
+        if (!j.hits.length) return "No match.";
+        return j.hits.map((h) => `${h.file}.log:${h.line} ${h.text}`).join("\n");
+      },
+
+      /** the whole debug report as text (boot stages, missing tools, gaps, failures) */
+      async report() {
+        flushTrace();
+        const res = await fetch("/api/debug/report");
+        return await res.text();
       },
 
       async mark(label = "reproduce") {
@@ -767,6 +1037,28 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
         const lines = [`agent bridge: ${h.uiConnected ? "connected" : "not connected"} · ${h.unread} unread message(s) for the agent`];
         for (const job of h.jobs) lines.push(`${job.ok ? "✓" : "✗"} ${job.at.slice(11, 19)} ${job.code}  (${job.ms} ms)`);
         if (!h.jobs.length) lines.push("(the agent has not run anything yet)");
+        return lines.join("\n");
+      },
+
+      /**
+       * language: mochi.lang() status + untranslated text on screen; mochi.lang("id" | "en" | "auto")
+       * switches (packs live in ide/lang, see lang/auto.js)
+       */
+      lang(choice) {
+        const i18n = window.__MBB_I18N;
+        if (!i18n) throw new Error("Localization is not loaded (lang/auto.js).");
+        if (choice !== undefined) return `Language: ${i18n.setLanguage(String(choice))} (choice ${i18n.getChoice()})`;
+        const cur = i18n.current();
+        const lines = [
+          `language : ${cur ? `${cur.nativeName || cur.name} (${cur.id})` : "?"} · choice ${i18n.getChoice()} · system ${i18n.systemLanguages().join(", ")}`,
+          `packs    : ${i18n.packs().map((p) => `${p.id} ${p.keys} keys`).join(" · ")}`,
+          `coverage : ${i18n.coverage().map((c) => `${c.id} ${c.translated}/${c.of}`).join(" · ")}`
+        ];
+        const miss = i18n.missing();
+        if (miss.length) {
+          lines.push(`untranslated on screen (${miss.length}) — add them to ide/scripts/lang/strings-*.txt:`);
+          for (const m of miss.slice(0, 40)) lines.push(`  ${m.text}`);
+        }
         return lines.join("\n");
       },
 

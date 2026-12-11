@@ -60,7 +60,7 @@ class SelectionMenuWebView(context: Context) : WebView(context) {
     /** @return true if the item had to be (re)added */
     private fun addMenuItem(menu: Menu): Boolean {
         if (menu.findItem(MENU_ID) != null) return false
-        menu.add(Menu.NONE, MENU_ID, MENU_ORDER, "Menu")
+        menu.add(Menu.NONE, MENU_ID, MENU_ORDER, Lang.t("android.menu", "Menu"))
             .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
         return true
     }

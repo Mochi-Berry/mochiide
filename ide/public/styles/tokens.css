@@ -19,6 +19,16 @@
   --mint-200: #c7f5dd;
   --white: #ffffff;
 
+  /* page backdrop, title bar and shape: themes (ide/themes, "mochi" block) override these */
+  --mochi-page-1: #ffe2f1;
+  --mochi-page-2: #efe8ff;
+  --mochi-page-3: #daf3ff;
+  --mochi-titlebar-1: #f7d6ff;
+  --mochi-titlebar-2: #ffe0f0;
+  --mochi-titlebar-3: #d4f1ff;
+  --mochi-radius: 12px;
+  --mochi-glow: transparent;
+
   --border-main: 2.5px solid var(--ink);
   --border-soft: 2px solid var(--ink);
   --shadow-hard: 3px 3px 0px var(--ink);
@@ -41,7 +51,7 @@ body {
   height: 100dvh;
   width: 100vw;
   overflow: hidden;
-  background: linear-gradient(180deg, #ffe2f1 0%, #efe8ff 50%, #daf3ff 100%);
+  background: linear-gradient(180deg, var(--mochi-page-1) 0%, var(--mochi-page-2) 50%, var(--mochi-page-3) 100%);
   display: flex;
   align-items: stretch;
   justify-content: center;
@@ -73,7 +83,7 @@ body {
   right: 0;
   text-align: center;
   letter-spacing: 20px;
-  color: rgba(255, 255, 255, 0.92);
+  color: rgba(255, 255, 255, 0.92); color: color-mix(in srgb, var(--mc-ffffff, #ffffff) 92%, transparent);
   font-size: 13px;
 }
 
@@ -85,17 +95,17 @@ body {
   height: 44px;
   background: linear-gradient(
     90deg,
-    #ffd1e8 0 7%, transparent 7% 9%,
-    #cbeaff 9% 18%, transparent 18% 20%,
-    #ead9ff 20% 29%, transparent 29% 32%,
-    #ffe0ef 32% 43%, transparent 43% 46%,
-    #c9ecff 46% 57%, transparent 57% 60%,
-    #ffd4ea 60% 71%, transparent 71% 74%,
-    #e5d6ff 74% 86%, transparent 86% 89%,
-    #ccebff 89% 100%
+    var(--mc-ffd1e8, #ffd1e8) 0 7%, transparent 7% 9%,
+    var(--mc-cbeaff, #cbeaff) 9% 18%, transparent 18% 20%,
+    var(--mc-ead9ff, #ead9ff) 20% 29%, transparent 29% 32%,
+    var(--mc-ffe0ef, #ffe0ef) 32% 43%, transparent 43% 46%,
+    var(--mc-c9ecff, #c9ecff) 46% 57%, transparent 57% 60%,
+    var(--mc-ffd4ea, #ffd4ea) 60% 71%, transparent 71% 74%,
+    var(--mc-e5d6ff, #e5d6ff) 74% 86%, transparent 86% 89%,
+    var(--mc-ccebff, #ccebff) 89% 100%
   );
   opacity: 0.7;
-  border-top: 2px solid rgba(255, 255, 255, 0.85);
+  border-top: 2px solid rgba(255, 255, 255, 0.85); border-top: 2px solid color-mix(in srgb, var(--mc-ffffff, #ffffff) 85%, transparent);
   pointer-events: none;
   z-index: 0;
 }

@@ -2,16 +2,19 @@ window.__MBB.define("services/ideTrace", (_require, exports) => {
   /**
    * Workbench diagnostics -> server .ide/logs (POST /api/debug/ide-log, every 1.5 s):
    *
-   *   ide.log   DOM interaction trace: touch / pointer / mouse / click (with the button's label) /
-   *             contextmenu decisions / key / input / focus / selection / menus (open, select) /
-   *             modals / banners / API calls (api.call -> api.done with a trace id that is also in
-   *             parameter.log) / console.warn+error / Vue errors+warnings / JS errors / long tasks.
-   *   boot.log  the workbench boot: page timing, every module's first load time, App mount, fonts,
-   *             first workspace, settings snapshot ("client[...]" lines).
-   *
-   * GAP.* lines mark missing or broken features (GAP.js-error, GAP.vue-warn, GAP.vue-error,
-   * GAP.module-missing, GAP.asset-missing, GAP.api-missing); the server collects them in
-   * GET /api/debug/summary.
+    *   ide.log   DOM interaction trace: touch / pointer / mouse / click (with the button's label) /
+    *             contextmenu decisions / key / input / focus / selection / menus (open, select) /
+    *             modals / banners / API calls (api.call -> api.done with a trace id that is also in
+    *             parameter.log) / console.warn+error / Vue errors+warnings / JS errors / long tasks.
+    *   boot.log  the workbench boot: page timing, every module's first load time, App mount, fonts,
+    *             first workspace, settings snapshot ("client[...]" lines).
+    *
+    *   feature usage + failures are counted (ui:<label> on every click, api:METHOD path on every
+    *   call, reportFeature(name, "fail") from components) and flushed with each batch; the server
+    *   folds them into /api/debug/features (blocked / failing / used) and journals state changes
+    *   to gaps.log. GAP.* lines mark missing or broken features (GAP.js-error, GAP.vue-warn,
+    *   GAP.vue-error, GAP.module-missing, GAP.asset-missing, GAP.api-missing, GAP.feature-fail);
+    *   the server collects them in GET /api/debug/summary.
    *
    * Level (localStorage "mbbide.trace", Settings > Debug):
    *   "off"      nothing is recorded
@@ -30,6 +33,20 @@ window.__MBB.define("services/ideTrace", (_require, exports) => {
   let installed = false;
   let level = "normal";
   let apiSeq = 0;
+  /* feature usage counters (flushed to the server, shown in /api/debug/features) and
+   * the feature failures we just saw (ui label -> failing api call, or explicit report) */
+  const usage = {};
+  const sentUsage = {};
+  let featureEvents = [];
+  let lastUiLabel = null;
+  let lastUiAt = 0;
+  const trackUsage = (key) => { usage[key] = (usage[key] || 0) + 1; };
+  const noteFeatureFail = (name, state, error) => {
+    if (!name) return;
+    featureEvents.push({ name: String(name).slice(0, 80), state: state || "fail", error: error ? String(error).slice(0, 200) : undefined });
+    if (featureEvents.length > 50) featureEvents = featureEvents.slice(-50);
+  };
+  const lastUiFeature = () => (lastUiLabel && Date.now() - lastUiAt < 120000 ? lastUiLabel : null);
 
   function readLevel() {
     try {
@@ -134,12 +151,31 @@ window.__MBB.define("services/ideTrace", (_require, exports) => {
   const realFetch = typeof window.fetch === "function" ? window.fetch.bind(window) : null;
 
   function flush(useBeacon) {
-    if (!queue.length && !bootQueue.length) return;
+    const usageDelta = {};
+    for (const key of Object.keys(usage)) {
+      const delta = usage[key] - (sentUsage[key] || 0);
+      if (delta > 0) {
+        usageDelta[key] = delta;
+        sentUsage[key] = usage[key];
+      }
+    }
+    const features = featureEvents;
+    featureEvents = [];
+    if (!queue.length && !bootQueue.length && !Object.keys(usageDelta).length && !features.length) return;
     const lines = queue;
     const boot = bootQueue;
     queue = [];
     bootQueue = [];
-    const body = JSON.stringify({ session, ua: navigator.userAgent.replace(/^Mozilla\/5\.0 /, "").slice(0, 40), lines, boot });
+    const extra = Object.keys(usageDelta).length || features.length
+      ? { usage: usageDelta, features: features.map((f) => ({ ...f })) }
+      : {};
+    const body = JSON.stringify({
+      session,
+      ua: navigator.userAgent.replace(/^Mozilla\/5\.0 /, "").slice(0, 40),
+      lines,
+      boot,
+      ...extra
+    });
     try {
       if (useBeacon && navigator.sendBeacon) {
         navigator.sendBeacon(ENDPOINT, new Blob([body], { type: "application/json" }));
@@ -149,6 +185,12 @@ window.__MBB.define("services/ideTrace", (_require, exports) => {
       realFetch(ENDPOINT, { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: body.length < 60000 }).catch(() => {
         queue = lines.concat(queue).slice(-MAX_QUEUE); // server busy: retry next flush
         bootQueue = boot.concat(bootQueue).slice(-500);
+        /* keep the usage counters: they will be re-sent with the next flush */
+        for (const [key, n] of Object.entries(usageDelta)) {
+          sentUsage[key] = (sentUsage[key] || 0) - n;
+          if (sentUsage[key] <= 0) delete sentUsage[key];
+        }
+        featureEvents = features.concat(featureEvents).slice(-50);
       });
     } catch {
       /* ignore */
@@ -216,6 +258,7 @@ window.__MBB.define("services/ideTrace", (_require, exports) => {
       headers.set("x-mbb-trace", id);
       const isPoll = pollish.test(path);
       const bodyLen = init && typeof init.body === "string" ? init.body.length : undefined;
+      trackUsage(`api:${method} ${String(path).replace(/\/[?].*$/, "").slice(0, 160)}`);
       if (!isPoll || level === "verbose") trace("api.call", { id, req: `${method} ${path.slice(0, 160)}`, bytes: bodyLen });
       const start = performance.now();
       return realFetch(input, { ...init, headers }).then(
@@ -225,6 +268,7 @@ window.__MBB.define("services/ideTrace", (_require, exports) => {
             res.clone().json().catch(() => ({})).then((j) => {
               const missing = res.status === 404 && /API endpoint not found/i.test(String(j && j.error));
               trace(missing ? "GAP.api-missing" : "api.FAIL", { id, req: `${method} ${path.slice(0, 160)}`, status: res.status, ms, error: j && (j.error || j.stderr) });
+              noteFeatureFail(lastUiFeature() || `api ${method} ${String(path).replace(/\/[?].*$/, "").slice(0, 120)}`, "fail", (j && (j.error || j.stderr)) || `HTTP ${res.status}`);
             });
           } else if (!isPoll || level === "verbose" || ms > 2000) {
             trace("api.done", { id, status: res.status, ms, slow: ms > 2000 ? "yes" : undefined });
@@ -233,6 +277,7 @@ window.__MBB.define("services/ideTrace", (_require, exports) => {
         },
         (err) => {
           trace("api.NETWORK", { id, req: `${method} ${path.slice(0, 160)}`, ms: Math.round(performance.now() - start), error: err });
+          noteFeatureFail(lastUiFeature() || `api ${method} ${String(path).replace(/\/[?].*$/, "").slice(0, 120)}`, "fail", err);
           throw err;
         }
       );
@@ -405,7 +450,13 @@ window.__MBB.define("services/ideTrace", (_require, exports) => {
     }
     // clicks carry the label of what was pressed ("ui=Git Clone URL...") to follow a feature
     root.addEventListener("click", (ev) => {
-      trace("click", { ui: labelOf(ev.target), btn: ev.button, at: xy(ev), src: caps(ev), trusted: ev.isTrusted, target: describe(ev.target) });
+      const ui = labelOf(ev.target);
+      if (ui) {
+        trackUsage(`ui:${ui}`);
+        lastUiLabel = ui;
+        lastUiAt = Date.now();
+      }
+      trace("click", { ui, btn: ev.button, at: xy(ev), src: caps(ev), trusted: ev.isTrusted, target: describe(ev.target) });
     }, opt);
 
     // contextmenu: first at window capture (before anyone), then at the end of the bubble phase
@@ -551,8 +602,25 @@ window.__MBB.define("services/ideTrace", (_require, exports) => {
     return v; // listeners are attached at startup: a reload applies the new level
   }
 
+  /**
+   * Report a feature from the UI: state "used" (counted) or "fail" (journalled as
+   * GAP.feature-fail in gaps.log, visible in /api/debug/features and the MCP tool
+   * ide_missing_features). Components can call this when a button does not work yet.
+   */
+  function reportFeature(name, state = "used", error) {
+    if (!name) return;
+    if (state === "fail") {
+      noteFeatureFail(name, "fail", error);
+      trace("GAP.feature-fail", { feature: name, error });
+    } else {
+      trackUsage(`feature:${name}`);
+    }
+  }
+
   Object.assign(exports, {
     install, trace, describe, labelOf, flush, session, attachVue, bootStage, setLevel,
+    reportFeature,
+    usage: () => ({ ...usage }),
     recentProblems: (n = 30) => problems.slice(-n),
     getLevel: () => level
   });

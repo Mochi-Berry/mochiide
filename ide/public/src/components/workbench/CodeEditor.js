@@ -20,8 +20,9 @@ window.__MBB.define("components/workbench/CodeEditor", (require, _exports, modul
 
       /*
        * Editor menu gate (second fence after services/touchTiming). On a phone / tablet the
-       * editor menu opens ONLY from the Android selection toolbar's "Menu" item or the ☰ button
-       * below; a long press, a selection-handle drag or any browser contextmenu is ignored.
+       * editor menu opens ONLY from the Android selection toolbar's "Menu" item, or the ☰ button
+       * when View > Show Menu Button on Editor is on; a long press, a selection-handle drag or
+       * any browser contextmenu is ignored.
        * A mouse right-click (pointerdown mouse button 2) still works everywhere.
        */
       function onEditorContext(event) {
@@ -33,7 +34,8 @@ window.__MBB.define("components/workbench/CodeEditor", (require, _exports, modul
         if (allowed) emit("editor-context", event);
       }
 
-      /* ☰ (mobile only, CSS html.mbb-mobile): the editor menu's own trigger */
+      /* ☰ (only with View > Show Menu Button on Editor): opens the editor menu */
+      const featureFlags = require("services/featureFlags").flags;
       function openMenuButton(event) {
         const target = textareaRef.value || event.currentTarget;
         const r = event.currentTarget.getBoundingClientRect();
@@ -160,6 +162,8 @@ window.__MBB.define("components/workbench/CodeEditor", (require, _exports, modul
       });
 
       return {
+        featureFlags,
+        openMenuButton,
         textareaRef,
         gutterRef,
         highlightRef,
@@ -167,7 +171,6 @@ window.__MBB.define("components/workbench/CodeEditor", (require, _exports, modul
         highlightedHtml,
         emitCursor,
         onEditorContext,
-        openMenuButton,
         onInput,
         syncScroll,
         insertTab
@@ -176,6 +179,7 @@ window.__MBB.define("components/workbench/CodeEditor", (require, _exports, modul
     template: `
       <div class="code-workspace" data-mbb-zone="editor" @contextmenu="onEditorContext">
         <button
+          v-if="featureFlags.editorMenuButton"
           type="button"
           class="mbb-editor-menu-btn"
           title="Editor menu"

@@ -1,0 +1,77 @@
+# Agent panel, side chat, providers, status bar, misc.
+- || Agent || Agen
+- || Agent Chat || Chat Agen
+- || Mochi Agent Panel || Panel Agen Mochi
+- || Close Agent Panel || Tutup Panel Agen
+- || New Chat || Chat Baru
+- || New Mochi Agent Chat || Chat Agen Mochi Baru
+- || Chat History || Riwayat Chat
+- || History Chat (Past Conversations) || Riwayat Chat (Percakapan Lalu)
+- || Search Chat History || Cari Riwayat Chat
+- || Search history... || Cari riwayat...
+- || No matching chats || Tidak ada chat yang cocok
+- || Delete conversation || Hapus percakapan
+- || Conversation cleared. || Percakapan dibersihkan.
+- || Side Chat || Chat Samping
+- || Side chat… || Chat samping…
+- || Close Side Chat || Tutup Chat Samping
+- || Clear Side Chat || Bersihkan Chat Samping
+- || Ask anything, @ to mention, + to attach, / for commands... || Tanya apa saja, @ untuk menyebut, + untuk melampirkan, / untuk perintah...
+- || Mention file, media, or URL || Sebut file, media, atau URL
+- || Attach a workspace file || Lampirkan file workspace
+- || Remove attachment || Hapus lampiran
+- || Drag to resize Agent panel · double-click to reset || Seret untuk mengubah ukuran panel Agen · klik dua kali untuk reset
+- || Thinking || Berpikir
+- || Thinking style || Gaya berpikir
+- || Quick thought || Pikir cepat
+- || Deep thinking, slower || Pikir mendalam, lebih lambat
+- || Answer directly, no thinking || Jawab langsung, tanpa berpikir
+- || Let the provider decide || Biarkan penyedia memutuskan
+- || Auto-detect || Deteksi otomatis
+- || System prompt || Prompt sistem
+- || Providers || Penyedia
+- || All Providers || Semua Penyedia
+- || Add provider || Tambah penyedia
+- || No providers yet. || Belum ada penyedia.
+- || Hermes — providers &amp; gateway || Hermes — penyedia &amp; gateway
+- || Setup providers &amp; gateway… || Atur penyedia &amp; gateway…
+- || Pick a Hermes model from the ▴ menu, or add a provider in ⚙ Setup providers & gateway. || Pilih model Hermes dari menu ▴, atau tambahkan penyedia di ⚙ Atur penyedia & gateway.
+- || Base URL (OpenAI-compatible, …/v1) || Base URL (kompatibel OpenAI, …/v1)
+- || API key (optional for local servers) || API key (opsional untuk server lokal)
+- || No base URL — open setup. || Belum ada base URL — buka pengaturan.
+- || Gateway || Gateway
+- || Gateway base URL, e.g. http://127.0.0.1:4000/v1 || Base URL gateway, mis. http://127.0.0.1:4000/v1
+- || Gateway key (blank = use the provider's key) || Kunci gateway (kosong = pakai kunci penyedia)
+- || Send every request through a gateway (LiteLLM / OpenRouter-style router) || Kirim setiap permintaan lewat gateway (router gaya LiteLLM / OpenRouter)
+- || Prefix model with provider (deepseek/model) || Awali model dengan penyedia (deepseek/model)
+- || Endpoint || Endpoint
+- || Endpoint: || Endpoint:
+- || Channel || Kanal
+- || List models || Daftar model
+- || Reload models || Muat ulang model
+- || Loading models… || Memuat model…
+- || Filter models… || Saring model…
+- || No models || Tidak ada model
+- || Couldn't list models ( || Model tidak bisa didaftar (
+- || Stop Hermes || Hentikan Hermes
+- || Guide || Panduan
+- || New diary entry || Entri diary baru
+- || Reload diary.md from disk || Muat ulang diary.md dari disk
+- || diary.md is empty. Hermes reads it before working and adds notes with || diary.md kosong. Hermes membacanya sebelum bekerja dan menambah catatan dengan
+- || you can edit everything. || kamu bisa mengubah semuanya.
+- || Write… || Tulis…
+- || commands need approval in sandbox mode || perintah perlu persetujuan dalam mode sandbox
+- || Mochi Agent ready. Type a shell command (e.g. `dir`, `git status`, `mbjs --version`) or open Side Chat on the right for a quick talk. || Mochi Agent siap. Ketik perintah shell (mis. `dir`, `git status`, `mbjs --version`) atau buka Side Chat di kanan untuk ngobrol cepat.
+- || Integrated Terminal || Terminal Terpadu
+- || Debug || Debug
+- || OS || OS
+- || Ln || Brs
+- || Mochi Berry Mascot || Maskot Mochi Berry
+- || Mochi Chan Mascot || Maskot Mochi Chan
+- || Recent || Terbaru
+- || Usage || Penggunaan
+- || (Used) || (Terpakai)
+- || Agent mode || Mode agen
+- || Volume || Volume
+- || Picture-in-Picture || Gambar-dalam-Gambar
+- || ↻ Continuing after page reload… || ↻ Melanjutkan setelah halaman dimuat ulang…

@@ -6,6 +6,11 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
       { id: "newFile", icon: "📄", label: "New File...", shortcut: "Ctrl+N" },
       { id: "newFolder", icon: "📁", label: "New Folder..." },
       { divider: true },
+      { id: "save", icon: "💾", label: "Save", shortcut: "Ctrl+S" },
+      { id: "saveAs", icon: "📤", label: "Save As...", shortcut: "Ctrl+Shift+S" },
+      { id: "saveAll", icon: "🗃️", label: "Save All" },
+      { id: "toggleAutoSave", icon: "⏱️", label: "Auto Save", flag: "autoSave" },
+      { divider: true },
       { id: "newProject", icon: "✨", label: "New Project..." },
       { id: "loadProject", icon: "📂", label: "Load Project..." },
       { id: "gitClone", icon: "🔗", label: "Git Clone URL..." },
@@ -27,9 +32,12 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
       { id: "selectAll", icon: "▣", label: "Select All", shortcut: "Ctrl+A" }
     ],
     View: [
+      { id: "colorTheme", icon: "🎨", label: "Color Theme…", shortcut: "Ctrl+K Ctrl+T" },
+      { divider: true },
       { id: "toggleExplorer", icon: "📂", label: "Toggle Explorer Drawer" },
       { id: "toggleStatusBar", icon: "📊", label: "Toggle Status Bar" },
       { id: "collapseFolders", icon: "📦", label: "Collapse All Folders" },
+      { id: "toggleEditorMenuButton", icon: "☰", label: "Show Menu Button on Editor", flag: "editorMenuButton" },
       { divider: true },
       { id: "fontSmall", icon: "🔍", label: "Font Size: Small (12px)" },
       { id: "fontNormal", icon: "🔍", label: "Font Size: Normal (13.5px)" },
@@ -152,6 +160,7 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
       });
 
       return {
+        featureFlags: _require("services/featureFlags").flags,
         leftScrollRef,
         rightScrollRef,
         VS_CODE_MENUS,
@@ -299,7 +308,8 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
                 <span v-if="item.icon">{{ item.icon }}</span>
                 <span>{{ item.label }}</span>
               </span>
-              <span v-if="item.shortcut" class="popup-shortcut">{{ item.shortcut }}</span>
+              <span v-if="item.flag" class="popup-shortcut">{{ featureFlags[item.flag] ? "✓ On" : "Off" }}</span>
+              <span v-else-if="item.shortcut" class="popup-shortcut">{{ item.shortcut }}</span>
             </button>
           </template>
         </div>

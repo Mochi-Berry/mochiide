@@ -4,6 +4,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
     MASCOT_MOOD_OPTIONS
   } = require("constants/ideDefaults");
   const BaseModal = require("components/modals/BaseModal");
+  const ThemeGallery = require("components/settings/ThemeGallery");
   const extraKeys = require("services/mobileExtraKeys");
   const { flags: featureFlags, setFlag } = require("services/featureFlags");
   const ideTrace = require("services/ideTrace");
@@ -23,7 +24,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
 
   module.exports = defineComponent({
     name: "SettingsModal",
-    components: { BaseModal },
+    components: { BaseModal, ThemeGallery },
     props: {
       open: { type: Boolean, default: false },
       fontSize: { type: String, required: true },
@@ -43,7 +44,9 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
       "set-panel-style",
       "upload-theme-zip",
       "delete-theme",
-      "export-theme-zip"
+      "export-theme-zip",
+      "install-theme-ext",
+      "search-theme-ext"
     ],
     setup(_props, { emit }) {
       const zipInputRef = ref(null);
@@ -54,6 +57,26 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
       function setExtraKeysMode(m) {
         extraKeys.setMode(m);
       }
+
+      /* ---- Language (ide/lang packs; "auto" follows the system language) ---- */
+      const i18n = window.__MBB_I18N;
+      const langPacks = ref(i18n ? i18n.packs() : []);
+      const langChoice = ref(i18n ? i18n.getChoice() : "auto");
+      const langCurrent = ref(i18n && i18n.current() ? i18n.current().id : "en");
+      const langSystem = i18n ? i18n.systemLanguages()[0] || "" : "";
+      const langCoverage = ref(i18n ? i18n.coverage() : []);
+      const langMissing = ref(0);
+      const offLang = i18n ? i18n.onChange((p) => { langCurrent.value = p ? p.id : "en"; }) : () => {};
+      onBeforeUnmount(offLang);
+      function pickLanguage(v) {
+        if (!i18n) return;
+        i18n.setLanguage(v);
+        langChoice.value = i18n.getChoice();
+        langPacks.value = i18n.packs();
+        langCoverage.value = i18n.coverage();
+        window.setTimeout(() => { langMissing.value = i18n.missing().length; }, 400);
+      }
+      if (i18n) window.setTimeout(() => { langMissing.value = i18n.missing().length; }, 400);
 
       /* ---- Debug (.ide/logs: boot.log, ide.log, parameter.log) ---- */
       const traceLevel = ref(ideTrace.getLevel());
@@ -113,6 +136,53 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
         }
       }
 
+      /* ---- log viewer: tail / grep of the four logs (.ide/logs) ---- */
+      const LOG_FILES_UI = ["gaps", "ide", "parameter", "boot"];
+      const logFile = ref("gaps");
+      const logTail = ref(200);
+      const logGrep = ref("");
+      const logView = ref(null);
+      const logBusy = ref(false);
+      async function loadLog(file) {
+        if (file) logFile.value = file;
+        logBusy.value = true;
+        try {
+          const q = new URLSearchParams({ file: logFile.value, tail: String(logTail.value), grep: logGrep.value });
+          const res = await fetch(`/api/debug/logs?${q}`);
+          logView.value = await res.json();
+        } catch (err) {
+          logView.value = { ok: false, error: String(err && err.message ? err.message : err) };
+        } finally {
+          logBusy.value = false;
+        }
+      }
+
+      /* ---- human-readable debug report (paste into a bug report) ---- */
+      const debugReport = ref("");
+      const reportBusy = ref(false);
+      async function loadDebugReport() {
+        reportBusy.value = true;
+        try {
+          const res = await fetch("/api/debug/report");
+          debugReport.value = await res.text();
+        } catch (err) {
+          debugReport.value = `Gagal: ${err && err.message ? err.message : err}`;
+        } finally {
+          reportBusy.value = false;
+        }
+      }
+
+      /* ---- features that cannot work (missing tools) / are failing ---- */
+      const featureReport = ref(null);
+      async function loadFeatureReport() {
+        try {
+          const res = await fetch("/api/debug/features");
+          featureReport.value = await res.json();
+        } catch (err) {
+          featureReport.value = { ok: false, error: String(err && err.message ? err.message : err) };
+        }
+      }
+
       function triggerZipImport() {
         zipInputRef.value?.click();
       }
@@ -132,6 +202,13 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
         extraKeysMode,
         setExtraKeysMode,
         featureFlags,
+        langPacks,
+        langChoice,
+        langCurrent,
+        langSystem,
+        langCoverage,
+        langMissing,
+        pickLanguage,
         setFlag,
         TRACE_LEVELS,
         traceLevel,
@@ -143,6 +220,18 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
         debugSummary,
         debugLoading,
         loadDebugSummary,
+        LOG_FILES_UI,
+        logFile,
+        logTail,
+        logGrep,
+        logView,
+        logBusy,
+        loadLog,
+        debugReport,
+        reportBusy,
+        loadDebugReport,
+        featureReport,
+        loadFeatureReport,
         mcpInfo,
         mcpShowToken,
         mcpCopied,
@@ -164,28 +253,16 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
         />
 
         <div class="setup-section">
-          <span class="setup-label">Theme Studio (.zip / .json — Dedicated Theme Installer)</span>
-          <div class="chip-row">
-            <span
-              v-for="th in availableThemes"
-              :key="th.id"
-              class="theme-chip-wrap"
-            >
-              <button
-                type="button"
-                class="choice-chip"
-                :class="{ selected: activeTheme && activeTheme.id === th.id }"
-                @click="$emit('apply-theme', th)"
-              >{{ th.uiTheme === 'vs-dark' ? '🌑' : th.id === 'y2k-pastel-default' ? '🎀' : '☀️' }} {{ th.label }}</button>
-              <button
-                v-if="!th.builtin && th.dirName"
-                type="button"
-                class="mini-icon-btn"
-                title="Remove Custom Theme"
-                @click="$emit('delete-theme', th.dirName)"
-              >×</button>
-            </span>
-          </div>
+          <span class="setup-label">🎨 Color Theme — Theme Studio <span data-i18n-skip>({{ availableThemes.length }})</span></span>
+          <ThemeGallery
+            :themes="availableThemes"
+            :active-theme="activeTheme"
+            :busy="extBusy"
+            @apply="$emit('apply-theme', $event)"
+            @delete="$emit('delete-theme', $event)"
+            @install="$emit('install-theme-ext', $event)"
+            @search="$emit('search-theme-ext', $event)"
+          />
           <div class="chip-row" style="margin-top:6px">
             <button
               type="button"
@@ -198,14 +275,40 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
               class="tool-pill pill-load"
               :disabled="extBusy"
               @click="$emit('export-theme-zip', activeTheme?.extId || '')"
-            >⬇️ Export Active Theme (.zip)</button>
+            >⬇️ Export Active Theme</button>
           </div>
           <div v-if="extError" class="search-error-banner" style="margin-top:6px">{{ extError }}</div>
           <div v-if="extMessage" class="search-status-banner" style="margin-top:6px">{{ extMessage }}</div>
         </div>
 
         <div class="setup-section">
-          <span class="setup-label">Workbench Panel Style</span>
+          <span class="setup-label">Language — follows the system with Auto</span>
+          <div class="chip-row">
+            <button
+              type="button"
+              class="choice-chip"
+              :class="{ selected: langChoice === 'auto' }"
+              @click="pickLanguage('auto')"
+            >🌐 Auto (system language)</button>
+            <button
+              v-for="p in langPacks"
+              :key="p.id"
+              type="button"
+              class="choice-chip"
+              :class="{ selected: langChoice === p.id }"
+              data-i18n-skip
+              @click="pickLanguage(p.id)"
+            >{{ p.nativeName }}</button>
+          </div>
+          <p class="mbb-debug-note">
+            <span>System language:</span> <code data-i18n-skip>{{ langSystem || "?" }}</code> → <code data-i18n-skip>{{ langCurrent }}</code>
+            <template v-for="c in langCoverage" :key="c.id"><template v-if="c.id === langCurrent && c.id !== 'en'"> · <span>Translated:</span> {{ c.translated }}/{{ c.of }}</template></template>
+            <template v-if="langMissing && langCurrent !== 'en'"> · <span>Untranslated text on screen:</span> {{ langMissing }} (mochi.lang())</template>
+          </p>
+        </div>
+
+        <div class="setup-section">
+          <span class="setup-label">Workbench Panel Style (layout look, not the colors)</span>
           <div class="chip-row">
             <button
               type="button"
@@ -289,7 +392,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
         </div>
 
         <div class="setup-section">
-          <span class="setup-label">Debug — boot.log · ide.log · parameter.log (.ide/logs)</span>
+          <span class="setup-label">Debug — gaps.log · ide.log · parameter.log · boot.log (.ide/logs)</span>
           <div class="chip-row">
             <button
               v-for="opt in TRACE_LEVELS"
@@ -305,6 +408,8 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
             <input v-model="markLabel" type="text" class="pastel-input" placeholder="Nama penanda, mis. 'drag select editor'" @keydown.enter="markLogs" />
             <button type="button" class="tool-pill pill-go" @click="markLogs">📍 Tandai log</button>
             <button type="button" class="tool-pill pill-view" :disabled="debugLoading" @click="loadDebugSummary">{{ debugLoading ? '⏳' : '🧭' }} Ringkasan GAP</button>
+            <button type="button" class="tool-pill pill-view" @click="loadFeatureReport">🚧 Fitur kurang</button>
+            <button type="button" class="tool-pill pill-view" :disabled="reportBusy" @click="loadDebugReport">{{ reportBusy ? '⏳' : '🧾' }} Laporan</button>
           </div>
           <p v-if="markStatus" class="mbb-debug-note">{{ markStatus }}</p>
           <div v-if="debugSummary" class="mbb-debug-summary">
@@ -314,6 +419,8 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
                 API: {{ debugSummary.api.total }} panggilan · {{ debugSummary.api.failed }} gagal · {{ debugSummary.api.errors }} error · {{ debugSummary.api.slow }} lambat
                 <span v-if="debugSummary.api.inflight.length"> · {{ debugSummary.api.inflight.length }} masih berjalan</span>
               </div>
+              <div v-if="debugSummary.runId">Run <code>{{ debugSummary.runId }}</code> · uptime {{ Math.round(debugSummary.uptimeMs / 1000) }}s · journal dipulihkan: {{ debugSummary.journalRestored }} baris</div>
+              <div v-if="debugSummary.tools && debugSummary.tools.missing.length">Tool hilang: <code>{{ debugSummary.tools.missing.join(", ") }}</code></div>
               <div v-if="Object.keys(debugSummary.gapsByKind).length">
                 GAP: <span v-for="(n, k) in debugSummary.gapsByKind" :key="k" class="ext-chip">{{ k }} × {{ n }}</span>
               </div>
@@ -330,6 +437,48 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
                 </li>
               </ul>
             </template>
+          </div>
+          <div v-if="featureReport" class="mbb-debug-summary">
+            <div v-if="featureReport.ok === false">{{ featureReport.error }}</div>
+            <template v-else>
+              <div v-if="featureReport.features.blocked.length">Tidak bisa jalan (tool kurang):</div>
+              <ul v-if="featureReport.features.blocked.length">
+                <li v-for="f in featureReport.features.blocked" :key="f.feature">
+                  <code>{{ f.feature }}</code> butuh {{ (f.needs || []).join(", ") }}<small v-if="f.why"> — {{ f.why }}</small>
+                </li>
+              </ul>
+              <div v-if="featureReport.features.failing.length">Gagal saat dipakai:</div>
+              <ul v-if="featureReport.features.failing.length">
+                <li v-for="f in featureReport.features.failing.slice(0, 15)" :key="f.feature">
+                  <code>{{ f.feature }}</code> ×{{ f.fail }}<small v-if="f.extra && f.extra.error"> — {{ f.extra.error }}</small>
+                </li>
+              </ul>
+              <div v-if="!featureReport.features.blocked.length && !featureReport.features.failing.length">Tidak ada fitur yang terblokir atau gagal.</div>
+            </template>
+          </div>
+          <div class="mbb-debug-row">
+            <button
+              v-for="f in LOG_FILES_UI"
+              :key="f"
+              type="button"
+              class="choice-chip"
+              :class="{ selected: logFile === f }"
+              @click="loadLog(f)"
+            >📄 {{ f }}.log</button>
+          </div>
+          <div class="mbb-debug-row">
+            <input v-model="logGrep" type="text" class="pastel-input" placeholder="grep, mis. GAP|FAIL|ERROR" @keydown.enter="loadLog()" />
+            <button type="button" class="tool-pill pill-view" :disabled="logBusy" @click="loadLog()">{{ logBusy ? '⏳' : '🔍' }} Ambil log</button>
+          </div>
+          <div v-if="logView" class="mbb-debug-summary">
+            <div v-if="logView.ok === false">{{ logView.error }}</div>
+            <template v-else>
+              <div>{{ logView.file }} — {{ logView.totalLines }} baris</div>
+              <pre class="mbb-debug-log">{{ logView.lines.join("\\n") }}</pre>
+            </template>
+          </div>
+          <div v-if="debugReport">
+            <pre class="mbb-debug-log">{{ debugReport }}</pre>
           </div>
         </div>
 

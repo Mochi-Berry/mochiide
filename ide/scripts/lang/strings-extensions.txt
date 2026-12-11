@@ -1,0 +1,101 @@
+# Extensions, marketplace, extension details, themes.
+- || Extensions || Ekstensi
+- || EXTENSIONS || EKSTENSI
+- || Exts || Ekst
+- || Installed || Terpasang
+- || Marketplace || Marketplace
+- || No Extensions Installed || Belum Ada Ekstensi Terpasang
+- || Refresh Installed Extensions || Segarkan Ekstensi Terpasang
+- || Search Installed or Open VSX... || Cari yang terpasang atau di Open VSX...
+- || Search Open VSX Online || Cari di Open VSX Online
+- || Browse Open VSX Marketplace || Jelajahi Marketplace Open VSX
+- || Open VSX Online || Open VSX Online
+- || Open VSX query failed || Kueri Open VSX gagal
+- || Install .vsix / .zip from Disk... || Pasang .vsix / .zip dari Disk...
+- || Install .vsix or .zip Extension from File || Pasang Ekstensi .vsix atau .zip dari File
+- || Install (.vsix) || Pasang (.vsix)
+- || Install Extension (.vsix) || Pasang Ekstensi (.vsix)
+- || Install from local path || Pasang dari path lokal
+- || Install real VS Code (.vsix) or flexible (.zip) extensions from your disk or Open VSX Registry. (Themes live in ⚙️ Settings.) || Pasang ekstensi VS Code asli (.vsix) atau fleksibel (.zip) dari disk atau Open VSX Registry. (Tema ada di ⚙️ Pengaturan.)
+- || Install failed || Pemasangan gagal
+- || VSIX install failed || Pemasangan VSIX gagal
+- || Extension upload failed || Unggah ekstensi gagal
+- || Uninstall failed || Gagal mencopot
+- || Toggle failed || Gagal mengubah status
+- || Restart failed || Gagal memulai ulang
+- || Activation failed || Aktivasi gagal
+- || Failed to trust extension || Gagal mempercayai ekstensi
+- || Failed to fetch versions || Gagal mengambil versi
+- || Fetching versions from Open VSX... || Mengambil versi dari Open VSX...
+- || Loading versions from Open VSX... || Memuat versi dari Open VSX...
+- || Loading extension details... || Memuat detail ekstensi...
+- || Change Version via Open VSX || Ganti Versi lewat Open VSX
+- || Switch Version || Ganti Versi
+- || Filter version... || Saring versi...
+- || Filter version (e.g. 0.4)... || Saring versi (mis. 0.4)...
+- || No matching version. || Tidak ada versi yang cocok.
+- || No other versions found on Open VSX. || Tidak ada versi lain di Open VSX.
+- || Pre-release || Pra-rilis
+- || DETAILS || DETAIL
+- || FEATURES || FITUR
+- || CHANGELOG || CHANGELOG
+- || CHANGES || PERUBAHAN
+- || No README.md provided by this extension package. || Paket ekstensi ini tidak menyertakan README.md.
+- || No CHANGELOG.md provided by this extension package. || Paket ekstensi ini tidak menyertakan CHANGELOG.md.
+- || Extension details open in the main editor group. || Detail ekstensi terbuka di grup editor utama.
+- || Installation || Pemasangan
+- || Identifier || Pengenal
+- || Published || Diterbitkan
+- || Last Released || Rilis Terakhir
+- || Publisher || Penerbit
+- || Verified publisher || Penerbit terverifikasi
+- || Rating || Rating
+- || Categories || Kategori
+- || Tags || Tag
+- || Resources || Sumber Daya
+- || Requirements || Persyaratan
+- || Dependencies || Dependensi
+- || Extension Pack || Paket Ekstensi
+- || Homepage || Beranda
+- || Issues || Masalah
+- || License || Lisensi
+- || Commands || Perintah
+- || Keyboard Shortcuts || Pintasan Keyboard
+- || Languages || Bahasa
+- || Snippets || Snippet
+- || Views || Tampilan
+- || Debuggers || Debugger
+- || TextMate Grammars || Grammar TextMate
+- || Color Themes || Tema Warna
+- || File Icon Themes || Tema Ikon File
+- || Activation: || Aktivasi:
+- || ACTIVATED AT || DIAKTIFKAN PADA
+- || EXTENSION HOST || EXTENSION HOST
+- || Starting the Extension Host… || Menjalankan Extension Host…
+- || Starting the Extension Host — running || Menjalankan Extension Host — menjalankan
+- || The Extension Host could not start this extension: || Extension Host tidak bisa menjalankan ekstensi ini:
+- || Install the extension to run it in the Extension Host. || Pasang ekstensi agar bisa dijalankan di Extension Host.
+- || The extension is disabled — press || Ekstensi dinonaktifkan — tekan
+- || above and it starts by itself. || di atas dan ekstensi akan berjalan sendiri.
+- || above, then it starts by itself. || di atas, lalu ekstensi berjalan sendiri.
+- || This extension ships native binaries: press || Ekstensi ini membawa binary native: tekan
+- || This extension's native binaries do not support this device ( || Binary native ekstensi ini tidak mendukung perangkat ini (
+- || Trust Binary || Percayai Binary
+- || RESOLVED MODULES (vscode + node_modules + mochi_modules) || MODUL TERSELESAIKAN (vscode + node_modules + mochi_modules)
+- || Enable on : || Aktifkan pada :
+- || Import Theme (.zip / .vsix / .json) || Impor Tema (.zip / .vsix / .json)
+- || Export Active Theme (.zip) || Ekspor Tema Aktif (.zip)
+- || Export zip failed || Ekspor zip gagal
+- || Remove Custom Theme || Hapus Tema Kustom
+- || Failed to remove theme || Gagal menghapus tema
+- || Theme upload failed || Unggah tema gagal
+- || Theme Studio (.zip / .json — Dedicated Theme Installer) || Theme Studio (.zip / .json — Pemasang Tema Khusus)
+- || Settings & Theme Studio (.zip) || Pengaturan & Theme Studio (.zip)
+- || Auto (Follow Theme) || Otomatis (Ikuti Tema)
+- || Y2K Pastel Scrapbook (Default) || Y2K Pastel Scrapbook (Bawaan)
+- || Workbench Panel Style || Gaya Panel Workbench
+- || VS Code Flat Panels || Panel Datar VS Code
+- || Polaroid Mascot Expression Style || Gaya Ekspresi Maskot Polaroid
+- || Active Reactions || Reaksi Aktif
+- || Calm Mode || Mode Tenang
+- || Click a photo card to replace the mascot PNG image || Klik kartu foto untuk mengganti gambar PNG maskot

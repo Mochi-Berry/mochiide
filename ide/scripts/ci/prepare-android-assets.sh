@@ -84,7 +84,7 @@ ls -la "$JNI"
 # Native modules (mochiproc, mochinode_net, mochinapi) come with MochiBerry in the rootfs.
 STAGE="$WORK/mochi-ide"
 mkdir -p "$STAGE"
-for d in src public vendor mochi_modules templates; do
+for d in src public lang themes vendor mochi_modules templates; do
   [ -d "$d" ] || continue
   tar cf - --exclude='*.o' --exclude='*.dll' --exclude='*.so' --exclude='*.dylib' \
     --exclude='mochi_modules/*/test' --exclude='src/native/conpty' "$d" | (cd "$STAGE" && tar xf -)

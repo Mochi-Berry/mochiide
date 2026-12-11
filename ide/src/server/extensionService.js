@@ -72,6 +72,8 @@ function unzipCmd(archive, destDir) {
 const IDE_DIR = `${IDE_ROOT}/.ide`;
 const EXT_STORE_DIR = `${IDE_DIR}/extensions`;
 const THEMES_STORE_DIR = `${IDE_DIR}/themes`;
+/** themes shipped with the IDE (ide/themes): Mochi themes + VS Code's own built-in themes, read-only */
+const BUILTIN_THEMES_DIR = `${IDE_ROOT}/themes`;
 const EXT_REGISTRY_FILE = `${IDE_DIR}/extensions.json`;
 const DOWNLOAD_TMP_DIR = `${IDE_DIR}/tmp`;
 const MOCHI_MODULES_DIR = `${IDE_DIR}/mochi_modules`;
@@ -236,7 +238,7 @@ function mergeVsCodeThemeChain(themeFilePath, visited = new Set()) {
     return { colors: {}, tokenColors: [], semanticTokenColors: {}, semanticHighlighting: true };
   }
   visited.add(cleanPath);
-  const raw = readJsoncFile(cleanPath, {});
+  const raw = /\.tmTheme$/i.test(cleanPath) ? readTmTheme(cleanPath) : readJsoncFile(cleanPath, {});
   let base = { colors: {}, tokenColors: [], semanticTokenColors: {}, semanticHighlighting: false };
   if (raw && typeof raw.include === "string" && raw.include.trim()) {
     base = mergeVsCodeThemeChain(resolveThemeIncludePath(cleanPath, raw.include), visited);
@@ -244,6 +246,8 @@ function mergeVsCodeThemeChain(themeFilePath, visited = new Set()) {
 
   return {
     name: raw.name || base.name || "",
+    type: raw.type || base.type || "",
+    mochi: raw.mochi || base.mochi || null,
     colors: { ...(base.colors || {}), ...(raw.colors || {}) },
     tokenColors: [...(base.tokenColors || []), ...(Array.isArray(raw.tokenColors) ? raw.tokenColors : [])],
     semanticTokenColors: { ...(base.semanticTokenColors || {}), ...(raw.semanticTokenColors || {}) },
@@ -252,7 +256,84 @@ function mergeVsCodeThemeChain(themeFilePath, visited = new Set()) {
   };
 }
 
-function extractThemesFromContributes(extRoot, manifest, dirName, builtin = false) {
+/* ---- TextMate .tmTheme (XML plist) -> VS Code theme JSON ---- */
+function parsePlistValue(xml, pos) {
+  const tag = /<(dict|array|string|integer|real|true|false)\s*(\/?)>/g;
+  tag.lastIndex = pos;
+  const m = tag.exec(xml);
+  if (!m) return [null, xml.length];
+  const name = m[1];
+  let at = tag.lastIndex;
+  if (name === "true" || name === "false") return [name === "true", at];
+  if (m[2] === "/") return [name === "dict" ? {} : name === "array" ? [] : "", at];
+  if (name === "string" || name === "integer" || name === "real") {
+    const end = xml.indexOf(`</${name}>`, at);
+    const text = xml.slice(at, end).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+    return [name === "string" ? text : Number(text), end + name.length + 3];
+  }
+  if (name === "array") {
+    const out = [];
+    for (;;) {
+      const close = xml.indexOf("</array>", at);
+      const next = xml.slice(at).search(/<(dict|array|string|integer|real|true|false)\b/);
+      if (next < 0 || at + next > close) return [out, close + 8];
+      const [v, after] = parsePlistValue(xml, at + next);
+      out.push(v);
+      at = after;
+    }
+  }
+  const out = {};
+  for (;;) {
+    const close = xml.indexOf("</dict>", at);
+    const keyAt = xml.indexOf("<key>", at);
+    if (keyAt < 0 || keyAt > close) return [out, close + 7];
+    const keyEnd = xml.indexOf("</key>", keyAt);
+    const key = xml.slice(keyAt + 5, keyEnd);
+    const [v, after] = parsePlistValue(xml, keyEnd + 6);
+    out[key] = v;
+    at = after;
+  }
+}
+
+function readTmTheme(filePath) {
+  try {
+    const xml = String(std.loadFile(filePath) || "").replace(/<!--[\s\S]*?-->/g, "");
+    const start = xml.indexOf("<dict>");
+    if (start < 0) return {};
+    const [plist] = parsePlistValue(xml, start);
+    const rules = Array.isArray(plist.settings) ? plist.settings : [];
+    const global = (rules.find((r) => r && !r.scope) || {}).settings || {};
+    const colors = {};
+    const put = (k, v) => { if (v) colors[k] = v; };
+    put("editor.background", global.background);
+    put("editor.foreground", global.foreground);
+    put("editorCursor.foreground", global.caret);
+    put("editor.selectionBackground", global.selection);
+    put("editor.lineHighlightBackground", global.lineHighlight);
+    put("editorWhitespace.foreground", global.invisibles);
+    return {
+      name: plist.name || "",
+      colors,
+      tokenColors: rules.filter((r) => r && r.scope && r.settings).map((r) => ({ name: r.name, scope: r.scope, settings: r.settings }))
+    };
+  } catch {
+    return {};
+  }
+}
+
+/** a few colors that sum a theme up, for the theme picker */
+function themeSwatch(colors, mochi) {
+  const v = (mochi && mochi.vars) || {};
+  return [
+    v["--mochi-page-1"] || colors["titleBar.activeBackground"] || colors["activityBar.background"] || "",
+    colors["editor.background"] || v["--mochi-editor-bg"] || "",
+    v["--pink-300"] || colors["statusBar.background"] || colors["button.background"] || "",
+    v["--blue-300"] || colors["activityBar.activeBorder"] || colors["focusBorder"] || colors["tab.activeBorderTop"] || "",
+    v["--ink"] || colors["editor.foreground"] || colors["foreground"] || ""
+  ];
+}
+
+function extractThemesFromContributes(extRoot, manifest, dirName, builtin = false, source = "custom") {
   const themes = [];
   const rawThemes = manifest?.contributes?.themes;
   if (!Array.isArray(rawThemes)) return themes;
@@ -260,10 +341,13 @@ function extractThemesFromContributes(extRoot, manifest, dirName, builtin = fals
     if (!item || !item.path) continue;
     const themePath = `${extRoot}/${String(item.path).replace(/^\.\//, "")}`;
     const merged = mergeVsCodeThemeChain(themePath);
-    const panelStyle =
-      item.panelStyle ||
-      manifest.mbbide?.panelStyle ||
-      (item.uiTheme === "vs-dark" || item.uiTheme === "vs" ? "vscode-100" : "y2k-pastel");
+    // a theme with a mochi block paints the scrapbook workbench; any other VS Code theme
+    // (vs, vs-dark, hc-black, hc-light) gets the VS Code panel style
+    const panelStyle = merged.mochi
+      ? "y2k-pastel"
+      : item.panelStyle || manifest.mbbide?.panelStyle || "vscode-100";
+    const uiTheme = item.uiTheme || (merged.type === "light" ? "vs" : merged.type === "hcLight" ? "hc-light" : merged.type === "hc" ? "hc-black" : "vs-dark");
+    const category = merged.mochi?.category || item.mochiCategory || manifest.mbbide?.category || source;
 
     themes.push({
       id: item.id || item.label || "custom-theme",
@@ -271,8 +355,14 @@ function extractThemesFromContributes(extRoot, manifest, dirName, builtin = fals
       dirName,
       builtin,
       label: item.label || item.id || merged.name || "Custom Theme",
-      uiTheme: item.uiTheme || "vs-dark",
+      uiTheme,
       panelStyle,
+      source,
+      category,
+      description: merged.mochi?.description || "",
+      packageName: manifest.displayName || manifest.name || dirName,
+      mochi: merged.mochi || null,
+      swatch: themeSwatch(merged.colors || {}, merged.mochi),
       colors: merged.colors || {},
       tokenColors: merged.tokenColors || [],
       semanticTokenColors: merged.semanticTokenColors || {},
@@ -367,235 +457,75 @@ function migrateLegacyThemesOutOfExtensions() {
 function ensureDefaultThemePlugins() {
   ensureStoreDirs();
   migrateLegacyThemesOutOfExtensions();
-
-  const darkDir = `${THEMES_STORE_DIR}/ms-vscode.theme-dark-modern-2026`;
-  if (!fileExists(`${darkDir}/package.json`)) {
-    mkdirp(`${darkDir}/themes`);
-    writeJsonFile(`${darkDir}/package.json`, {
-      name: "theme-dark-modern-2026",
-      displayName: "VS Code Dark Modern (2026 Chain)",
-      publisher: "ms-vscode",
-      version: "1.99.2026",
-      builtin: true,
-      mbbide: { panelStyle: "vscode-100" },
-      contributes: {
-        themes: [
-          {
-            id: "vscode-dark-2026",
-            label: "VS Code Dark 2026 (100%)",
-            uiTheme: "vs-dark",
-            panelStyle: "vscode-100",
-            path: "./themes/2026-dark.json"
-          },
-          {
-            id: "vscode-dark-modern",
-            label: "VS Code Dark Modern",
-            uiTheme: "vs-dark",
-            panelStyle: "vscode-100",
-            path: "./themes/dark_modern.json"
-          }
-        ]
-      }
-    });
-
-    writeJsonFile(`${darkDir}/themes/dark_vs.json`, {
-      $schema: "vscode://schemas/color-theme",
-      name: "Dark (Visual Studio)",
-      colors: {
-        "editor.background": "#1E1E1E",
-        "editor.foreground": "#D4D4D4",
-        "editorLineNumber.foreground": "#858585",
-        "editorLineNumber.activeForeground": "#C6C6C6",
-        "editor.selectionBackground": "#264F78",
-        "editorCursor.foreground": "#AEAFAD"
-      },
-      tokenColors: [
-        { scope: ["comment", "punctuation.definition.comment"], settings: { foreground: "#6A9955", fontStyle: "italic" } },
-        { scope: ["string", "string.quoted", "string.template"], settings: { foreground: "#CE9178" } },
-        { scope: ["constant.numeric"], settings: { foreground: "#B5CEA8" } },
-        { scope: ["constant.language"], settings: { foreground: "#569CD6" } },
-        { scope: ["keyword", "storage.type", "storage.modifier"], settings: { foreground: "#569CD6" } },
-        { scope: ["keyword.operator"], settings: { foreground: "#D4D4D4" } },
-        { scope: ["entity.name.tag"], settings: { foreground: "#569CD6" } },
-        { scope: ["entity.other.attribute-name"], settings: { foreground: "#9CDCFE" } },
-        { scope: ["meta.preprocessor"], settings: { foreground: "#9B9B9B" } },
-        { scope: ["punctuation"], settings: { foreground: "#D4D4D4" } }
-      ]
-    });
-
-    writeJsonFile(`${darkDir}/themes/dark_plus.json`, {
-      $schema: "vscode://schemas/color-theme",
-      name: "Dark+ (default dark)",
-      include: "./dark_vs.json",
-      semanticHighlighting: true,
-      tokenColors: [
-        { scope: ["keyword.control", "keyword.control.flow", "keyword.control.import", "keyword.control.export"], settings: { foreground: "#C586C0" } },
-        { scope: ["entity.name.function", "support.function"], settings: { foreground: "#DCDCAA" } },
-        { scope: ["entity.name.type", "entity.name.class", "support.class", "support.type"], settings: { foreground: "#4EC9B0" } },
-        { scope: ["variable", "variable.other.readwrite", "variable.parameter"], settings: { foreground: "#9CDCFE" } },
-        { scope: ["variable.other.constant", "variable.other.enummember"], settings: { foreground: "#4FC1FF" } },
-        { scope: ["support.type.property-name.json", "meta.object-literal.key"], settings: { foreground: "#9CDCFE" } },
-        { scope: ["string.regexp"], settings: { foreground: "#D16969" } }
-      ],
-      semanticTokenColors: {
-        function: "#DCDCAA",
-        method: "#DCDCAA",
-        type: "#4EC9B0",
-        class: "#4EC9B0",
-        interface: "#4EC9B0",
-        parameter: "#9CDCFE",
-        variable: "#9CDCFE",
-        "variable.readonly": "#4FC1FF",
-        property: "#9CDCFE",
-        keyword: "#569CD6",
-        string: "#CE9178",
-        number: "#B5CEA8",
-        comment: "#6A9955"
-      }
-    });
-
-    writeJsonFile(`${darkDir}/themes/dark_modern.json`, {
-      $schema: "vscode://schemas/color-theme",
-      name: "Dark Modern",
-      include: "./dark_plus.json",
-      colors: {
-        "editor.background": "#1F1F1F",
-        "editor.foreground": "#CCCCCC",
-        "editorGutter.background": "#1F1F1F",
-        "editorLineNumber.foreground": "#6E7681",
-        "editorLineNumber.activeForeground": "#CCCCCC",
-        "editor.selectionBackground": "#264F78",
-        "editorCursor.foreground": "#AEAFAD",
-        "sideBar.background": "#181818",
-        "sideBar.foreground": "#CCCCCC",
-        "sideBar.border": "#2B2B2B",
-        "activityBar.background": "#181818",
-        "activityBar.foreground": "#D7D7D7",
-        "activityBar.activeBorder": "#0078D4",
-        "titleBar.activeBackground": "#181818",
-        "titleBar.activeForeground": "#CCCCCC",
-        "tab.activeBackground": "#1F1F1F",
-        "tab.inactiveBackground": "#181818",
-        "tab.activeForeground": "#FFFFFF",
-        "tab.border": "#2B2B2B",
-        "statusBar.background": "#181818",
-        "statusBar.foreground": "#CCCCCC",
-        "statusBar.accent": "#0078D4",
-        "panel.background": "#181818",
-        "terminal.background": "#181818",
-        "terminal.foreground": "#CCCCCC"
-      }
-    });
-
-    writeJsonFile(`${darkDir}/themes/2026-dark.json`, {
-      $schema: "vscode://schemas/color-theme",
-      name: "Dark 2026",
-      include: "./dark_modern.json",
-      colors: {
-        "editor.background": "#121314",
-        "editorGutter.background": "#121314",
-        "tab.activeBackground": "#121314",
-        "sideBar.background": "#181818",
-        "panel.background": "#181818",
-        "terminal.background": "#121314"
-      }
-    });
-  }
-
-  const lightDir = `${THEMES_STORE_DIR}/ms-vscode.theme-light-modern`;
-  if (!fileExists(`${lightDir}/package.json`)) {
-    mkdirp(`${lightDir}/themes`);
-    writeJsonFile(`${lightDir}/package.json`, {
-      name: "theme-light-modern",
-      displayName: "VS Code Light Modern (100%)",
-      publisher: "ms-vscode",
-      version: "1.99.0",
-      builtin: true,
-      mbbide: { panelStyle: "vscode-100" },
-      contributes: {
-        themes: [
-          {
-            id: "vscode-light-modern",
-            label: "VS Code Light Modern (100%)",
-            uiTheme: "vs",
-            panelStyle: "vscode-100",
-            path: "./themes/light_modern.json"
-          }
-        ]
-      }
-    });
-    writeJsonFile(`${lightDir}/themes/light_modern.json`, {
-      $schema: "vscode://schemas/color-theme",
-      name: "Light Modern",
-      semanticHighlighting: true,
-      colors: {
-        "editor.background": "#FFFFFF",
-        "editor.foreground": "#3B3B3B",
-        "editorGutter.background": "#FFFFFF",
-        "editorLineNumber.foreground": "#6E7681",
-        "editorLineNumber.activeForeground": "#171184",
-        "editor.selectionBackground": "#ADD6FF",
-        "editorCursor.foreground": "#000000",
-        "sideBar.background": "#F8F8F8",
-        "sideBar.foreground": "#3B3B3B",
-        "sideBar.border": "#E5E5E5",
-        "activityBar.background": "#F8F8F8",
-        "activityBar.foreground": "#3B3B3B",
-        "activityBar.activeBorder": "#005FB8",
-        "titleBar.activeBackground": "#F8F8F8",
-        "titleBar.activeForeground": "#3B3B3B",
-        "tab.activeBackground": "#FFFFFF",
-        "tab.inactiveBackground": "#F8F8F8",
-        "tab.activeForeground": "#3B3B3B",
-        "tab.border": "#E5E5E5",
-        "statusBar.background": "#F8F8F8",
-        "statusBar.foreground": "#3B3B3B",
-        "statusBar.accent": "#005FB8",
-        "panel.background": "#F8F8F8",
-        "terminal.background": "#FFFFFF",
-        "terminal.foreground": "#3B3B3B"
-      },
-      tokenColors: [
-        { scope: ["comment", "punctuation.definition.comment"], settings: { foreground: "#008000", fontStyle: "italic" } },
-        { scope: ["string", "string.quoted", "string.template"], settings: { foreground: "#A31515" } },
-        { scope: ["constant.numeric"], settings: { foreground: "#098658" } },
-        { scope: ["constant.language"], settings: { foreground: "#0000FF" } },
-        { scope: ["keyword", "storage.type", "storage.modifier"], settings: { foreground: "#0000FF" } },
-        { scope: ["keyword.control", "keyword.control.flow"], settings: { foreground: "#AF00DB" } },
-        { scope: ["entity.name.function", "support.function"], settings: { foreground: "#795E26" } },
-        { scope: ["entity.name.type", "entity.name.class", "support.type"], settings: { foreground: "#267F99" } },
-        { scope: ["variable", "variable.parameter"], settings: { foreground: "#001080" } },
-        { scope: ["variable.other.constant"], settings: { foreground: "#0070C1" } },
-        { scope: ["support.type.property-name.json", "meta.object-literal.key"], settings: { foreground: "#0451A5" } },
-        { scope: ["entity.name.tag"], settings: { foreground: "#800000" } },
-        { scope: ["entity.other.attribute-name"], settings: { foreground: "#E50000" } }
-      ],
-      semanticTokenColors: {
-        function: "#795E26",
-        method: "#795E26",
-        type: "#267F99",
-        class: "#267F99",
-        variable: "#001080",
-        "variable.readonly": "#0070C1",
-        keyword: "#0000FF",
-        string: "#A31515",
-        comment: "#008000"
-      }
-    });
+  // older builds generated stand-ins for VS Code's dark/light modern themes in .ide/themes;
+  // the real ones ship in ide/themes now (vscode.theme-defaults)
+  for (const dirName of ["ms-vscode.theme-dark-modern-2026", "ms-vscode.theme-light-modern"]) {
+    const dir = `${THEMES_STORE_DIR}/${dirName}`;
+    if (fileExists(`${dir}/package.json`) && readJsonFile(`${dir}/package.json`, {}).builtin) {
+      removeDirRecursive(dir, THEMES_STORE_DIR);
+    }
   }
 }
 
-export function listAllThemes() {
-  ensureDefaultThemePlugins();
-  const themes = [];
-  for (const dirName of listDirSafe(THEMES_STORE_DIR)) {
-    const located = locateManifestRoot(`${THEMES_STORE_DIR}/${dirName}`, true);
+let builtinThemesCache = null;
+
+function themesInDir(root, { builtin, source }) {
+  const out = [];
+  for (const dirName of listDirSafe(root)) {
+    const located = locateManifestRoot(`${root}/${dirName}`, !builtin);
     if (!located) continue;
-    const isBuiltin = Boolean(located.manifest?.builtin);
-    const extracted = extractThemesFromContributes(located.extRoot, located.manifest, dirName, isBuiltin);
-    themes.push(...extracted);
+    const src = source || (located.manifest?.publisher === "vscode" ? "vscode-builtin" : located.manifest?.publisher === "mochiberry" ? "mochi" : "custom");
+    out.push(...extractThemesFromContributes(located.extRoot, located.manifest, dirName, builtin || Boolean(located.manifest?.builtin), src));
   }
-  return { ok: true, themesStoreDir: THEMES_STORE_DIR, themes };
+  return out;
+}
+
+/** color themes of installed (and enabled) VS Code extensions: a theme .vsix from Open VSX works as-is */
+function themesOfInstalledExtensions() {
+  const reg = loadRegistryState();
+  const out = [];
+  for (const dirName of listDirSafe(EXT_STORE_DIR)) {
+    const meta = Object.values(reg.extensions || {}).find((e) => e.dirName === dirName) || {};
+    if (meta.enabled === false) continue;
+    const located = locateManifestRoot(`${EXT_STORE_DIR}/${dirName}`, false);
+    if (!located || !Array.isArray(located.manifest?.contributes?.themes)) continue;
+    const themes = extractThemesFromContributes(located.extRoot, located.manifest, dirName, false, "extension");
+    for (const t of themes) {
+      t.extId = meta.id || t.extId;
+      t.removable = false; // uninstall it from Extensions
+    }
+    out.push(...themes);
+  }
+  return out;
+}
+
+const summarizeTheme = (t) => {
+  const { colors, tokenColors, semanticTokenColors, ...rest } = t;
+  return { ...rest, mochi: t.mochi ? { ...t.mochi, vars: undefined } : null };
+};
+
+/** every theme: shipped (Mochi + VS Code built-in), imported (.ide/themes) and from installed extensions */
+function collectThemes() {
+  ensureDefaultThemePlugins();
+  if (!builtinThemesCache) builtinThemesCache = themesInDir(BUILTIN_THEMES_DIR, { builtin: true });
+  return [...builtinThemesCache, ...themesInDir(THEMES_STORE_DIR, { builtin: false, source: "custom" }), ...themesOfInstalledExtensions()];
+}
+
+/** full theme (colors, tokenColors, mochi vars) by id */
+export function getThemeById(id) {
+  const want = String(id || "");
+  const theme = collectThemes().find((t) => t.id === want || t.label === want);
+  if (!theme) throw new Error(`Theme not found: ${want}`);
+  return { ok: true, theme };
+}
+
+/**
+ * Theme list. Summaries by default (no colors: 130+ themes would weigh ~1.5 MB); full=true for
+ * everything. The picker loads one full theme with getThemeById when it is applied.
+ */
+export function listAllThemes({ full = false } = {}) {
+  const themes = collectThemes();
+  return { ok: true, themesStoreDir: THEMES_STORE_DIR, builtinDir: BUILTIN_THEMES_DIR, themes: full ? themes : themes.map(summarizeTheme) };
 }
 
 export function uploadThemeZipPackage({ filename = "custom-theme.zip", base64 = "" }) {
@@ -665,8 +595,8 @@ export function deleteCustomTheme(dirName) {
   if (!clean) throw new Error("Theme directory name is required.");
   const targetDir = `${THEMES_STORE_DIR}/${clean}`;
   const located = locateManifestRoot(targetDir, true);
-  if (located?.manifest?.builtin) {
-    throw new Error("Built-in VS Code reference themes cannot be deleted.");
+  if (!located || located?.manifest?.builtin) {
+    throw new Error("Built-in themes cannot be deleted.");
   }
   removeDirRecursive(targetDir, THEMES_STORE_DIR);
   return listAllThemes();
@@ -674,29 +604,53 @@ export function deleteCustomTheme(dirName) {
 
 export function exportThemeZipPackage(themeIdOrDir = "") {
   ensureDefaultThemePlugins();
+  const want = String(themeIdOrDir || "");
+  let root = "";
   let targetDirName = "";
-  for (const dirName of listDirSafe(THEMES_STORE_DIR)) {
-    const located = locateManifestRoot(`${THEMES_STORE_DIR}/${dirName}`, true);
-    if (!located) continue;
-    const match = (located.manifest?.contributes?.themes || []).some(
-      (t) => t.id === themeIdOrDir || t.label === themeIdOrDir
-    );
-    if (dirName === themeIdOrDir || match) {
-      targetDirName = dirName;
-      break;
+  for (const base of [THEMES_STORE_DIR, BUILTIN_THEMES_DIR]) {
+    for (const dirName of listDirSafe(base)) {
+      const located = locateManifestRoot(`${base}/${dirName}`, true);
+      if (!located) continue;
+      const match = (located.manifest?.contributes?.themes || []).some((t) => t.id === want || t.label === want);
+      if (dirName === want || match) {
+        root = base;
+        targetDirName = dirName;
+        break;
+      }
     }
+    if (targetDirName) break;
   }
-  if (!targetDirName) {
-    targetDirName = "ms-vscode.theme-dark-modern-2026";
+
+  // one theme as a VS Code color theme .json (imports back here, works in VS Code): used for
+  // themes of installed extensions and where no zip tool exists (Android has no zip)
+  const zipTool = IS_WINDOWS ? `${TOOL.tar} -a -cf` : hasTool("zip") ? "zip" : "";
+  if (!targetDirName || !zipTool) {
+    const { theme } = getThemeById(want || "mochi.y2k-scrapbook-default");
+    const json = JSON.stringify(
+      { $schema: "vscode://schemas/color-theme", name: theme.label, type: theme.uiTheme === "vs" || theme.uiTheme === "hc-light" ? "light" : "dark", semanticHighlighting: theme.semanticHighlighting, colors: theme.colors, tokenColors: theme.tokenColors, semanticTokenColors: theme.semanticTokenColors, ...(theme.mochi ? { mochi: theme.mochi } : {}) },
+      null,
+      2
+    );
+    // UTF-8 bytes without TextEncoder (not every mbjs build has it)
+    const utf8 = unescape(encodeURIComponent(json));
+    const bytes = new Uint8Array(utf8.length);
+    for (let i = 0; i < utf8.length; i += 1) bytes[i] = utf8.charCodeAt(i);
+    return {
+      ok: true,
+      filename: `${String(theme.id).replace(/[^A-Za-z0-9._-]/g, "_")}.json`,
+      sizeBytes: bytes.length,
+      base64: bytesToBase64(bytes)
+    };
   }
 
   const zipName = `${targetDirName}.zip`;
   const zipPath = `${DOWNLOAD_TMP_DIR}/${zipName}`;
-  const res = exec(`${TOOL.tar} -a -cf "${zipPath}" -C "${THEMES_STORE_DIR}" "${targetDirName}"`, {
-    mergeStderr: true
-  });
+  const cmd = IS_WINDOWS
+    ? `${TOOL.tar} -a -cf "${zipPath}" -C "${root}" "${targetDirName}"`
+    : `cd "${root}" && rm -f "${zipPath}" && zip -qr "${zipPath}" "${targetDirName}"`;
+  const res = exec(cmd, { mergeStderr: true });
   if (!res.ok || !fileExists(zipPath)) {
-    throw new Error(`Failed to package .zip: ${res.stdout || "tar.exe error"}`);
+    throw new Error(`Failed to package .zip: ${res.stdout || "zip error"}`);
   }
 
   const f = std.open(zipPath, "rb");

@@ -1,7 +1,7 @@
 window.__MBB.define("composables/useExtensions", (require, exports) => {
   const { computed, reactive, ref } = window.Vue;
   const { apiClient } = require("services/apiClient");
-  const { Y2K_PASTEL_THEME, applyThemeToDocument } = require("services/vscodeThemeEngine");
+  const { Y2K_PASTEL_THEME, applyThemeToDocument, migrateThemeId, DEFAULT_THEME_ID } = require("services/vscodeThemeEngine");
 
   function readFileAsBase64(file) {
     return new Promise((resolve, reject) => {
@@ -34,13 +34,54 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
     const activeThemeLabel = ref("");
     const panelStyleOverride = ref("auto");
 
-    const availableThemes = computed(() => [
-      { ...Y2K_PASTEL_THEME, extId: "builtin", builtin: true },
-      ...(installedThemes.value || [])
-    ]);
+    // the server lists every theme (shipped Mochi + VS Code built-in, imported, installed
+    // extensions) as summaries; the default is always there even when the server is not
+    const availableThemes = computed(() => {
+      const list = installedThemes.value || [];
+      return list.some((t) => t.id === DEFAULT_THEME_ID) ? list : [{ ...Y2K_PASTEL_THEME, extId: "builtin" }, ...list];
+    });
+    /** full themes (colors, tokenColors, mochi palette) fetched on demand, by id */
+    const fullThemes = new Map([[DEFAULT_THEME_ID, Y2K_PASTEL_THEME]]);
+    async function fullTheme(theme) {
+      if (!theme || !theme.id) return Y2K_PASTEL_THEME;
+      if (theme.colors && theme.tokenColors) return theme;
+      if (fullThemes.has(theme.id)) return { ...theme, ...fullThemes.get(theme.id) };
+      try {
+        const res = await apiClient.getTheme(theme.id);
+        if (res && res.theme) {
+          fullThemes.set(theme.id, res.theme);
+          return { ...theme, ...res.theme };
+        }
+      } catch {
+        /* offline: keep what we have */
+      }
+      return theme;
+    }
+
+    let themeRefresh = null;
+    function scheduleThemeRefresh(installedId) {
+      clearTimeout(themeRefresh);
+      themeRefresh = setTimeout(async () => {
+        const before = new Set((installedThemes.value || []).map((t) => t.id));
+        try {
+          const list = await refreshThemeList();
+          if (installedId) {
+            const fresh = list.find((t) => t.source === "extension" && t.extId === installedId && !before.has(t.id));
+            if (fresh) applyContributedTheme(fresh);
+          }
+          if (activeTheme.value && activeTheme.value.source === "extension" && !list.some((t) => t.id === activeTheme.value.id)) {
+            applyContributedTheme(Y2K_PASTEL_THEME); // its extension was removed or disabled
+          }
+        } catch {
+          /* offline */
+        }
+      }, 150);
+    }
 
     function hydrateExtensionPayload(data) {
       if (!data) return;
+      // install responses carry the new extension: its theme gets applied
+      scheduleThemeRefresh(data.extension && data.extension.id ? data.extension.id : "");
       if (data.host) hostInfo.value = data.host;
       if (Array.isArray(data.extensions)) {
         extensions.value = data.extensions;
@@ -113,8 +154,11 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
       }
     }
 
-    function applyEffectiveTheme(themeObj) {
-      const base = themeObj && themeObj.id ? themeObj : Y2K_PASTEL_THEME;
+    let applySeq = 0;
+    async function applyEffectiveTheme(themeObj) {
+      const seq = (applySeq += 1);
+      const base = await fullTheme(themeObj && themeObj.id ? themeObj : Y2K_PASTEL_THEME);
+      if (seq !== applySeq) return; // a newer pick won
       const effectivePanelStyle =
         panelStyleOverride.value === "auto"
           ? base.panelStyle || "y2k-pastel"
@@ -125,7 +169,7 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
         panelStyle: effectivePanelStyle
       };
       activeTheme.value = resolved;
-      activeThemeLabel.value = resolved.id === "y2k-pastel-default" ? "" : (resolved.label || resolved.id);
+      activeThemeLabel.value = resolved.id === DEFAULT_THEME_ID ? "" : (resolved.label || resolved.id);
       applyThemeToDocument(resolved);
     }
 
@@ -139,14 +183,17 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
       applyEffectiveTheme(activeTheme.value);
     }
 
+    async function refreshThemeList() {
+      const res = await apiClient.getThemes();
+      if (Array.isArray(res?.themes)) installedThemes.value = res.themes;
+      return installedThemes.value;
+    }
+
     async function loadThemes() {
       try {
-        const res = await apiClient.getThemes();
-        if (Array.isArray(res?.themes)) {
-          installedThemes.value = res.themes;
-        }
+        await refreshThemeList();
         try {
-          const savedId = localStorage.getItem("mbbide_theme_id");
+          const savedId = migrateThemeId(localStorage.getItem("mbbide_theme_id") || "");
           const savedPanel = localStorage.getItem("mbbide_panel_style");
           if (savedPanel) panelStyleOverride.value = savedPanel;
           if (savedId) {
@@ -428,7 +475,7 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
       const picked = theme || Y2K_PASTEL_THEME;
       applyEffectiveTheme(picked);
       try {
-        localStorage.setItem("mbbide_theme_id", picked.id || "y2k-pastel-default");
+        localStorage.setItem("mbbide_theme_id", picked.id || DEFAULT_THEME_ID);
         localStorage.setItem("mbbide_panel_style", panelStyleOverride.value);
       } catch {
         /* ignore */
@@ -457,6 +504,7 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
       loadExtensions,
       loadExtensionPreviewDetails,
       loadThemes,
+      refreshThemeList,
       searchOpenVsx,
       installArchive,
       uploadExtensionFile,

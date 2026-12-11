@@ -7,6 +7,12 @@ import { registerEngineRoutes } from "./routes/engineRoutes.js";
 import { registerWorkspaceRoutes } from "./routes/workspaceRoutes.js";
 import { registerGitRoutes } from "./routes/gitRoutes.js";
 import { registerTerminalRoutes } from "./routes/terminalRoutes.js";
+import { registerScmCompatRoutes } from "./routes/scmCompatRoutes.js";
+import { registerExtensionsCompatRoutes } from "./routes/extensionsCompatRoutes.js";
+import { registerBuildRoutes } from "./routes/buildRoutes.js";
+import { registerDebugRoutes } from "./routes/debugRoutes.js";
+import { registerMcpRoutes } from "./routes/mcpRoutes.js";
+import { apiLogMiddleware } from "./debug/debugLog.js";
 import { createFrontendCache } from "../src/server/frontendCache.js";
 
 const MIME_TYPES = {
@@ -44,14 +50,27 @@ export function createApp() {
     return c.json({ error: String(err && err.message ? err.message : err) }, 500);
   });
 
-  app.notFound((c) => c.json({ error: "Not Found", path: c.req.path }, 404));
+  app.notFound((c) => {
+    if (String(c.req.path).startsWith("/api")) {
+      return c.json({ error: `API endpoint not found (${c.req.method} ${c.req.path}) — restart server if newly updated.` }, 404);
+    }
+    return c.json({ error: "Not Found", path: c.req.path }, 404);
+  });
 
   app.get("/healthz", (c) => c.json({ ok: true, stack: "HVM (Hono + VueJS + MochiBerry)" }));
 
+  // parameter.log: every /api call (skips the chatty /api/debug/* and /api/agent/bridge/poll)
+  app.use("/api/*", apiLogMiddleware());
+
+  registerMcpRoutes(app);   // /mcp + /api/agent/*
   registerEngineRoutes(app);
   registerWorkspaceRoutes(app);
   registerGitRoutes(app);
   registerTerminalRoutes(app);
+  registerScmCompatRoutes(app);
+  registerExtensionsCompatRoutes(app);
+  registerBuildRoutes(app);
+  registerDebugRoutes(app);
 
   /* MBBIDE_UI=public serves the full workbench (public/src, same UI as the mbjs server) instead
    * of the dist/ SPA. Used by the KMP hosts (Linux/macOS desktop and Android/Alpine). */

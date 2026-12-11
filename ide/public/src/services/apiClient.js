@@ -356,6 +356,11 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
       return request("/api/themes");
     },
 
+    /** one theme with all its colors (the list only has summaries) */
+    getTheme(id) {
+      return request(`/api/themes/full?id=${encodeURIComponent(id)}`);
+    },
+
     listDiskMediaFiles() {
       return request("/api/media/list");
     },

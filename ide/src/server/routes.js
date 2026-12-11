@@ -42,6 +42,7 @@ import {
   invokeInstalledExtensionCommand,
   listAllExtensions,
   listAllThemes,
+  getThemeById,
   restartInstalledExtension,
   searchOpenVsxMarketplace,
   toggleExtensionState,
@@ -1628,9 +1629,17 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     res.json(uninstallExtension(decodeURIComponent(req.params.id)));
   });
 
-  app.get("/api/themes", (_req, res) => {
+  app.get("/api/themes/full", (req, res) => {
     try {
-      res.json(listAllThemes());
+      res.json(getThemeById(String(req.query?.id || "")));
+    } catch (err) {
+      res.status(404).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  app.get("/api/themes", (req, res) => {
+    try {
+      res.json(listAllThemes({ full: req.query?.full === "1" }));
     } catch (err) {
       res.status(500).json({ ok: false, themes: [], error: String(err && err.message ? err.message : err) });
     }

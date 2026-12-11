@@ -1,0 +1,121 @@
+# Source control, search, remote explorer, hotspot.
+- || Source Control || Kontrol Sumber
+- || SOURCE CONTROL || KONTROL SUMBER
+- || Source Control (Git) || Kontrol Sumber (Git)
+- || Git Status || Status Git
+- || Refresh Git Status || Segarkan Status Git
+- || Loading git status... || Memuat status git...
+- || Reading Git status… || Membaca status Git…
+- || Failed to load Git status. || Gagal memuat status Git.
+- || No Git Repository Found || Repositori Git Tidak Ditemukan
+- || No git repository open. || Belum ada repositori git terbuka.
+- || The folder currently open doesn't have a Git repository. You can initialize a repository to enable source control powered by Git. || Folder yang terbuka belum punya repositori Git. Kamu bisa menginisialisasi repositori untuk mengaktifkan kontrol sumber berbasis Git.
+- || The current workspace is not a git repository. Clone or initialize one first. || Workspace ini bukan repositori git. Clone atau inisialisasi dulu.
+- || Initialize || Inisialisasi
+- || Initialize clean empty Git repository (0 commits, 0 remotes, isolated from IDE repo) || Inisialisasi repositori Git kosong (0 commit, 0 remote, terpisah dari repo IDE)
+- || Git init failed. || Git init gagal.
+- || Commit || Commit
+- || Commit message (Ctrl+Enter) || Pesan commit (Ctrl+Enter)
+- || Commit failed. || Commit gagal.
+- || COMMITS || COMMIT
+- || No commits yet. || Belum ada commit.
+- || Stage || Stage
+- || Stage all || Stage semua
+- || Unstage || Unstage
+- || Unstage all || Unstage semua
+- || STAGED CHANGES || PERUBAHAN TER-STAGE
+- || No staged changes || Tidak ada perubahan ter-stage
+- || Discard changes || Buang perubahan
+- || Working tree clean — no uncommitted changes. || Working tree bersih — tidak ada perubahan yang belum di-commit.
+- || Working tree clean. || Working tree bersih.
+- || Push || Push
+- || Pull || Pull
+- || Fetch || Fetch
+- || Sync || Sinkron
+- || synced with || sinkron dengan
+- || Pull failed. || Pull gagal.
+- || Git pull failed. || Git pull gagal.
+- || Git action failed. || Aksi Git gagal.
+- || Branch || Branch
+- || New branch name… || Nama branch baru…
+- || Create branch failed. || Gagal membuat branch.
+- || Delete branch || Hapus branch
+- || Delete branch failed. || Gagal menghapus branch.
+- || Checkout failed. || Checkout gagal.
+- || Upstream || Upstream
+- || Ahead / Behind || Di depan / Di belakang
+- || Remotes || Remote
+- || REMOTES || REMOTE
+- || CONFIGURED REMOTES || REMOTE TERPASANG
+- || Add remote || Tambah remote
+- || Add Remote || Tambah Remote
+- || Add remote failed. || Gagal menambah remote.
+- || Remove remote || Hapus remote
+- || Remove remote failed. || Gagal menghapus remote.
+- || Removing the remote failed. || Hapus remote gagal.
+- || No remotes configured. || Belum ada remote terpasang.
+- || No remotes yet. || Belum ada remote.
+- || Git is empty — no remote yet. || Git kosong — belum ada remote terpasang.
+- || Git &amp; GitHub || Git &amp; GitHub
+- || Git &amp; GitHub Remote || Git &amp; GitHub Remote
+- || Repository || Repositori
+- || Close diff || Tutup diff
+- || Could not load diff. || Diff tidak bisa dimuat.
+- || No changes to show. || Tidak ada perubahan untuk ditampilkan.
+- || Binary file changed — no text diff available. || File biner berubah — tidak ada diff teks.
+- || Diff layout || Tata letak diff
+- || Inline || Sebaris
+- || Next change || Perubahan berikutnya
+- || Previous change || Perubahan sebelumnya
+- || invisible or bidirectional Unicode control character (possible obfuscation) || karakter kontrol Unicode tak terlihat atau dua arah (mungkin penyamaran)
+- || Search || Cari
+- || Search (Files, Code, Symbols & Extensions) || Cari (File, Kode, Simbol & Ekstensi)
+- || Search code, files, symbols, extensions... || Cari kode, file, simbol, ekstensi...
+- || Search workspace files... || Cari file workspace...
+- || Search workspace files by name or content keyword. || Cari file workspace berdasarkan nama atau kata kunci isi.
+- || CODE &amp; FILE SEARCH || PENCARIAN KODE &amp; FILE
+- || CODE MATCHES || KECOCOKAN KODE
+- || FILES MATCHED || FILE COCOK
+- || MEDIA FILES || FILE MEDIA
+- || SYMBOLS || SIMBOL
+- || Symbols || Simbol
+- || No matching files || Tidak ada file yang cocok
+- || files to include (e.g. *.js, src/**) || file yang disertakan (mis. *.js, src/**)
+- || files to exclude (e.g. *.c, node_modules) || file yang dikecualikan (mis. *.c, node_modules)
+- || Match Case (Aa) || Cocokkan Huruf Besar/Kecil (Aa)
+- || Match Whole Word (ab) || Cocokkan Seluruh Kata (ab)
+- || Use Regular Expression (.*) || Gunakan Regular Expression (.*)
+- || Preserve Case (AB) || Pertahankan Huruf (AB)
+- || Replace... || Ganti...
+- || Replace All || Ganti Semua
+- || Replace this match || Ganti kecocokan ini
+- || Clear Search || Bersihkan Pencarian
+- || Invalid regex || Regex tidak valid
+- || Type to search across all files (code, images/audio/video media, docs, configs), symbols &amp; extensions — or tap || Ketik untuk mencari di semua file (kode, media gambar/audio/video, dokumen, konfigurasi), simbol &amp; ekstensi — atau ketuk
+- || Remote Explorer || Remote Explorer
+- || REMOTE EXPLORER || REMOTE EXPLORER
+- || Refresh Remote Providers || Segarkan Penyedia Remote
+- || Failed to query remote providers. || Gagal menanyakan penyedia remote.
+- || SSH Targets || Target SSH
+- || WSL Targets || Target WSL
+- || Dev Containers || Dev Containers
+- || Add SSH Host to ~/.ssh/config || Tambah Host SSH ke ~/.ssh/config
+- || Save to ~/.ssh/config || Simpan ke ~/.ssh/config
+- || Failed to save SSH host. || Gagal menyimpan host SSH.
+- || No SSH hosts found in || Tidak ada host SSH di
+- || Alias (e.g. prod-box) || Alias (mis. prod-box)
+- || HostName / IP || HostName / IP
+- || User (optional) || User (opsional)
+- || Port (22) || Port (22)
+- || Click to copy ssh command || Klik untuk menyalin perintah ssh
+- || Copy command || Salin perintah
+- || Copy address || Salin alamat
+- || Local Host || Host Lokal
+- || Hotspot Workspace || Workspace Hotspot
+- || Hotspot Remote Workspace || Workspace Remote Hotspot
+- || Show join QR || Tampilkan QR bergabung
+- || Show QR || Tampilkan QR
+- || Devices || Perangkat
+- || Device slot || Slot perangkat
+- || No devices yet — a phone that scans the join QR gets its own port and its own workspace. || Belum ada perangkat — HP yang memindai QR bergabung mendapat port dan workspace sendiri.
+- || Lobby || Lobi

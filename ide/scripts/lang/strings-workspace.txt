@@ -1,0 +1,160 @@
+# Explorer, files, projects, modals, clone, folder picker, history.
+- || Explorer || Explorer
+- || Workspace || Workspace
+- || Project || Proyek
+- || Proj || Proy
+- || Files || File
+- || Dir || Dir
+- || Name || Nama
+- || Size || Ukuran
+- || Type || Jenis
+- || Open || Buka
+- || OPEN || BUKA
+- || Recent || Terbaru
+- || RECENT (FILES · FOLDERS · PROJECTS) || TERBARU (FILE · FOLDER · PROYEK)
+- || SAVED PROJECTS || PROYEK TERSIMPAN
+- || No Project Opened || Belum Ada Proyek Dibuka
+- || Create a fresh MochiBerry bundle, load an existing workspace, or clone a Git repository. || Buat bundle MochiBerry baru, muat workspace yang ada, atau clone repositori Git.
+- || Already have a project on disk? || Sudah punya proyek di disk?
+- || Project Explorer Tree (Arrow keys, Space / Ctrl+Click multi-select) || Pohon Explorer Proyek (tombol panah, Spasi / Ctrl+Klik untuk pilih banyak)
+- || New File in Folder... || File Baru di Folder...
+- || New File in Workspace || File Baru di Workspace
+- || New Folder in Workspace || Folder Baru di Workspace
+- || Rename... || Ganti Nama...
+- || Rename File... || Ganti Nama File...
+- || Rename File || Ganti Nama File
+- || Delete || Hapus
+- || Delete File || Hapus File
+- || Delete Folder || Hapus Folder
+- || Copy File || Salin File
+- || Cut File || Potong File
+- || Copy Path || Salin Path
+- || Copy Relative Path || Salin Path Relatif
+- || Copy Folder Path || Salin Path Folder
+- || Duplicate (0, 1, 2...) || Duplikat (0, 1, 2...)
+- || Duplicate File (0, 1, 2...) || Duplikat File (0, 1, 2...)
+- || Paste (0, 1, 2...) || Tempel (0, 1, 2...)
+- || Paste Here (0, 1, 2...) || Tempel di Sini (0, 1, 2...)
+- || Create File || Buat File
+- || Create Folder || Buat Folder
+- || Create Project || Buat Proyek
+- || New File Name (e.g. src/helper.js or native/mod.c) || Nama File Baru (mis. src/helper.js atau native/mod.c)
+- || New File Path || Path File Baru
+- || Folder Path || Path Folder
+- || Folder Path (e.g. src/components or utils) || Path Folder (mis. src/components atau utils)
+- || e.g. src/main.js || mis. src/main.js
+- || Project Name || Nama Proyek
+- || Choose Starter Kit || Pilih Starter Kit
+- || New Project Template (Zero-CLI) || Template Proyek Baru (Tanpa CLI)
+- || No Use Template (Kosongan) || Tanpa Template (Kosongan)
+- || Creates an empty workspace folder with no starter files and an isolated empty Git state (ready for remote pull). || Membuat folder workspace kosong tanpa file awal dan Git kosong yang terisolasi (siap untuk pull remote).
+- || Load Project Workspace || Muat Workspace Proyek
+- || Load Folder from Disk || Muat Folder dari Disk
+- || Load Folder from Disk… || Muat Folder dari Disk…
+- || Load Folder… || Muat Folder…
+- || Open Folder… || Buka Folder…
+- || Open This Folder || Buka Folder Ini
+- || Loading folders… || Memuat folder…
+- || No subfolders here. || Tidak ada subfolder di sini.
+- || Cannot read this folder. || Folder ini tidak bisa dibaca.
+- || Double-click a folder to enter || Klik dua kali folder untuk masuk
+- || SUBFOLDERS || SUBFOLDER
+- || Downloads || Unduhan
+- || Up || Naik
+- || Save Name || Nama Simpanan
+- || scanning disk... || memindai disk...
+- || Open folder failed. || Gagal membuka folder.
+- || Failed to open disk file. || Gagal membuka file disk.
+- || Failed to load media file. || Gagal memuat file media.
+- || Repository URL (git clone) || URL Repositori (git clone)
+- || GitHub URL / user/repo (e.g. octocat/Hello-World) || URL GitHub / user/repo (mis. octocat/Hello-World)
+- || Branch (optional, auto default HEAD) || Branch (opsional, otomatis HEAD bawaan)
+- || Branch (optional) || Branch (opsional)
+- || Target folder (optional) || Folder tujuan (opsional)
+- || (defaults to the workspace projects folder) || (bawaan: folder proyek workspace)
+- || (remote default branch) || (branch bawaan remote)
+- || Clone || Clone
+- || Clone… || Clone…
+- || Clone a fresh repo || Clone Baru
+- || Clone into a new repo folder & open || Clone ke folder repo baru & buka
+- || Cloning repository… this may take a moment for large repos. || Meng-clone repositori… untuk repo besar ini bisa agak lama.
+- || Clone failed. || Clone gagal.
+- || Git clone failed. || Git clone gagal.
+- || Could not open the repo. || Gagal membuka repo.
+- || Pull the repo from GitHub/Remote straight into the active project || Tarik repo dari GitHub/Remote langsung ke project aktif
+- || Pull GitHub (owner/repo or URL)… || Pull GitHub (owner/repo atau URL)…
+- || Open clone dialog || Buka dialog clone
+- || Open Sample Repo || Buka Repo Contoh
+- || CLONED REPOS || REPO HASIL CLONE
+- || Clone / Open Remote Workspace || Clone / Buka Workspace Remote
+- || Git · Remote Workspace || Git · Workspace Remote
+- || Local File History (Auto-Snapshot) || Riwayat File Lokal (Auto-Snapshot)
+- || History || Riwayat
+- || Snapshot #1 — Project init || Snapshot #1 — Proyek dibuat
+- || Snapshot #2 — 5 minutes ago || Snapshot #2 — 5 menit lalu
+- || Snapshot #3 — Just now || Snapshot #3 — Baru saja
+- || Initialized berry.json workspace. || Workspace berry.json disiapkan.
+- || Added Vue UI component in src/App.vue. || Komponen UI Vue ditambahkan di src/App.vue.
+- || Cancel || Batal
+- || Done || Selesai
+- || Add || Tambah
+- || Remove || Hapus
+- || Refresh || Segarkan
+- || Discard || Buang
+- || Enable || Aktifkan
+- || Install || Pasang
+- || Uninstall || Copot
+- || Trust || Percayai
+- || Test || Uji
+- || Send || Kirim
+- || Send (Enter) || Kirim (Enter)
+- || Stop || Hentikan
+- || Try again || Coba lagi
+- || Loading || Memuat
+- || Default || Bawaan
+- || Description || Deskripsi
+- || Title || Judul
+- || Version || Versi
+- || Version: || Versi:
+- || Latest || Terbaru
+- || Current: || Saat ini:
+- || Mode || Mode
+- || Mode: || Mode:
+- || Result || Hasil
+- || Command || Perintah
+- || Command: || Perintah:
+- || Command failed || Perintah gagal
+- || Log || Log
+- || Media || Media
+- || Code || Kode
+- || All || Semua
+- || Active || Aktif
+- || Off || Mati
+- || High || Tinggi
+- || Medium || Sedang
+- || Low || Rendah
+- || Balanced || Seimbang
+- || Key || Kunci
+- || When || Saat
+- || Identifier || Pengenal
+- || Platform || Platform
+- || Target OS || OS Tujuan
+- || Target: || Tujuan:
+- || Path to .vsix / .zip / local ext folder... || Path ke .vsix / .zip / folder ekstensi lokal...
+- || Open Image, Vector SVG, Audio or Video File || Buka File Gambar, SVG, Audio atau Video
+- || Unable to render media preview for || Pratinjau media tidak bisa ditampilkan untuk
+- || No image source loaded. || Belum ada sumber gambar.
+- || Zoom In Media || Perbesar Media
+- || Zoom Out Media || Perkecil Media
+- || Reset Media Zoom to 100% || Reset Zoom Media ke 100%
+- || Play Video || Putar Video
+- || Picture-in-Picture || Gambar-dalam-Gambar
+- || Show Player Controls || Tampilkan Kontrol Pemutar
+- || Hide Player Controls || Sembunyikan Kontrol Pemutar
+- || Toggle Loop || Ulang Terus
+- || Cycle Playback Speed || Ganti Kecepatan Putar
+- || Rewind 10s || Mundur 10 dtk
+- || Forward 10s || Maju 10 dtk
+- || Volume || Volume
+- || Seek audio timeline || Geser linimasa audio
+- || Seek video timeline || Geser linimasa video

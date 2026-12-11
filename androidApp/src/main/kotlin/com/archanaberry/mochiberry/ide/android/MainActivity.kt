@@ -47,6 +47,7 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var splash: LinearLayout
     private lateinit var stage: TextView
+    private var retryButton: Button? = null
     private lateinit var bar: ProgressBar
     private lateinit var errorBox: LinearLayout
     private lateinit var errorText: TextView
@@ -61,6 +62,7 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Lang.init(this)
 
         web = SelectionMenuWebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
@@ -208,6 +210,43 @@ class MainActivity : Activity() {
         @JavascriptInterface fun isFullscreen(): Boolean = fullscreen
         @JavascriptInterface fun insets(): String = insetsCss.let { """{"top":${it.top},"right":${it.right},"bottom":${it.bottom},"left":${it.left}}""" }
         @JavascriptInterface fun version(): String = MochiIde.version
+        /** system language (BCP-47, e.g. "id-ID") for the workbench's "Auto" language */
+        @JavascriptInterface fun systemLanguage(): String = Lang.systemTag()
+        /** Settings > Language: "auto" or a pack id; the app's own text follows */
+        @JavascriptInterface fun setLanguage(choice: String) {
+            Lang.setChoice(this@MainActivity, choice)
+            runOnUiThread { relocalizeSplash() }
+        }
+
+        /**
+         * File > Save As…: the system "save" picker (DocumentsUI, ACTION_CREATE_DOCUMENT). The
+         * page passes the text as base64; the answer arrives as a "mochi-save-as" window event
+         * {id, ok, uri, name | cancelled | error} (see services/fileSave.js).
+         */
+        @JavascriptInterface fun saveAs(id: String, fileName: String, mime: String, base64: String) = runOnUiThread {
+            if (pendingSave != null) {
+                sendSaveResult(id, ok = false, error = Lang.t("android.save_as_busy", "Another Save As is still open"))
+                return@runOnUiThread
+            }
+            val bytes = try {
+                android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+            } catch (e: IllegalArgumentException) {
+                sendSaveResult(id, ok = false, error = Lang.t("android.save_as_bad_data", "Bad file data"))
+                return@runOnUiThread
+            }
+            pendingSave = PendingSave(id, bytes)
+            val create = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = mime.ifBlank { "text/plain" }
+                putExtra(Intent.EXTRA_TITLE, fileName)
+            }
+            try {
+                startActivityForResult(create, REQUEST_SAVE_AS)
+            } catch (e: Exception) {
+                pendingSave = null
+                sendSaveResult(id, ok = false, error = Lang.t("android.save_as_no_picker", "No file picker: {error}", "error" to e.message))
+            }
+        }
         /** The page reports its theme: dark=true switches the bar icons to white. */
         @JavascriptInterface fun setDarkTheme(dark: Boolean) = runOnUiThread {
             if (lightBars != dark) return@runOnUiThread
@@ -250,7 +289,7 @@ class MainActivity : Activity() {
             max = 1000
         }
         stage = TextView(this).apply {
-            text = "Starting…"
+            text = Lang.t("android.starting", "Starting…")
             textSize = 13f
             setTextColor(ink)
             gravity = Gravity.CENTER
@@ -260,8 +299,8 @@ class MainActivity : Activity() {
             setTextColor(ink)
             typeface = Typeface.MONOSPACE
         }
-        val retry = Button(this).apply {
-            text = "Retry"
+        val retry = Button(this).also { retryButton = it }.apply {
+            text = Lang.t("android.retry", "Retry")
             setOnClickListener {
                 errorBox.visibility = View.GONE
                 bar.visibility = View.VISIBLE
@@ -299,6 +338,11 @@ class MainActivity : Activity() {
     }
 
     /** Renders the background service's boot state (IdeService owns the server process). */
+    /** the language changed in Settings: the splash and the next notification follow */
+    private fun relocalizeSplash() {
+        retryButton?.text = Lang.t("android.retry", "Retry")
+    }
+
     private val onServiceState: (IdeService.State) -> Unit = { s ->
         when {
             s.error != null -> {
@@ -309,7 +353,7 @@ class MainActivity : Activity() {
                     splash.alpha = 1f
                     splash.visibility = View.VISIBLE
                 }
-                stage.text = "Couldn't start: ${s.error}"
+                stage.text = Lang.t("android.couldnt_start", "Couldn't start: {error}", "error" to s.error)
                 bar.visibility = View.GONE
                 errorText.text = s.logTail
                 errorBox.visibility = View.VISIBLE
@@ -402,7 +446,7 @@ class MainActivity : Activity() {
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
         }
         // A chooser lists Files (DocumentsUI) and every installed file manager.
-        val chooser = Intent.createChooser(get, params.title ?: "Choose a file")
+        val chooser = Intent.createChooser(get, params.title ?: Lang.t("android.choose_file", "Choose a file"))
         return try {
             startActivityForResult(chooser, REQUEST_FILE)
             true
@@ -412,8 +456,39 @@ class MainActivity : Activity() {
         }
     }
 
+    private class PendingSave(val id: String, val bytes: ByteArray)
+    private var pendingSave: PendingSave? = null
+
+    private fun sendSaveResult(id: String, ok: Boolean, uri: String = "", name: String = "", cancelled: Boolean = false, error: String = "") {
+        val detail = org.json.JSONObject()
+            .put("id", id).put("ok", ok).put("uri", uri).put("name", name)
+            .put("cancelled", cancelled).put("error", error)
+        web.evaluateJavascript("window.dispatchEvent(new CustomEvent('mochi-save-as',{detail:$detail}));", null)
+    }
+
+    /** Save As result: write the text into the document the user picked. */
+    private fun finishSaveAs(resultCode: Int, data: Intent?) {
+        val save = pendingSave ?: return
+        pendingSave = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) {
+            sendSaveResult(save.id, ok = false, cancelled = true)
+            return
+        }
+        try {
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(save.bytes) }
+                ?: throw java.io.IOException(Lang.t("android.save_as_cannot_write", "Cannot open the document for writing"))
+            val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: ""
+            sendSaveResult(save.id, ok = true, uri = uri.toString(), name = name)
+        } catch (e: Exception) {
+            sendSaveResult(save.id, ok = false, error = e.message ?: e.javaClass.simpleName)
+        }
+    }
+
     @Deprecated("Activity result handling")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQUEST_SAVE_AS) return finishSaveAs(resultCode, data)
         if (requestCode != REQUEST_FILE) return super.onActivityResult(requestCode, resultCode, data)
         val cb = fileCallback ?: return
         fileCallback = null
@@ -448,5 +523,6 @@ class MainActivity : Activity() {
 
     private companion object {
         const val REQUEST_FILE = 42
+        const val REQUEST_SAVE_AS = 43
     }
 }

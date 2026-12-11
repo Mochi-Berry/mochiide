@@ -44,7 +44,6 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
   const selectedExplorerPaths = ref([]);
   const focusedExplorerPath = ref("");
 
-  let syncTimer = null;
 
   function makeNumberedPath(desiredPath) {
     const existingPaths = new Set(
@@ -842,25 +841,90 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       }
     }
 
+    /* ---- Save / Save As / Auto Save (File menu, title bar switch; like VS Code) ---- */
+    const featureFlags = require("services/featureFlags").flags;
+    const autoSaveOn = () => featureFlags.autoSave !== false;
+    const saveTimers = new Map();
+    const traceSave = (kind, data) => {
+      try { require("services/ideTrace").trace(kind, data); } catch { /* no trace */ }
+    };
+
+    /** write one file to disk now; clears its unsaved mark (●) */
+    async function saveFile(key) {
+      const f = key && files.value[key];
+      if (!f || f.isGitDiff || f.isExtensionTab || f.lazyContent) return false;
+      clearTimeout(saveTimers.get(key));
+      saveTimers.delete(key);
+      const content = f.content;
+      try {
+        await apiClient.saveFileContent(key, content);
+        // typed again while saving: stay dirty for the newer text
+        if (files.value[key] && files.value[key].content === content) files.value[key].dirty = false;
+        return true;
+      } catch (err) {
+        traceSave("GAP.save", { path: f.path, error: String(err && err.message ? err.message : err) });
+        react("Gagal simpan 😿", f.path);
+        return false;
+      }
+    }
+
+    const dirtyKeys = computed(() => Object.keys(files.value || {}).filter((k) => files.value[k] && files.value[k].dirty));
+
+    async function saveActive() {
+      const key = activeFileKey.value;
+      if (!key) return false;
+      const ok = await saveFile(key);
+      if (ok) react("Saved! 💾", files.value[key] ? files.value[key].path.split("/").pop() : "");
+      return ok;
+    }
+
+    async function saveAll() {
+      const keys = [...dirtyKeys.value];
+      let saved = 0;
+      for (const k of keys) if (await saveFile(k)) saved += 1;
+      if (keys.length) react("Saved all! 💾", `${saved} file`);
+      return saved;
+    }
+
+    /** a copy of the active file outside the project (Android: DocumentsUI picker) */
+    async function saveActiveAs() {
+      const f = activeFile.value;
+      if (!f || f.isExtensionTab) return { ok: false, error: "No file open." };
+      if (f.lazyContent) await loadLazyFileContent(activeFileKey.value);
+      const r = await require("services/fileSave").saveAsDocument({ name: f.path, content: files.value[activeFileKey.value].content || "" });
+      if (r.ok) react("Saved as 💾", r.name);
+      else if (!r.cancelled) react("Save As gagal 😿", r.error || "");
+      return r;
+    }
+
+    function setAutoSave(on) {
+      require("services/featureFlags").setFlag("autoSave", on);
+      traceSave("autosave", { on: on ? "yes" : "no", unsaved: dirtyKeys.value.length });
+      if (on) saveAll(); // VS Code: switching Auto Save on writes what is pending
+    }
+
+    function contentChanged(key, nextContent, delayMs) {
+      files.value[key].content = nextContent;
+      files.value[key].dirty = true;
+      if (!autoSaveOn()) return; // Auto Save off: the tab shows ● until Save (Ctrl+S)
+      clearTimeout(saveTimers.get(key));
+      if (!delayMs) { saveFile(key); return; }
+      saveTimers.set(key, setTimeout(() => saveFile(key), delayMs));
+    }
+
     function updateActiveContent(nextContent) {
       const key = activeFileKey.value;
       if (!key || !files.value[key]) return;
       if (files.value[key].isGitDiff || files.value[key].isExtensionTab) return;
       if (files.value[key].lazyContent) return; // text not loaded yet: never overwrite the disk file
-      files.value[key].content = nextContent;
-
-      clearTimeout(syncTimer);
-      syncTimer = setTimeout(() => {
-        apiClient.saveFileContent(key, nextContent).catch(() => {});
-      }, 350);
+      contentChanged(key, nextContent, 350);
     }
 
     function updateFileContentByKey(key, nextContent) {
       if (!key || !files.value[key]) return;
       if (files.value[key].isGitDiff || files.value[key].isExtensionTab) return;
       if (files.value[key].lazyContent) return; // text not loaded yet: never overwrite the disk file
-      files.value[key].content = nextContent;
-      apiClient.saveFileContent(key, nextContent).catch(() => {});
+      contentChanged(key, nextContent, 0);
     }
 
     function updateCursor(line, col) {
@@ -1526,6 +1590,12 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       collapseAllFolders,
       updateActiveContent,
       updateFileContentByKey,
+      saveFile,
+      saveActive,
+      saveAll,
+      saveActiveAs,
+      setAutoSave,
+      dirtyKeys,
       updateCursor,
       createNewFile,
       createNewFolder,

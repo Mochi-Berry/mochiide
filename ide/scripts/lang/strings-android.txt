@@ -1,0 +1,31 @@
+# Android app (Kotlin: i18n/Lang.kt). key || English || Indonesian ; {name} = placeholder
+android.menu || Menu || Menu
+android.starting || Starting… || Memulai…
+android.retry || Retry || Coba lagi
+android.couldnt_start || Couldn't start: {error} || Gagal memulai: {error}
+android.choose_file || Choose a file || Pilih file
+android.save_as_busy || Another Save As is still open || Save As lain masih terbuka
+android.save_as_bad_data || Bad file data || Data file rusak
+android.save_as_no_picker || No file picker: {error} || Tidak ada pemilih file: {error}
+android.save_as_cannot_write || Cannot open the document for writing || Dokumen tidak bisa dibuka untuk ditulis
+android.channel_name || Mochi IDE running || Mochi IDE berjalan
+android.channel_desc || Shown while the Mochi IDE server is running in the background || Tampil selama server Mochi IDE berjalan di latar belakang
+android.notif_running || {app} is running || {app} sedang berjalan
+android.notif_stop || Stop || Hentikan
+android.notif_serving || Serving on {url} || Melayani di {url}
+android.notif_stopped || Stopped — tap to restart || Berhenti — ketuk untuk memulai ulang
+android.notif_failed || Couldn't start — tap for details || Gagal memulai — ketuk untuk detail
+android.stage_terminal || Terminal: {summary} || Terminal: {summary}
+android.stage_starting_server || Starting the IDE server… || Menjalankan server IDE…
+android.stage_opening || Opening the workbench… || Membuka workbench…
+android.stage_stopped || Stopped || Berhenti
+android.stage_unpacking || Unpacking Linux || Membongkar Linux
+android.stage_installing || Installing Mochi IDE || Memasang Mochi IDE
+android.err_cpu || This device's CPU is not supported ({arch}). || CPU perangkat ini tidak didukung ({arch}).
+android.err_server_stopped || The IDE server stopped (code {code}). || Server IDE berhenti (kode {code}).
+android.err_server_exited || The IDE server exited (code {code}). || Server IDE keluar (kode {code}).
+android.err_server_timeout || The IDE server did not start within 90 s. || Server IDE tidak menyala dalam 90 detik.
+android.err_stopped_notification || Mochi IDE was stopped from the notification. || Mochi IDE dihentikan dari notifikasi.
+android.err_no_proot || proot is missing from this APK (jniLibs). Build it with the CI workflow. || proot tidak ada di APK ini (jniLibs). Build dengan workflow CI.
+android.err_no_rootfs || This APK ({build}) has no embedded Linux image (libmochirootfs.so); install an APK built by the CI workflow. || APK ini ({build}) tidak berisi image Linux (libmochirootfs.so); pasang APK hasil workflow CI.
+android.full_log || full log: {path} || log lengkap: {path}

@@ -304,7 +304,7 @@ const clientUsage = new Map();
 const featureFlags = new Map();
 const featureCounters = new Map();
 const featureRegistry = new Map(); // feature -> { feature, tools: [...], why }
-let toolState = { found: new Set(), missing: new Set() };
+let toolState = { found: new Set(), missing: new Set(), known: false };
 
 /** remember a missing / broken feature; the first occurrence (and every 25th) goes to parameter.log */
 /* the vscode shim (ext_host/mochi_modules) is loaded apart from the server modules */
@@ -344,7 +344,7 @@ export function registerFeatureRequirements(map, { prefix = "" } = {}) {
     entry.why = (spec && spec.why) || entry.why || "";
     featureRegistry.set(name, entry);
   }
-  if (toolState.found) applyToolAvailability([...toolState.found], [...toolState.missing]);
+  if (toolState.known) applyToolAvailability([...toolState.found], [...toolState.missing]);
 }
 
 export function setToolAvailability(found = [], missing = []) {
@@ -353,11 +353,19 @@ export function setToolAvailability(found = [], missing = []) {
 }
 
 /** boot.tools result -> mark features whose required binaries are absent */
+/** tool token may be an alternative group: "curl|wget" means one of them satisfies the need */
+function toolSatisfied(token, foundSet) {
+  if (token.includes("|")) return token.split("|").some((t) => foundSet.has(t.trim()));
+  return foundSet.has(token);
+}
+
 export function applyToolAvailability(found = [], missing = []) {
   toolState = { found: new Set(found), missing: new Set(missing || []) };
   for (const [name, entry] of featureRegistry) {
-    const finalMissing = entry.tools.filter((t) => !toolState.found.has(t));
-    if (finalMissing.length) noteFeature(entry.feature, "blocked", { missingTools: finalMissing.join(","), why: entry.why || undefined });
+    const missingTools = entry.tools.filter((t) => !toolSatisfied(t, toolState.found));
+    /* for plain tools report the raw missing name; for alternatives report the whole group */
+    const human = missingTools.map((t) => t.replace(/\|/g, "|"));
+    if (missingTools.length) noteFeature(entry.feature, "blocked", { missingTools: human.join(","), why: entry.why || undefined });
     else noteFeature(entry.feature, "ready");
   }
 }

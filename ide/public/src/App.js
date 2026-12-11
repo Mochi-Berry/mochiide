@@ -359,6 +359,18 @@ window.__MBB.define("App", (require, _exports, module) => {
           case "settings":
             modals.openModal("settings");
             break;
+          case "colorTheme":
+            // Settings opens on the Theme Studio gallery
+            modals.openModal("settings");
+            window.setTimeout(() => {
+              const g = document.querySelector(".theme-gallery");
+              if (g) {
+                g.scrollIntoView({ block: "start" });
+                const q = g.querySelector(".theme-gallery-search");
+                if (q && window.innerWidth > 900) q.focus();
+              }
+            }, 60);
+            break;
           case "openRunOutput":
             modals.openModal("runOutput");
             break;
@@ -423,6 +435,25 @@ window.__MBB.define("App", (require, _exports, module) => {
           case "toggleStatusBar":
             workspace.statusBarVisible.value = !workspace.statusBarVisible.value;
             break;
+          case "save":
+            workspace.saveActive();
+            break;
+          case "saveAs":
+            workspace.saveActiveAs();
+            break;
+          case "saveAll":
+            workspace.saveAll();
+            break;
+          case "toggleAutoSave": {
+            const ff = window.__MBB.require("services/featureFlags");
+            workspace.setAutoSave(!ff.flags.autoSave);
+            break;
+          }
+          case "toggleEditorMenuButton": {
+            const ff = window.__MBB.require("services/featureFlags");
+            ff.setFlag("editorMenuButton", !ff.flags.editorMenuButton);
+            break;
+          }
           case "collapseFolders":
             workspace.collapseAllFolders();
             break;
@@ -741,7 +772,29 @@ window.__MBB.define("App", (require, _exports, module) => {
         ]);
       }
 
+      let chordK = 0;
       function handleKeyDown(event) {
+        // VS Code chord Ctrl+K Ctrl+T: Color Theme
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !event.shiftKey && !event.altKey) {
+          chordK = Date.now();
+          event.preventDefault();
+          return;
+        }
+        if (chordK && Date.now() - chordK < 1500 && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "t") {
+          chordK = 0;
+          event.preventDefault();
+          handleMenuCommand("colorTheme");
+          return;
+        }
+        if (!["Control", "Meta"].includes(event.key)) chordK = 0;
+        // Ctrl+S save, Ctrl+Shift+S save as, Ctrl+Alt+S save all (VS Code)
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+          event.preventDefault();
+          if (event.shiftKey) handleMenuCommand("saveAs");
+          else if (event.altKey) handleMenuCommand("saveAll");
+          else handleMenuCommand("save");
+          return;
+        }
         if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "f") {
           event.preventDefault();
           modals.closeModal();
@@ -905,6 +958,11 @@ window.__MBB.define("App", (require, _exports, module) => {
           :bottom-panel-visible="isTerminalOpen"
           :right-panel-visible="rightPanelOpen"
           :status-bar-visible="statusBarVisible"
+          :unsaved-count="dirtyKeys.length"
+          :has-active-file="Boolean(activeFile && !activeFile.isExtensionTab)"
+          @save="handleMenuCommand('save')"
+          @save-as="handleMenuCommand('saveAs')"
+          @toggle-auto-save="handleMenuCommand('toggleAutoSave')"
           @minimize="toggleMinimize"
           @maximize="toggleMaximize"
           @reset="resetWindow"
@@ -1173,6 +1231,8 @@ window.__MBB.define("App", (require, _exports, module) => {
           @upload-theme-zip="uploadThemeZipFile"
           @delete-theme="deleteCustomTheme"
           @export-theme-zip="exportThemeZip"
+          @install-theme-ext="installFromOpenVsx($event)"
+          @search-theme-ext="activeSidebarView = 'extensions'; closeModal(); searchOpenVsx($event)"
         />
 
         <RunOutputModal

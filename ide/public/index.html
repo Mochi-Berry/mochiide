@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/styles/tokens.css" />
     <link rel="stylesheet" href="/styles/workbench.css" />
     <link rel="stylesheet" href="/styles/extra-keys.css" />
+    <link rel="stylesheet" href="/styles/themes.css" />
     <script src="/vendor/vue.global.prod.js"></script>
     <script src="/vendor/qrcode.js"></script>
     <script src="/vendor/xterm.js"></script>
@@ -17,6 +18,10 @@
   <body>
     <div id="app"></div>
     <script src="/src/moduleLoader.js"></script>
+    <!-- language packs (ide/lang): the server bundle scans the folder; listed here for the unbundled page -->
+    <script src="/lang/auto.js"></script>
+    <script src="/lang/english.js"></script>
+    <script src="/lang/indonesian.js"></script>
     <script src="/src/constants/ideDefaults.js"></script>
     <script src="/src/data/extensionsCatalog.js"></script>
     <script src="/src/services/apiClient.js"></script>
@@ -30,6 +35,7 @@
     <script src="/src/services/vscodeThemeEngine.js"></script>
     <script src="/src/services/mochicodeShell.js"></script>
     <script src="/src/services/agentBridge.js"></script>
+    <script src="/src/services/fileSave.js"></script>
     <script src="/src/services/vtScreen.js"></script>
     <script src="/src/composables/useModals.js"></script>
     <script src="/src/composables/useContextMenu.js"></script>
@@ -74,6 +80,7 @@
     <script src="/src/components/modals/FolderPickerModal.js"></script>
     <script src="/src/components/modals/RenameModal.js"></script>
     <script src="/src/components/modals/HistoryModal.js"></script>
+    <script src="/src/components/settings/ThemeGallery.js"></script>
     <script src="/src/components/modals/SettingsModal.js"></script>
     <script src="/src/components/modals/RunOutputModal.js"></script>
     <script src="/src/components/modals/MbjsLaunchModal.js"></script>

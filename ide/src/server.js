@@ -15,7 +15,7 @@ import * as os from "mbjs:os";
 import { exec, require } from "../vendor/sevm/node_modules/mochinode/index.js";
 import { registerApiRoutes } from "./server/routes.js";
 import { registerMcpRoutes } from "./server/mcpServer.js";
-import { apiLogMiddleware, bootEnvironment, bootFinish, bootStep, captureConsole, logBoot } from "./server/debugLog.js";
+import { apiLogMiddleware, bootEnvironment, bootFinish, bootStep, captureConsole, loadGapJournal, logBoot, registerFeatureRequirements, setToolAvailability } from "./server/debugLog.js";
 import { listAllExtensions, listAllThemes } from "./server/extensionService.js";
 import { getEngineStatus } from "./server/mochiberryService.js";
 import { initMbjsReplService } from "./server/mbjsReplService.js";
@@ -198,7 +198,9 @@ function writeText(path, text) {
 }
 
 /* boot.log: which tools the IDE features rely on are on PATH (git for Source Control / clone,
- * curl|wget for Open VSX, unzip|bsdtar for .vsix, ssh for git over ssh ...) */
+ * curl|wget for Open VSX, unzip|bsdtar for .vsix, ssh for git over ssh ...).
+ * The result also feeds debugLog's feature registry: a feature whose tools are
+ * missing is reported blocked in /api/debug/features and gaps.log. */
 function logToolInventory() {
   const tools = ["git", "curl", "wget", "unzip", "bsdtar", "tar", "zip", "ssh", "sh", "bash", "node", "npm", "python3", "gcc", "clang", "make", "cmake", "busybox"];
   try {
@@ -207,27 +209,51 @@ function logToolInventory() {
       ? tools.map((t) => `echo ##${t} & where ${t} 2>nul`).join(" & ")
       : tools.map((t) => `echo "##${t}"; command -v ${t} 2>/dev/null`).join("; ");
     const out = String(exec(cmd, { mergeStderr: true }).stdout || "");
-    const found = [];
-    const missing = [];
+    const foundTools = [];
+    const missingTools = [];
+    const foundLines = [];
     let current = "";
     let hit = "";
-    const flush = () => { if (current) (hit ? found.push(`${current}:${hit}`) : missing.push(current)); };
+    const flush = () => { if (current) (hit ? (foundTools.push(current), foundLines.push(`${current}:${hit}`)) : missingTools.push(current)); };
     for (const raw of out.split(/\r?\n/)) {
       const line = raw.trim();
       if (line.startsWith("##")) { flush(); current = line.slice(2); hit = ""; continue; }
       if (current && line && !hit && !/could not find/i.test(line)) hit = line;
     }
     flush();
-    logBoot("tools", { found: found.join(" "), missing: missing.join(" ") || undefined });
+    logBoot("tools", { found: foundLines.join(" "), missing: missingTools.join(" ") || undefined });
     const ver = String(exec(IS_WINDOWS ? "git --version & curl --version" : "git --version 2>&1; curl --version 2>&1 | head -1", { mergeStderr: true }).stdout || "");
     logBoot("tools.versions", { out: ver.trim().split(/\r?\n/).filter((l) => /git version|^curl /.test(l)).join(" ; ") });
+    // features that cannot work on this host (needs the tools above)
+    registerFeatureRequirements({
+      "scm.clone": { tools: ["git"], why: "Git clone / Source Control butuh git di PATH" },
+      "scm.git": { tools: ["git"], why: "status, diff, commit, branch, push/target remote perlu git" },
+      "ssh.remote": { tools: ["ssh"], why: "git over SSH / host list lewat ssh" },
+      "openvsx.marketplace": { tools: ["curl|wget"], why: "pasang ekstensi / tema perlu unduh (.vsix / .zip)" },
+      "vsix.unpack": { tools: ["unzip|bsdtar|tar"], why: "ekstensi .vsix harus di-unpack saat install" },
+      "build.rspack": { tools: ["node"], why: "Rspack dev / build dijalankan oleh node" },
+      "package.npm": { tools: ["npm", "node"], why: "npm install di project HVM Rspack" },
+      "terminal.posix-shell": { tools: ["sh|bash|busybox"], why: "shell POSIX untuk /api/terminal/exec" },
+      "native.cc-compile": { tools: ["gcc|clang", "make"], why: "project C99 + MBJS Hybrid compile native" },
+      "cmake.build": { tools: ["cmake", "make"], why: "project CMake" },
+      "python.run": { tools: ["python3"], why: "project Python" },
+      "archive.zip": { tools: ["zip", "unzip"], why: "ekspor tema .zip" },
+      "archive.tar": { tools: ["tar"], why: "pack/unpack tar.gz" }
+    });
+    setToolAvailability(foundTools, missingTools);
+    return { ok: true, foundTools, missingTools };
   } catch (err) {
     logBoot("tools.FAIL", { error: err });
+    return { ok: false, error: String(err && err.message ? err.message : err) };
   }
 }
 
 async function main() {
   captureConsole();
+  // gaps.log journal replay: counts, first/last time and feature states continue
+  // across restarts, so "which features are still missing" survives reboots
+  const journal = bootStep("gaps.journal-replay", () => loadGapJournal());
+  logBoot("gaps.restore", { journalLines: journal.restored });
   bootEnvironment({ version: MOCHI_IDE_VERSION, sevmRoot: SEVM_ROOT, windows: IS_WINDOWS });
   const initialCwd = cwdString();
   /* The net shim resolves `mochinode_net.dll` from the working directory when

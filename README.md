@@ -31,6 +31,7 @@ All 6 official MochiBerry BundleIDE logos are automatically synced from `Windows
 - **Search Across All Files & Media**: Filter by `All`, `Code`, `Files`, `Media`, `Symbols`, and `Exts` (including live disk scanning for `.png`, `.jpg`, `.svg`, `.mp3`, `.mp4`, docs, and code).
 - **Custom Paper Tab Drag**: Dragging short tabs keeps filename + format side-by-side inside the folded paper sheet; long filenames keep format inside the bottom-right corner and move the full filename into a thumb-sized pill underneath.
 - **Hotspot Remote Workspace**: Owner runs on `:8080`, Hotspot lobby runs on `:9000` (auto-reclaiming stale `mbjs.exe` listeners or falling back to a free port cleanly), and each mobile device gets an isolated port (`:9001`, `:9002`, ...) with QR code pairing.
+- **Agent-ready (MCP + MochiCode Inspector)**: an MCP server on `POST /mcp` (bearer token) lets agents read/edit files, run commands, read/write git and **drive the live UI**; a persistent `gaps.log` journal plus `boot.log`/`ide.log`/`parameter.log` make missing features traceable — see [`ide/docs/MCP.md`](ide/docs/MCP.md).
 
 ---
 

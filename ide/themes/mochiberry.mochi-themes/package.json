@@ -1,0 +1,1066 @@
+{
+  "name": "mochi-themes",
+  "displayName": "Mochi IDE Themes",
+  "description": "Mochi Berry, Yolk Mochi, Y2K Scrapbook, Yogurt, Moon Mochi, Chibi, Pastel Dream, Retro, Sid-tan and Berry Garden color themes. Standard VS Code color themes; Mochi IDE also paints its scrapbook workbench from the \"mochi\" block.",
+  "publisher": "mochiberry",
+  "version": "1.0.0",
+  "engines": {
+    "vscode": "^1.60.0"
+  },
+  "categories": [
+    "Themes"
+  ],
+  "keywords": [
+    "theme",
+    "pastel",
+    "kawaii",
+    "y2k",
+    "mochi"
+  ],
+  "builtin": true,
+  "mbbide": {
+    "panelStyle": "y2k-pastel",
+    "categories": [
+      {
+        "id": "default-mochi",
+        "label": "Default Mochi"
+      },
+      {
+        "id": "yolk",
+        "label": "Default Yolk Mochi"
+      },
+      {
+        "id": "y2k",
+        "label": "Y2K Scrapbook"
+      },
+      {
+        "id": "yogurt",
+        "label": "Dessert Yogurt Mochi"
+      },
+      {
+        "id": "moon",
+        "label": "Moon Mochi (Dark)"
+      },
+      {
+        "id": "quick",
+        "label": "Quick Presets"
+      },
+      {
+        "id": "chibi",
+        "label": "Chibi Anime Lover"
+      },
+      {
+        "id": "pastel",
+        "label": "Aesthetic Anime / Pastel Dream"
+      },
+      {
+        "id": "retro",
+        "label": "Retro Old Cute"
+      },
+      {
+        "id": "sid",
+        "label": "Sid-tan Chaos"
+      },
+      {
+        "id": "garden",
+        "label": "Nature / Sprout / Berry Garden"
+      }
+    ]
+  },
+  "contributes": {
+    "themes": [
+      {
+        "id": "mochi.default-mochi",
+        "label": "Default Mochi",
+        "uiTheme": "vs",
+        "path": "./themes/default-mochi.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "default-mochi"
+      },
+      {
+        "id": "mochi.mochi-original",
+        "label": "Mochi Original",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-original.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "default-mochi"
+      },
+      {
+        "id": "mochi.mochi-classic",
+        "label": "Mochi Classic",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-classic.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "default-mochi"
+      },
+      {
+        "id": "mochi.mochi-pink",
+        "label": "Mochi Pink",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-pink.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "default-mochi"
+      },
+      {
+        "id": "mochi.mochi-cream",
+        "label": "Mochi Cream",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-cream.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "default-mochi"
+      },
+      {
+        "id": "mochi.mochi-berry",
+        "label": "Mochi Berry",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-berry.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "default-mochi"
+      },
+      {
+        "id": "mochi.mochi-milk",
+        "label": "Mochi Milk",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-milk.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "default-mochi"
+      },
+      {
+        "id": "mochi.mochi-cloud",
+        "label": "Mochi Cloud",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-cloud.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "default-mochi"
+      },
+      {
+        "id": "mochi.mochi-berry-mascot",
+        "label": "Mochi Berry Mascot",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-berry-mascot.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "default-mochi"
+      },
+      {
+        "id": "mochi.mochi-paper",
+        "label": "Mochi Paper",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-paper.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "default-mochi"
+      },
+      {
+        "id": "mochi.mochi-pastel-brutal",
+        "label": "Mochi Pastel Brutal",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-pastel-brutal.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "default-mochi"
+      },
+      {
+        "id": "mochi.mochi-soft",
+        "label": "Mochi Soft",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-soft.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "default-mochi"
+      },
+      {
+        "id": "mochi.default-yolk-mochi",
+        "label": "Default Yolk Mochi",
+        "uiTheme": "vs",
+        "path": "./themes/default-yolk-mochi.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yolk"
+      },
+      {
+        "id": "mochi.yolk-mochi",
+        "label": "Yolk Mochi",
+        "uiTheme": "vs",
+        "path": "./themes/yolk-mochi.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yolk"
+      },
+      {
+        "id": "mochi.yolk-chan",
+        "label": "Yolk Chan",
+        "uiTheme": "vs",
+        "path": "./themes/yolk-chan.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yolk"
+      },
+      {
+        "id": "mochi.yolk-custard",
+        "label": "Yolk Custard",
+        "uiTheme": "vs",
+        "path": "./themes/yolk-custard.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yolk"
+      },
+      {
+        "id": "mochi.yolk-butter",
+        "label": "Yolk Butter",
+        "uiTheme": "vs",
+        "path": "./themes/yolk-butter.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yolk"
+      },
+      {
+        "id": "mochi.yolk-honey",
+        "label": "Yolk Honey",
+        "uiTheme": "vs",
+        "path": "./themes/yolk-honey.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yolk"
+      },
+      {
+        "id": "mochi.yolk-lemon",
+        "label": "Yolk Lemon",
+        "uiTheme": "vs",
+        "path": "./themes/yolk-lemon.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yolk"
+      },
+      {
+        "id": "mochi.yolk-egg",
+        "label": "Yolk Egg",
+        "uiTheme": "vs",
+        "path": "./themes/yolk-egg.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yolk"
+      },
+      {
+        "id": "mochi.yolk-sunshine",
+        "label": "Yolk Sunshine",
+        "uiTheme": "vs",
+        "path": "./themes/yolk-sunshine.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yolk"
+      },
+      {
+        "id": "mochi.yolk-pastel",
+        "label": "Yolk Pastel",
+        "uiTheme": "vs",
+        "path": "./themes/yolk-pastel.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yolk"
+      },
+      {
+        "id": "mochi.yolk-mochi-chan",
+        "label": "Yolk Mochi Chan",
+        "uiTheme": "vs",
+        "path": "./themes/yolk-mochi-chan.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yolk"
+      },
+      {
+        "id": "mochi.yolk-scrapbook",
+        "label": "Yolk Scrapbook",
+        "uiTheme": "vs",
+        "path": "./themes/yolk-scrapbook.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yolk"
+      },
+      {
+        "id": "mochi.yolk-sprout",
+        "label": "Yolk Sprout",
+        "uiTheme": "vs",
+        "path": "./themes/yolk-sprout.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yolk"
+      },
+      {
+        "id": "mochi.y2k-scrapbook-default",
+        "label": "Y2K Scrapbook (Default)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-default.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-pastel-scrapbook",
+        "label": "Y2K Pastel Scrapbook",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-pastel-scrapbook.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-sticker-book",
+        "label": "Y2K Sticker Book",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-sticker-book.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-washi-tape",
+        "label": "Y2K Washi Tape",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-washi-tape.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-polkadot",
+        "label": "Y2K Polkadot",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-polkadot.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-glitter",
+        "label": "Y2K Glitter",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-glitter.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-diary",
+        "label": "Y2K Diary",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-diary.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-photo-album",
+        "label": "Y2K Photo Album",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-photo-album.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-cute-paper",
+        "label": "Y2K Cute Paper",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-cute-paper.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-scrapbook-pink",
+        "label": "Y2K Scrapbook Pink",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-pink.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-scrapbook-blue",
+        "label": "Y2K Scrapbook Blue",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-blue.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-scrapbook-lilac",
+        "label": "Y2K Scrapbook Lilac",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-lilac.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.dessert-yogurt-mochi",
+        "label": "Dessert Yogurt Mochi",
+        "uiTheme": "vs",
+        "path": "./themes/dessert-yogurt-mochi.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yogurt"
+      },
+      {
+        "id": "mochi.yogurt-strawberry",
+        "label": "Yogurt Strawberry",
+        "uiTheme": "vs",
+        "path": "./themes/yogurt-strawberry.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yogurt"
+      },
+      {
+        "id": "mochi.yogurt-blueberry",
+        "label": "Yogurt Blueberry",
+        "uiTheme": "vs",
+        "path": "./themes/yogurt-blueberry.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yogurt"
+      },
+      {
+        "id": "mochi.yogurt-mango",
+        "label": "Yogurt Mango",
+        "uiTheme": "vs",
+        "path": "./themes/yogurt-mango.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yogurt"
+      },
+      {
+        "id": "mochi.yogurt-matcha",
+        "label": "Yogurt Matcha",
+        "uiTheme": "vs",
+        "path": "./themes/yogurt-matcha.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yogurt"
+      },
+      {
+        "id": "mochi.yogurt-taro",
+        "label": "Yogurt Taro",
+        "uiTheme": "vs",
+        "path": "./themes/yogurt-taro.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yogurt"
+      },
+      {
+        "id": "mochi.yogurt-peach",
+        "label": "Yogurt Peach",
+        "uiTheme": "vs",
+        "path": "./themes/yogurt-peach.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yogurt"
+      },
+      {
+        "id": "mochi.yogurt-choco",
+        "label": "Yogurt Choco",
+        "uiTheme": "vs",
+        "path": "./themes/yogurt-choco.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yogurt"
+      },
+      {
+        "id": "mochi.yogurt-vanilla",
+        "label": "Yogurt Vanilla",
+        "uiTheme": "vs",
+        "path": "./themes/yogurt-vanilla.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yogurt"
+      },
+      {
+        "id": "mochi.yogurt-mochi-parfait",
+        "label": "Yogurt Mochi Parfait",
+        "uiTheme": "vs",
+        "path": "./themes/yogurt-mochi-parfait.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yogurt"
+      },
+      {
+        "id": "mochi.yogurt-boba",
+        "label": "Yogurt Boba",
+        "uiTheme": "vs",
+        "path": "./themes/yogurt-boba.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "yogurt"
+      },
+      {
+        "id": "mochi.moon-mochi",
+        "label": "Moon Mochi",
+        "uiTheme": "vs-dark",
+        "path": "./themes/moon-mochi.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "moon"
+      },
+      {
+        "id": "mochi.moon-mochi-dark",
+        "label": "Moon Mochi Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/moon-mochi-dark.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "moon"
+      },
+      {
+        "id": "mochi.moon-mochi-midnight",
+        "label": "Moon Mochi Midnight",
+        "uiTheme": "vs-dark",
+        "path": "./themes/moon-mochi-midnight.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "moon"
+      },
+      {
+        "id": "mochi.moon-mochi-lunar",
+        "label": "Moon Mochi Lunar",
+        "uiTheme": "vs-dark",
+        "path": "./themes/moon-mochi-lunar.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "moon"
+      },
+      {
+        "id": "mochi.moon-mochi-eclipse",
+        "label": "Moon Mochi Eclipse",
+        "uiTheme": "vs-dark",
+        "path": "./themes/moon-mochi-eclipse.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "moon"
+      },
+      {
+        "id": "mochi.moon-mochi-starlight",
+        "label": "Moon Mochi Starlight",
+        "uiTheme": "vs-dark",
+        "path": "./themes/moon-mochi-starlight.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "moon"
+      },
+      {
+        "id": "mochi.moon-mochi-night-berry",
+        "label": "Moon Mochi Night Berry",
+        "uiTheme": "vs-dark",
+        "path": "./themes/moon-mochi-night-berry.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "moon"
+      },
+      {
+        "id": "mochi.moon-mochi-crescent",
+        "label": "Moon Mochi Crescent",
+        "uiTheme": "vs-dark",
+        "path": "./themes/moon-mochi-crescent.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "moon"
+      },
+      {
+        "id": "mochi.moon-mochi-full-moon",
+        "label": "Moon Mochi Full Moon",
+        "uiTheme": "vs-dark",
+        "path": "./themes/moon-mochi-full-moon.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "moon"
+      },
+      {
+        "id": "mochi.moon-mochi-sid-night",
+        "label": "Moon Mochi Sid Night",
+        "uiTheme": "vs-dark",
+        "path": "./themes/moon-mochi-sid-night.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "moon"
+      },
+      {
+        "id": "mochi.moon-mochi-sleepy",
+        "label": "Moon Mochi Sleepy",
+        "uiTheme": "vs-dark",
+        "path": "./themes/moon-mochi-sleepy.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "moon"
+      },
+      {
+        "id": "mochi.mochi-tidur",
+        "label": "Mochi Tidur",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-tidur.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "quick"
+      },
+      {
+        "id": "mochi.mochi-ngantuk",
+        "label": "Mochi Ngantuk",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-ngantuk.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "quick"
+      },
+      {
+        "id": "mochi.mochi-boba",
+        "label": "Mochi Boba",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-boba.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "quick"
+      },
+      {
+        "id": "mochi.mochi-hoshi",
+        "label": "Mochi Hoshi",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-hoshi.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "quick"
+      },
+      {
+        "id": "mochi.mochi-neko",
+        "label": "Mochi Neko",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-neko.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "quick"
+      },
+      {
+        "id": "mochi.mochi-usagi",
+        "label": "Mochi Usagi",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-usagi.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "quick"
+      },
+      {
+        "id": "mochi.mochi-sakura",
+        "label": "Mochi Sakura",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-sakura.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "quick"
+      },
+      {
+        "id": "mochi.mochi-hujan",
+        "label": "Mochi Hujan",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-hujan.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "quick"
+      },
+      {
+        "id": "mochi.mochi-peluk",
+        "label": "Mochi Peluk",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-peluk.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "quick"
+      },
+      {
+        "id": "mochi.mochi-sid",
+        "label": "Mochi Sid",
+        "uiTheme": "vs",
+        "path": "./themes/mochi-sid.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "quick"
+      },
+      {
+        "id": "mochi.chibi-mochi-berry",
+        "label": "Chibi Mochi Berry",
+        "uiTheme": "vs",
+        "path": "./themes/chibi-mochi-berry.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "chibi"
+      },
+      {
+        "id": "mochi.chibi-mochi-chan",
+        "label": "Chibi Mochi Chan",
+        "uiTheme": "vs",
+        "path": "./themes/chibi-mochi-chan.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "chibi"
+      },
+      {
+        "id": "mochi.chibi-duo",
+        "label": "Chibi Duo",
+        "uiTheme": "vs",
+        "path": "./themes/chibi-duo.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "chibi"
+      },
+      {
+        "id": "mochi.chibi-sprout",
+        "label": "Chibi Sprout",
+        "uiTheme": "vs",
+        "path": "./themes/chibi-sprout.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "chibi"
+      },
+      {
+        "id": "mochi.chibi-neko",
+        "label": "Chibi Neko",
+        "uiTheme": "vs",
+        "path": "./themes/chibi-neko.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "chibi"
+      },
+      {
+        "id": "mochi.chibi-usagi",
+        "label": "Chibi Usagi",
+        "uiTheme": "vs",
+        "path": "./themes/chibi-usagi.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "chibi"
+      },
+      {
+        "id": "mochi.chibi-hoshi",
+        "label": "Chibi Hoshi",
+        "uiTheme": "vs",
+        "path": "./themes/chibi-hoshi.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "chibi"
+      },
+      {
+        "id": "mochi.chibi-kawaii",
+        "label": "Chibi Kawaii",
+        "uiTheme": "vs",
+        "path": "./themes/chibi-kawaii.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "chibi"
+      },
+      {
+        "id": "mochi.chibi-plantfolk",
+        "label": "Chibi Plantfolk",
+        "uiTheme": "vs",
+        "path": "./themes/chibi-plantfolk.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "chibi"
+      },
+      {
+        "id": "mochi.chibi-big-icon",
+        "label": "Chibi Big Icon",
+        "uiTheme": "vs",
+        "path": "./themes/chibi-big-icon.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "chibi"
+      },
+      {
+        "id": "mochi.chibi-sid-tan",
+        "label": "Chibi Sid-tan",
+        "uiTheme": "vs",
+        "path": "./themes/chibi-sid-tan.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "chibi"
+      },
+      {
+        "id": "mochi.pastel-dream",
+        "label": "Pastel Dream",
+        "uiTheme": "vs",
+        "path": "./themes/pastel-dream.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "pastel"
+      },
+      {
+        "id": "mochi.pastel-sakura",
+        "label": "Pastel Sakura",
+        "uiTheme": "vs",
+        "path": "./themes/pastel-sakura.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "pastel"
+      },
+      {
+        "id": "mochi.pastel-lavender",
+        "label": "Pastel Lavender",
+        "uiTheme": "vs",
+        "path": "./themes/pastel-lavender.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "pastel"
+      },
+      {
+        "id": "mochi.pastel-mint",
+        "label": "Pastel Mint",
+        "uiTheme": "vs",
+        "path": "./themes/pastel-mint.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "pastel"
+      },
+      {
+        "id": "mochi.pastel-sky",
+        "label": "Pastel Sky",
+        "uiTheme": "vs",
+        "path": "./themes/pastel-sky.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "pastel"
+      },
+      {
+        "id": "mochi.pastel-peach",
+        "label": "Pastel Peach",
+        "uiTheme": "vs",
+        "path": "./themes/pastel-peach.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "pastel"
+      },
+      {
+        "id": "mochi.pastel-lilac",
+        "label": "Pastel Lilac",
+        "uiTheme": "vs",
+        "path": "./themes/pastel-lilac.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "pastel"
+      },
+      {
+        "id": "mochi.pastel-boba",
+        "label": "Pastel Boba",
+        "uiTheme": "vs",
+        "path": "./themes/pastel-boba.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "pastel"
+      },
+      {
+        "id": "mochi.pastel-cloud",
+        "label": "Pastel Cloud",
+        "uiTheme": "vs",
+        "path": "./themes/pastel-cloud.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "pastel"
+      },
+      {
+        "id": "mochi.pastel-anime-lover",
+        "label": "Pastel Anime Lover",
+        "uiTheme": "vs",
+        "path": "./themes/pastel-anime-lover.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "pastel"
+      },
+      {
+        "id": "mochi.pastel-hoshi",
+        "label": "Pastel Hoshi",
+        "uiTheme": "vs",
+        "path": "./themes/pastel-hoshi.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "pastel"
+      },
+      {
+        "id": "mochi.retro-old-cute",
+        "label": "Retro Old Cute",
+        "uiTheme": "vs",
+        "path": "./themes/retro-old-cute.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "retro"
+      },
+      {
+        "id": "mochi.retro-90s",
+        "label": "Retro 90s",
+        "uiTheme": "vs",
+        "path": "./themes/retro-90s.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "retro"
+      },
+      {
+        "id": "mochi.retro-2000s",
+        "label": "Retro 2000s",
+        "uiTheme": "vs",
+        "path": "./themes/retro-2000s.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "retro"
+      },
+      {
+        "id": "mochi.retro-commodore",
+        "label": "Retro Commodore",
+        "uiTheme": "vs-dark",
+        "path": "./themes/retro-commodore.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "retro"
+      },
+      {
+        "id": "mochi.retro-gameboy",
+        "label": "Retro GameBoy",
+        "uiTheme": "vs",
+        "path": "./themes/retro-gameboy.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "retro"
+      },
+      {
+        "id": "mochi.retro-tamagotchi",
+        "label": "Retro Tamagotchi",
+        "uiTheme": "vs",
+        "path": "./themes/retro-tamagotchi.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "retro"
+      },
+      {
+        "id": "mochi.retro-vhs",
+        "label": "Retro VHS",
+        "uiTheme": "vs-dark",
+        "path": "./themes/retro-vhs.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "retro"
+      },
+      {
+        "id": "mochi.retro-floppy",
+        "label": "Retro Floppy",
+        "uiTheme": "vs",
+        "path": "./themes/retro-floppy.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "retro"
+      },
+      {
+        "id": "mochi.retro-crt",
+        "label": "Retro CRT",
+        "uiTheme": "vs-dark",
+        "path": "./themes/retro-crt.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "retro"
+      },
+      {
+        "id": "mochi.retro-kawaii-old",
+        "label": "Retro Kawaii Old",
+        "uiTheme": "vs",
+        "path": "./themes/retro-kawaii-old.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "retro"
+      },
+      {
+        "id": "mochi.retro-pixel-mochi",
+        "label": "Retro Pixel Mochi",
+        "uiTheme": "vs",
+        "path": "./themes/retro-pixel-mochi.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "retro"
+      },
+      {
+        "id": "mochi.sid-tan-chaos",
+        "label": "Sid-tan Chaos",
+        "uiTheme": "vs-dark",
+        "path": "./themes/sid-tan-chaos.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "sid"
+      },
+      {
+        "id": "mochi.sid-tan-hacker",
+        "label": "Sid-tan Hacker",
+        "uiTheme": "vs-dark",
+        "path": "./themes/sid-tan-hacker.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "sid"
+      },
+      {
+        "id": "mochi.sid-tan-neon",
+        "label": "Sid-tan Neon",
+        "uiTheme": "vs-dark",
+        "path": "./themes/sid-tan-neon.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "sid"
+      },
+      {
+        "id": "mochi.sid-tan-glitch",
+        "label": "Sid-tan Glitch",
+        "uiTheme": "vs-dark",
+        "path": "./themes/sid-tan-glitch.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "sid"
+      },
+      {
+        "id": "mochi.sid-tan-toxic",
+        "label": "Sid-tan Toxic",
+        "uiTheme": "vs-dark",
+        "path": "./themes/sid-tan-toxic.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "sid"
+      },
+      {
+        "id": "mochi.sid-tan-dark",
+        "label": "Sid-tan Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/sid-tan-dark.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "sid"
+      },
+      {
+        "id": "mochi.sid-tan-cyber",
+        "label": "Sid-tan Cyber",
+        "uiTheme": "vs-dark",
+        "path": "./themes/sid-tan-cyber.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "sid"
+      },
+      {
+        "id": "mochi.sid-tan-punk",
+        "label": "Sid-tan Punk",
+        "uiTheme": "vs-dark",
+        "path": "./themes/sid-tan-punk.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "sid"
+      },
+      {
+        "id": "mochi.sid-tan-breaker",
+        "label": "Sid-tan Breaker",
+        "uiTheme": "vs-dark",
+        "path": "./themes/sid-tan-breaker.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "sid"
+      },
+      {
+        "id": "mochi.sid-tan-baremetal",
+        "label": "Sid-tan BareMetal",
+        "uiTheme": "vs-dark",
+        "path": "./themes/sid-tan-baremetal.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "sid"
+      },
+      {
+        "id": "mochi.sid-tan-mochi",
+        "label": "Sid-tan Mochi",
+        "uiTheme": "vs-dark",
+        "path": "./themes/sid-tan-mochi.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "sid"
+      },
+      {
+        "id": "mochi.sprout-ui",
+        "label": "Sprout UI",
+        "uiTheme": "vs",
+        "path": "./themes/sprout-ui.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "garden"
+      },
+      {
+        "id": "mochi.sprout-garden",
+        "label": "Sprout Garden",
+        "uiTheme": "vs",
+        "path": "./themes/sprout-garden.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "garden"
+      },
+      {
+        "id": "mochi.berry-garden",
+        "label": "Berry Garden",
+        "uiTheme": "vs",
+        "path": "./themes/berry-garden.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "garden"
+      },
+      {
+        "id": "mochi.berry-forest",
+        "label": "Berry Forest",
+        "uiTheme": "vs-dark",
+        "path": "./themes/berry-forest.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "garden"
+      },
+      {
+        "id": "mochi.berry-meadow",
+        "label": "Berry Meadow",
+        "uiTheme": "vs",
+        "path": "./themes/berry-meadow.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "garden"
+      },
+      {
+        "id": "mochi.berry-leaf",
+        "label": "Berry Leaf",
+        "uiTheme": "vs",
+        "path": "./themes/berry-leaf.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "garden"
+      },
+      {
+        "id": "mochi.berry-moss",
+        "label": "Berry Moss",
+        "uiTheme": "vs-dark",
+        "path": "./themes/berry-moss.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "garden"
+      },
+      {
+        "id": "mochi.berry-bamboo",
+        "label": "Berry Bamboo",
+        "uiTheme": "vs",
+        "path": "./themes/berry-bamboo.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "garden"
+      },
+      {
+        "id": "mochi.berry-rain",
+        "label": "Berry Rain",
+        "uiTheme": "vs",
+        "path": "./themes/berry-rain.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "garden"
+      },
+      {
+        "id": "mochi.berry-harvest",
+        "label": "Berry Harvest",
+        "uiTheme": "vs",
+        "path": "./themes/berry-harvest.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "garden"
+      },
+      {
+        "id": "mochi.berry-morning",
+        "label": "Berry Morning",
+        "uiTheme": "vs",
+        "path": "./themes/berry-morning.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "garden"
+      }
+    ]
+  }
+}

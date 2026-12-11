@@ -1,33 +1,32 @@
 window.__MBB.define("services/vscodeThemeEngine", (_require, exports) => {
+  /*
+   * Themes live in ide/themes (Mochi themes + VS Code's built-in ones), .ide/themes (imported) and
+   * installed theme extensions. The default — Y2K Scrapbook — is
+   * ide/themes/mochiberry.mochi-themes/themes/y2k-scrapbook-default.json; the server inlines it as
+   * window.__MBB_DEFAULT_THEME so the first paint (and syntax colors) need no request.
+   */
+  const DEFAULT_THEME_ID = "mochi.y2k-scrapbook-default";
+  const inlined = window.__MBB_DEFAULT_THEME || null;
   const Y2K_PASTEL_THEME = {
-    id: "y2k-pastel-default",
-    label: "Y2K Pastel Scrapbook (Default)",
+    id: DEFAULT_THEME_ID,
+    label: (inlined && inlined.name) || "Y2K Scrapbook (Default)",
     uiTheme: "vs",
     panelStyle: "y2k-pastel",
+    source: "mochi",
+    category: "y2k",
+    builtin: true,
     semanticHighlighting: true,
-    colors: {},
-    tokenColors: [
-      { scope: ["comment", "punctuation.definition.comment"], settings: { foreground: "#6a8a5e", fontStyle: "italic" } },
-      { scope: ["string", "string.quoted", "string.template"], settings: { foreground: "#c2593f" } },
-      { scope: ["constant.numeric"], settings: { foreground: "#7c3aed" } },
-      { scope: ["constant.language"], settings: { foreground: "#d63384" } },
-      { scope: ["keyword", "storage.type", "storage.modifier"], settings: { foreground: "#c0268d" } },
-      { scope: ["keyword.control"], settings: { foreground: "#8b5cf6" } },
-      { scope: ["entity.name.function", "support.function"], settings: { foreground: "#2563eb" } },
-      { scope: ["entity.name.type", "support.type"], settings: { foreground: "#0f766e" } },
-      { scope: ["variable"], settings: { foreground: "#462d52" } },
-      { scope: ["variable.other.constant"], settings: { foreground: "#1d4ed8" } },
-      { scope: ["support.type.property-name.json"], settings: { foreground: "#9333ea" } },
-      { scope: ["entity.name.tag"], settings: { foreground: "#be185d" } },
-      { scope: ["entity.other.attribute-name"], settings: { foreground: "#2563eb" } },
-      { scope: ["meta.preprocessor"], settings: { foreground: "#7e22ce" } }
-    ],
-    semanticTokenColors: {
-      function: "#2563eb",
-      type: "#0f766e",
-      "variable.readonly": "#1d4ed8",
-      property: "#9333ea"
-    }
+    colors: (inlined && inlined.colors) || {},
+    tokenColors: (inlined && inlined.tokenColors) || [],
+    semanticTokenColors: (inlined && inlined.semanticTokenColors) || {},
+    mochi: (inlined && inlined.mochi) || { identity: true, decor: [], vars: {} }
+  };
+  /** theme ids of older builds -> today's */
+  const LEGACY_THEME_IDS = {
+    "y2k-pastel-default": DEFAULT_THEME_ID,
+    "vscode-dark-2026": "Default Dark Modern",
+    "vscode-dark-modern": "Default Dark Modern",
+    "vscode-light-modern": "Default Light Modern"
   };
 
   function escapeHtml(str) {
@@ -302,52 +301,297 @@ window.__MBB.define("services/vscodeThemeEngine", (_require, exports) => {
     "--theme-terminal-fg"
   ];
 
+  /* ---------- color math ---------- */
+  function parseColor(c) {
+    const m = /^#([0-9a-f]{3,8})$/i.exec(String(c || "").trim());
+    if (!m) return null;
+    let h = m[1];
+    if (h.length === 3 || h.length === 4) h = h.split("").map((x) => x + x).join("");
+    return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16), a: h.length === 8 ? h.slice(6, 8) : "" };
+  }
+  function toHsl({ r, g, b }) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    let h = 0;
+    let s2 = 0;
+    const l = (max + min) / 2;
+    if (max !== min) {
+      const d = max - min;
+      s2 = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      h /= 6;
+    }
+    return [h, s2, l];
+  }
+  function fromHsl(h, s2, l) {
+    const clamp = (v) => Math.min(1, Math.max(0, v));
+    s2 = clamp(s2); l = clamp(l); h = ((h % 1) + 1) % 1;
+    if (s2 === 0) { const v = Math.round(l * 255); return [v, v, v]; }
+    const q = l < 0.5 ? l * (1 + s2) : l + s2 - l * s2;
+    const p = 2 * l - q;
+    const f = (t) => {
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    return [f(h + 1 / 3), f(h), f(h - 1 / 3)].map((v) => Math.round(v * 255));
+  }
+  const hex2 = (n) => n.toString(16).padStart(2, "0");
+  const rgbHex = ([r, g, b]) => "#" + hex2(r) + hex2(g) + hex2(b);
+  function distance(a, b) {
+    // weighted RGB ("redmean") distance: cheap and close enough to perception for this
+    const rm = (a.r + b.r) / 2;
+    const dr = a.r - b.r;
+    const dg = a.g - b.g;
+    const db = a.b - b.b;
+    return Math.sqrt((2 + rm / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rm) / 256) * db * db);
+  }
+
+  /**
+   * Re-color a literal CSS color for another palette: take the nearest reference anchor, and put
+   * the color at the same place relative to that anchor's counterpart in the new palette (same
+   * lightness offset — flipped on a dark palette — and same saturation ratio).
+   * Strong status colors (errors, git add/modify) keep their hue and only gain contrast.
+   */
+  function remapColor(hex, anchors, darkTarget) {
+    const c = parseColor(hex);
+    if (!c || !anchors.length) return null;
+    const [h, s2, l] = toHsl(c);
+    if (s2 > 0.55 && l > 0.22 && l < 0.62 && anchors.semantic !== false) {
+      const out = darkTarget ? fromHsl(h, s2, Math.max(l, 0.62)) : fromHsl(h, s2, l);
+      return rgbHex(out) + c.a;
+    }
+    let best = null;
+    let bestD = Infinity;
+    for (const a of anchors) {
+      const d = distance(c, a.from);
+      if (d < bestD) { bestD = d; best = a; }
+    }
+    if (!best) return null;
+    const [fh, fs, fl] = best.fromHsl;
+    const [th, ts, tl] = best.toHsl;
+    const dl = (l - fl) * (best.flip ? -1 : 1);
+    const sat = fs > 0.04 ? ts * (s2 / fs) : ts;
+    const hue = fs > 0.04 && s2 > 0.04 ? th + (h - fh) : th;
+    return rgbHex(fromHsl(hue, sat, tl + dl)) + c.a;
+  }
+
+  function makeAnchors(pairs, flip) {
+    const out = [];
+    for (const [fromHex, toHex] of pairs) {
+      const from = parseColor(fromHex);
+      const to = parseColor(toHex);
+      if (!from || !to) continue;
+      out.push({ from, fromHsl: toHsl(from), toHsl: toHsl(to), flip });
+    }
+    return out;
+  }
+
+  /** every --mc-* / --vc-* variable the stylesheets use (literal colors made themeable) */
+  let literalVars = null;
+  function collectLiteralVars() {
+    if (literalVars) return literalVars;
+    const found = new Set();
+    for (const sheet of Array.from(document.styleSheets || [])) {
+      let rules;
+      try { rules = sheet.cssRules; } catch { continue; }
+      for (const rule of Array.from(rules || [])) {
+        const text = rule.cssText || "";
+        if (text.indexOf("--") < 0) continue;
+        const re = /--(mc|vc)-([0-9a-f]{6}(?:[0-9a-f]{2})?)/g;
+        let m;
+        while ((m = re.exec(text))) found.add(m[1] + "-" + m[2]);
+      }
+    }
+    literalVars = [...found];
+    return literalVars;
+  }
+
+  /* VS Code's own default colors that the VS Code panel style was written with (Dark/Light Modern):
+     each one is paired with the color key a theme sets for the same job */
+  const VSCODE_REFERENCE = {
+    dark: [
+      ["#1e1e1e", "editor.background"], ["#1f1f1f", "editor.background"], ["#181818", "sideBar.background"],
+      ["#252526", "editorWidget.background"], ["#202020", "panel.background"], ["#2a2a2a", "input.background"],
+      ["#2d2d2d", "editorGroupHeader.tabsBackground"], ["#2b2b2b", "panel.border"], ["#3c3c3c", "input.background"],
+      ["#454545", "editorWidget.border"], ["#555555", "input.border"], ["#cccccc", "foreground"],
+      ["#e0e0e0", "editor.foreground"], ["#ffffff", "editor.foreground"], ["#9da5b4", "descriptionForeground"],
+      ["#007fd4", "focusBorder"], ["#0078d4", "focusBorder"], ["#04395e", "list.activeSelectionBackground"],
+      ["#094771", "list.activeSelectionBackground"], ["#0e639c", "button.background"], ["#37373d", "list.hoverBackground"],
+      ["#2a2d2e", "list.hoverBackground"]
+    ],
+    light: [
+      ["#ffffff", "editor.background"], ["#f8f8f8", "sideBar.background"], ["#f3f3f3", "sideBar.background"],
+      ["#e5e5e5", "panel.border"], ["#cecece", "input.border"], ["#3b3b3b", "foreground"],
+      ["#616161", "descriptionForeground"], ["#005fb8", "focusBorder"], ["#0078d4", "focusBorder"],
+      ["#e8e8e8", "list.hoverBackground"], ["#0060c0", "list.activeSelectionBackground"]
+    ]
+  };
+  const isDarkUi = (t) => t.uiTheme === "vs-dark" || t.uiTheme === "hc-black";
+
+  /** VS Code sets a default for every color a theme leaves out: the same here */
+  const UI_DEFAULTS = {
+    dark: { "editor.background": "#1f1f1f", "editor.foreground": "#cccccc", foreground: "#cccccc", "sideBar.background": "#181818", "panel.border": "#2b2b2b", focusBorder: "#0078d4", "editorWidget.background": "#202020", "input.background": "#313131", "list.activeSelectionBackground": "#04395e", "button.background": "#0078d4", "descriptionForeground": "#9d9d9d" },
+    light: { "editor.background": "#ffffff", "editor.foreground": "#3b3b3b", foreground: "#3b3b3b", "sideBar.background": "#f8f8f8", "panel.border": "#e5e5e5", focusBorder: "#005fb8", "editorWidget.background": "#f8f8f8", "input.background": "#ffffff", "list.activeSelectionBackground": "#e8e8e8", "button.background": "#005fb8", "descriptionForeground": "#616161" }
+  };
+  function themeColor(c, key, dark) {
+    const pick = (k) => (c[k] && /^#/.test(c[k]) ? c[k] : "");
+    const fall = {
+      "editorWidget.background": ["editorWidget.background", "sideBar.background", "editor.background"],
+      "panel.background": ["panel.background", "editor.background"],
+      "input.background": ["input.background", "dropdown.background", "editorWidget.background", "sideBar.background"],
+      "editorWidget.border": ["editorWidget.border", "widget.border", "panel.border", "contrastBorder"],
+      "input.border": ["input.border", "dropdown.border", "panel.border", "contrastBorder"],
+      "panel.border": ["panel.border", "sideBar.border", "editorGroup.border", "contrastBorder"],
+      "editorGroupHeader.tabsBackground": ["editorGroupHeader.tabsBackground", "tab.inactiveBackground", "sideBar.background"],
+      "list.activeSelectionBackground": ["list.activeSelectionBackground", "list.inactiveSelectionBackground", "editor.selectionBackground"],
+      "list.hoverBackground": ["list.hoverBackground", "list.inactiveSelectionBackground"],
+      "button.background": ["button.background", "focusBorder", "activityBar.activeBorder"],
+      "descriptionForeground": ["descriptionForeground", "tab.inactiveForeground", "editorLineNumber.foreground"],
+      foreground: ["foreground", "sideBar.foreground", "editor.foreground"]
+    }[key] || [key];
+    for (const k of fall) {
+      const v = pick(k);
+      if (v) return v.length === 9 ? v.slice(0, 7) : v; // drop alpha: these are surfaces
+    }
+    return (dark ? UI_DEFAULTS.dark : UI_DEFAULTS.light)[key] || "";
+  }
+
+  const MOCHI_DECOR = ["polkadot", "polkadot-strong", "spiral", "washi", "washi-strong", "polaroid", "polaroid-tilt", "stars", "city", "paper", "grid", "scanline", "crt", "glitch", "neon", "pixel", "rain", "sakura", "bubbles", "leaves", "glitter", "bevel", "cat-ears", "mascot-big", "big-icons"];
+  const MOCHI_STYLES = ["y2k", "brutal", "soft", "retro", "neon", "flat"];
+  let appliedVars = [];
+
   function applyThemeToDocument(theme) {
     const root = document.documentElement;
-    if (!theme || theme.id === "y2k-pastel-default") {
-      for (const k of CSS_VAR_KEYS) root.style.removeProperty(k);
-      document.body.classList.remove("theme-vscode-100", "theme-vscode-dark", "theme-vscode-light");
+    const body = document.body;
+    for (const k of appliedVars) root.style.removeProperty(k);
+    appliedVars = [];
+    const setVar = (name, val) => {
+      if (!val) return;
+      root.style.setProperty(name, val);
+      appliedVars.push(name);
+    };
+    for (const k of CSS_VAR_KEYS) root.style.removeProperty(k);
+    body.classList.remove("theme-vscode-100", "theme-vscode-dark", "theme-vscode-light", "mochi-dark", "mochi-themed");
+    for (const d of MOCHI_DECOR) body.classList.remove("mochi-decor-" + d);
+    for (const st of MOCHI_STYLES) body.classList.remove("mochi-style-" + st);
+    const t = theme || Y2K_PASTEL_THEME;
+    const mochi = t.mochi || null;
+    body.dataset.mochiMascot = (mochi && mochi.mascot) || "duo";
+    body.dataset.themeId = t.id || "";
+
+    // decorations: Mochi themes list theirs; plain VS Code themes in the scrapbook style keep the default set
+    const decor = mochi ? mochi.decor || [] : (Y2K_PASTEL_THEME.mochi.decor || []);
+    if (t.panelStyle !== "vscode-100") {
+      for (const d of decor) body.classList.add("mochi-decor-" + d);
+      body.classList.add("mochi-style-" + ((mochi && mochi.style) || "y2k"));
+    }
+    if (mochi && mochi.dark) body.classList.add("mochi-dark");
+    // pattern overlays and shapes are for the other Mochi themes: the default stays pixel-identical
+    if (t.panelStyle !== "vscode-100" && !(mochi && mochi.identity)) body.classList.add("mochi-themed");
+
+    // the default theme is the stylesheet itself: nothing to override
+    if (mochi && mochi.identity && t.panelStyle !== "vscode-100") return;
+
+    const c = t.colors || {};
+    const dark = isDarkUi(t) || Boolean(mochi && mochi.dark);
+    const setThemeVar = (name, val) => {
+      if (!val) return;
+      root.style.setProperty(name, val);
+    };
+    setThemeVar("--theme-editor-bg", c["editor.background"]);
+    setThemeVar("--theme-editor-fg", c["editor.foreground"]);
+    setThemeVar("--theme-gutter-bg", c["editorGutter.background"] || c["editor.background"]);
+    setThemeVar("--theme-gutter-fg", c["editorLineNumber.foreground"]);
+    setThemeVar("--theme-editor-caret", c["editorCursor.foreground"]);
+    setThemeVar("--theme-editor-sel", c["editor.selectionBackground"]);
+    setThemeVar("--theme-sidebar-bg", c["sideBar.background"]);
+    setThemeVar("--theme-sidebar-fg", c["sideBar.foreground"] || c["foreground"] || c["editor.foreground"]);
+    setThemeVar("--theme-sidebar-border", c["sideBar.border"] || c["panel.border"] || c["contrastBorder"]);
+    setThemeVar("--theme-actbar-bg", c["activityBar.background"] || c["sideBar.background"]);
+    setThemeVar("--theme-actbar-fg", c["activityBar.foreground"] || c["editor.foreground"]);
+    setThemeVar("--theme-actbar-active", c["activityBar.activeBorder"] || c["focusBorder"] || c["statusBar.background"] || "#0078d4");
+    setThemeVar("--theme-titlebar-bg", c["titleBar.activeBackground"] || c["sideBar.background"]);
+    setThemeVar("--theme-titlebar-fg", c["titleBar.activeForeground"] || c["editor.foreground"]);
+    setThemeVar("--theme-tab-active-bg", c["tab.activeBackground"] || c["editor.background"]);
+    setThemeVar("--theme-tab-inactive-bg", c["tab.inactiveBackground"] || c["editorGroupHeader.tabsBackground"] || c["sideBar.background"]);
+    setThemeVar("--theme-tab-fg", c["tab.activeForeground"] || c["editor.foreground"]);
+    setThemeVar("--theme-tab-border", c["tab.border"] || c["sideBar.border"] || c["panel.border"]);
+    setThemeVar("--theme-statusbar-bg", c["statusBar.background"] || c["sideBar.background"]);
+    setThemeVar("--theme-statusbar-fg", c["statusBar.foreground"] || c["editor.foreground"]);
+    setThemeVar("--theme-statusbar-accent", c["statusBar.accent"] || c["activityBar.activeBorder"] || c["focusBorder"] || "#0078d4");
+    setThemeVar("--theme-panel-bg", c["panel.background"] || c["editor.background"]);
+    setThemeVar("--theme-terminal-bg", c["terminal.background"] || c["panel.background"] || c["editor.background"]);
+    setThemeVar("--theme-terminal-fg", c["terminal.foreground"] || c["editor.foreground"]);
+
+    const vars = collectLiteralVars();
+    if (t.panelStyle === "vscode-100") {
+      body.classList.add("theme-vscode-100");
+      body.classList.toggle("theme-vscode-dark", dark);
+      body.classList.toggle("theme-vscode-light", !dark);
+      // literal Dark/Light Modern colors of the VS Code panel rules -> this theme's colors
+      const ref = dark ? VSCODE_REFERENCE.dark : VSCODE_REFERENCE.light;
+      const anchors = makeAnchors(ref.map(([from, key]) => [from, themeColor(c, key, dark)]), false);
+      for (const v of vars) {
+        if (!v.startsWith("vc-")) continue;
+        const out = remapColor("#" + v.slice(3), anchors, dark);
+        if (out) setVar("--" + v, out);
+      }
       return;
     }
 
-    const c = theme.colors || {};
-    const setVar = (name, val) => {
-      if (val) root.style.setProperty(name, val);
-      else root.style.removeProperty(name);
+    // scrapbook workbench painted with a palette: a Mochi theme's own, or one made from VS Code colors
+    const pal = mochi && mochi.vars && Object.keys(mochi.vars).length ? mochi.vars : paletteFromVsColors(c, dark);
+    for (const [k, v] of Object.entries(pal)) setVar(k, v);
+    const base = Y2K_PASTEL_THEME.mochi.vars || {};
+    const pairs = Object.keys(base).filter((k) => /^#/.test(base[k]) && /^#/.test(pal[k] || "")).map((k) => [base[k], pal[k]]);
+    const anchors = makeAnchors(pairs, dark);
+    for (const v of vars) {
+      if (!v.startsWith("mc-")) continue;
+      const out = remapColor("#" + v.slice(3), anchors, dark);
+      if (out) setVar("--" + v, out);
+    }
+  }
+
+  /** a scrapbook palette for a plain VS Code theme shown with the Y2K panel style */
+  function paletteFromVsColors(c, dark) {
+    const bg = themeColor(c, "editor.background", dark);
+    const side = themeColor(c, "sideBar.background", dark) || bg;
+    const fg = themeColor(c, "foreground", dark);
+    const accent = c["focusBorder"] || c["activityBar.activeBorder"] || c["button.background"] || (dark ? "#0078d4" : "#005fb8");
+    const mixHex = (a, b, t2) => {
+      const x = parseColor(a);
+      const y = parseColor(b);
+      if (!x || !y) return a;
+      return rgbHex([x.r * t2 + y.r * (1 - t2), x.g * t2 + y.g * (1 - t2), x.b * t2 + y.b * (1 - t2)].map(Math.round));
     };
+    const a7 = (h) => (h && h.length === 9 ? h.slice(0, 7) : h);
+    const acc = a7(accent);
+    return {
+      "--ink": a7(fg), "--ink-soft": mixHex(a7(fg), a7(side), 0.65), "--white": a7(side),
+      "--pink-100": mixHex(acc, a7(side), 0.12), "--pink-200": mixHex(acc, a7(side), 0.3), "--pink-300": mixHex(acc, a7(side), 0.5),
+      "--blue-100": mixHex(acc, a7(bg), 0.1), "--blue-200": mixHex(acc, a7(bg), 0.25), "--blue-300": mixHex(acc, a7(bg), 0.45),
+      "--lavender-100": a7(side), "--lavender-200": mixHex(a7(fg), a7(side), 0.12), "--cream-100": a7(bg),
+      "--yellow-100": mixHex(acc, a7(bg), 0.15), "--yellow-200": mixHex(acc, a7(bg), 0.32),
+      "--mint-100": mixHex(acc, a7(bg), 0.08), "--mint-200": mixHex(acc, a7(bg), 0.2),
+      "--mochi-page-1": a7(bg), "--mochi-page-2": a7(side), "--mochi-page-3": a7(bg),
+      "--mochi-titlebar-1": a7(c["titleBar.activeBackground"] || side), "--mochi-titlebar-2": a7(c["titleBar.activeBackground"] || side), "--mochi-titlebar-3": a7(c["titleBar.activeBackground"] || side)
+    };
+  }
 
-    setVar("--theme-editor-bg", c["editor.background"]);
-    setVar("--theme-editor-fg", c["editor.foreground"]);
-    setVar("--theme-gutter-bg", c["editorGutter.background"] || c["editor.background"]);
-    setVar("--theme-gutter-fg", c["editorLineNumber.foreground"]);
-    setVar("--theme-editor-caret", c["editorCursor.foreground"]);
-    setVar("--theme-editor-sel", c["editor.selectionBackground"]);
-    setVar("--theme-sidebar-bg", c["sideBar.background"]);
-    setVar("--theme-sidebar-fg", c["sideBar.foreground"] || c["editor.foreground"]);
-    setVar("--theme-sidebar-border", c["sideBar.border"]);
-    setVar("--theme-actbar-bg", c["activityBar.background"] || c["sideBar.background"]);
-    setVar("--theme-actbar-fg", c["activityBar.foreground"] || c["editor.foreground"]);
-    setVar("--theme-actbar-active", c["activityBar.activeBorder"] || c["statusBar.accent"] || "#0078d4");
-    setVar("--theme-titlebar-bg", c["titleBar.activeBackground"] || c["sideBar.background"]);
-    setVar("--theme-titlebar-fg", c["titleBar.activeForeground"] || c["editor.foreground"]);
-    setVar("--theme-tab-active-bg", c["tab.activeBackground"] || c["editor.background"]);
-    setVar("--theme-tab-inactive-bg", c["tab.inactiveBackground"] || c["sideBar.background"]);
-    setVar("--theme-tab-fg", c["tab.activeForeground"] || c["editor.foreground"]);
-    setVar("--theme-tab-border", c["tab.border"] || c["sideBar.border"]);
-    setVar("--theme-statusbar-bg", c["statusBar.background"] || c["sideBar.background"]);
-    setVar("--theme-statusbar-fg", c["statusBar.foreground"] || c["editor.foreground"]);
-    setVar("--theme-statusbar-accent", c["statusBar.accent"] || c["activityBar.activeBorder"] || "#0078d4");
-    setVar("--theme-panel-bg", c["panel.background"] || c["sideBar.background"]);
-    setVar("--theme-terminal-bg", c["terminal.background"] || c["editor.background"]);
-    setVar("--theme-terminal-fg", c["terminal.foreground"] || c["editor.foreground"]);
-
-    const isVs = theme.panelStyle === "vscode-100";
-    document.body.classList.toggle("theme-vscode-100", isVs);
-    document.body.classList.toggle("theme-vscode-dark", theme.uiTheme === "vs-dark" || theme.uiTheme === "hc-black");
-    document.body.classList.toggle("theme-vscode-light", theme.uiTheme === "vs");
+  /** a saved theme id from an older build -> today's id */
+  function migrateThemeId(id) {
+    return LEGACY_THEME_IDS[id] || id;
   }
 
   exports.Y2K_PASTEL_THEME = Y2K_PASTEL_THEME;
   exports.highlightCodeToHtml = highlightCodeToHtml;
   exports.applyThemeToDocument = applyThemeToDocument;
+  exports.migrateThemeId = migrateThemeId;
+  exports.DEFAULT_THEME_ID = DEFAULT_THEME_ID;
+  exports.remapColor = remapColor;
 });

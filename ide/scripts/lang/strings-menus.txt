@@ -1,0 +1,134 @@
+# Menus, toolbar, title bar, tabs, editor. "-" = key from the English text.
+- || File || File
+- || Edit || Edit
+- || View || Tampilan
+- || Go || Buka
+- || Run || Jalankan
+- || Terminal || Terminal
+- || Help || Bantuan
+- || New File || File Baru
+- || New File... || File Baru...
+- || New Folder || Folder Baru
+- || New Folder... || Folder Baru...
+- || New Project || Proyek Baru
+- || New Project... || Proyek Baru...
+- || Load Project || Muat Proyek
+- || Load Project... || Muat Proyek...
+- || Git Clone URL || Git Clone URL
+- || Git Clone URL... || Git Clone URL...
+- || Mochi Setup (berry.json) || Mochi Setup (berry.json)
+- || Close Editor || Tutup Editor
+- || Close All Editors || Tutup Semua Editor
+- || Return Main (Exit Project) || Kembali ke Utama (Keluar Proyek)
+- || Return Main || Kembali ke Utama
+- || Save || Simpan
+- || Save As... || Simpan Sebagai...
+- || Save All || Simpan Semua
+- || Auto Save || Simpan Otomatis
+- || Undo || Urungkan
+- || Redo || Ulangi
+- || Cut || Potong
+- || Copy || Salin
+- || Paste || Tempel
+- || Select All || Pilih Semua
+- || Toggle Explorer Drawer || Buka/Tutup Laci Explorer
+- || Toggle Status Bar || Buka/Tutup Status Bar
+- || Collapse All Folders || Ciutkan Semua Folder
+- || Show Menu Button on Editor || Tampilkan Tombol Menu di Editor
+- || Font Size: Small (12px) || Ukuran Font: Kecil (12px)
+- || Font Size: Normal (13.5px) || Ukuran Font: Normal (13.5px)
+- || Font Size: Large (16px) || Ukuran Font: Besar (16px)
+- || Small (12px) || Kecil (12px)
+- || Normal (13.5px) || Normal (13.5px)
+- || Large (16px) || Besar (16px)
+- || Zoom Out (Chrome) || Perkecil (Chrome)
+- || Zoom In (Chrome) || Perbesar (Chrome)
+- || Reset Zoom (100%) || Reset Zoom (100%)
+- || Zoom In || Perbesar
+- || Zoom Out || Perkecil
+- || Zoom In (Ctrl++ in Chrome) || Perbesar (Ctrl++ di Chrome)
+- || Zoom Out (Ctrl+- in Chrome) || Perkecil (Ctrl+- di Chrome)
+- || Show Snapshot History || Tampilkan Riwayat Snapshot
+- || Settings || Pengaturan
+- || New MochiCode Terminal (mochicode) || Terminal MochiCode Baru (mochicode)
+- || New MochiBerry Shell (mbjs) || Shell MochiBerry Baru (mbjs)
+- || Toggle Terminal Panel || Buka/Tutup Panel Terminal
+- || Run Active Script (mbjs.exe) || Jalankan Skrip Aktif (mbjs.exe)
+- || Run MochiBerry Check || Jalankan Pemeriksaan MochiBerry
+- || Open Run Summary Modal || Buka Ringkasan Run
+- || Clear Active Terminal || Bersihkan Terminal Aktif
+- || Next Editor Tab || Tab Editor Berikutnya
+- || Previous Editor Tab || Tab Editor Sebelumnya
+- || Focus Code Editor || Fokus ke Editor Kode
+- || Go to Main Welcome || Ke Halaman Selamat Datang
+- || Open SCM || Buka SCM
+- || Open Git · Remote Workspace Modal || Buka Git · Workspace Remote
+- || Scroll left menu bar left || Gulir menu kiri ke kiri
+- || Scroll left menu bar right || Gulir menu kiri ke kanan
+- || Scroll right actions left || Gulir aksi kanan ke kiri
+- || Scroll right actions right || Gulir aksi kanan ke kanan
+- || Workspace Split Toolbar || Toolbar Pembagi Workspace
+- || Layout Controls || Kontrol Tata Letak
+- || Customize Layout || Atur Tata Letak
+- || Customize Layout... || Atur Tata Letak...
+- || Primary Side Bar || Side Bar Utama
+- || Secondary Side Bar (Agent) || Side Bar Kedua (Agen)
+- || Panel || Panel
+- || Status Bar || Status Bar
+- || Activity Bar || Activity Bar
+- || Reset Layout || Reset Tata Letak
+- || Toggle Primary Side Bar (Ctrl+B) || Buka/Tutup Side Bar Utama (Ctrl+B)
+- || Toggle Primary Sidebar || Buka/Tutup Side Bar Utama
+- || Toggle Panel (Ctrl+J) || Buka/Tutup Panel (Ctrl+J)
+- || Toggle Agent / Secondary Side Bar (Ctrl+Alt+B) || Buka/Tutup Agen / Side Bar Kedua (Ctrl+Alt+B)
+- || Toggle Bottom Terminal || Buka/Tutup Terminal Bawah
+- || Toggle Terminal || Buka/Tutup Terminal
+- || Toggle Integrated Terminal (Ctrl+&#96;) || Buka/Tutup Terminal Terpadu (Ctrl+&#96;)
+- || Minimize || Kecilkan
+- || Maximize || Besarkan
+- || Fullscreen || Layar Penuh
+- || WELCOME TO MBBIDE — MOCHIBERRY BUNDLE IDE ★ ☆ ✧ · · || SELAMAT DATANG DI MBBIDE — MOCHIBERRY BUNDLE IDE ★ ☆ ✧ · ·
+- || Close || Tutup
+- || Close Tab || Tutup Tab
+- || Close tab || Tutup tab
+- || Close Others || Tutup Lainnya
+- || Close All || Tutup Semua
+- || Close All Tabs || Tutup Semua Tab
+- || Close Active Tab || Tutup Tab Aktif
+- || Close Group || Tutup Grup
+- || Split Editor Right || Bagi Editor ke Kanan
+- || Split Editor Down || Bagi Editor ke Bawah
+- || Split Editor Right (max 4 per row) || Bagi Editor ke Kanan (maks 4 per baris)
+- || Split Editor Down (2 rows, up to 8 groups) || Bagi Editor ke Bawah (2 baris, hingga 8 grup)
+- || Single group (reset layout) || Satu grup (reset tata letak)
+- || Back to single group || Kembali ke satu grup
+- || Layout: 4 x 2 grid || Tata letak: grid 4 x 2
+- || Empty editor group || Grup editor kosong
+- || Empty group || Grup kosong
+- || Focus this group, then pick a file in the Explorer to open it here. || Fokuskan grup ini, lalu pilih file di Explorer untuk membukanya di sini.
+- || Focus this group, then pick a file in the Explorer. || Fokuskan grup ini, lalu pilih file di Explorer.
+- || Drag to resize groups || Seret untuk mengubah ukuran grup
+- || Drag to resize rows || Seret untuk mengubah ukuran baris
+- || Drag horizontally to resize left and right panels || Seret mendatar untuk mengubah ukuran panel kiri dan kanan
+- || Drag top outline up or down to resize terminal || Seret garis atas ke atas/bawah untuk mengubah ukuran terminal
+- || Editor menu || Menu editor
+- || Code Editor || Editor Kode
+- || Duplicate Line || Duplikat Baris
+- || Format || Format
+- || Open in Editor || Buka di Editor
+- || Open Tab || Buka Tab
+- || Open Editors || Editor Terbuka
+- || Unsaved (Ctrl+S) || Belum disimpan (Ctrl+S)
+- || Editor Font Size || Ukuran Font Editor
+- || Ln || Brs
+- || Col || Kol
+- || UTF-8 || UTF-8
+- || Problems || Masalah
+- || No workspace problems reported. || Tidak ada masalah workspace yang dilaporkan.
+- || Errors · 0 Warnings || Error · 0 Peringatan
+- || Panel Options & Views (Problems, Output, Source Control) || Opsi Panel & Tampilan (Masalah, Output, Kontrol Sumber)
+- || Fit to Window || Sesuaikan ke Jendela
+- || Reset View || Reset Tampilan
+- || Toggle Expand / Collapse || Bentangkan / Ciutkan
+- || Expand Results || Bentangkan Hasil
+- || Collapse Results || Ciutkan Hasil

@@ -212,6 +212,14 @@ and that owner workspaces are not modified.
 
 ## Security and Limits
 
+- `POST /mcp` (MCP, for agents) only listens on the same bind address as the IDE
+  and requires `Authorization: Bearer <token>` (token in `.ide/mcp.token`,
+  shown in Settings > Debug). The MCP tools expose the same powers as the IDE:
+  full filesystem access, shell commands and UI control — treat the token as a
+  key. See [docs/MCP.md](docs/MCP.md).
+- Diagnostic logs (`.ide/logs/`) contain API traffic, file paths, command lines
+  and (redacted) environment values; keep `.ide/` private and share logs with
+  care.
 - The UI server has full filesystem access with the permissions of its process.
   It binds to `127.0.0.1` by default. Do not expose it to an untrusted network
   without authentication, a reverse proxy, or a private overlay such as Tailscale.
@@ -233,6 +241,7 @@ and that owner workspaces are not modified.
 - [Explorer and folder workflow](docs/EXPLORER.md)
 - [Keyboard shortcuts](docs/SHORTCUTS.md)
 - [Android backend on Alpine Linux aarch64](docs/BACKEND-ALPINE-AARCH64.md)
+- [MCP + MochiCode Inspector (agent control & debug logs)](docs/MCP.md)
 - [HVM/Rspack compatibility notes](docs/HVM-RSPACK.md)
 - [Roadmap and task list](TODO.md)
 

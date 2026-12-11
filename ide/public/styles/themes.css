@@ -1,0 +1,126 @@
+/* ==========================================================================
+   Theme Studio gallery (Settings) + Mochi theme decorations
+   Themes: ide/themes (mochi block: palette, decor, style, mascot), applied by
+   services/vscodeThemeEngine.js. body.mochi-themed = a Mochi theme other than the default,
+   so the default Y2K scrapbook stays exactly as it is.
+   ========================================================================== */
+.theme-gallery { display: flex; flex-direction: column; gap: 6px; }
+.theme-gallery-search { width: 100%; }
+.theme-group { border: var(--border-soft); border-radius: 10px; background: var(--white); overflow: hidden; }
+.theme-group-head {
+  width: 100%; display: flex; gap: 6px; align-items: center; padding: 6px 10px;
+  background: var(--lavender-100); border: 0; color: var(--ink); font-weight: 800; cursor: pointer; text-align: left;
+}
+.theme-group-count { margin-left: auto; font-size: 0.72rem; opacity: 0.7; }
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; padding: 8px; }
+.theme-card {
+  position: relative; display: flex; flex-direction: column; gap: 4px; padding: 6px; cursor: pointer;
+  border: 1.5px solid var(--ink-soft); border-radius: 8px; background: var(--cream-100); color: var(--ink);
+}
+.theme-card:hover { border-color: var(--ink); box-shadow: var(--shadow-xs); }
+.theme-card.selected { border: 2.5px solid var(--ink); background: var(--yellow-100); box-shadow: var(--shadow-xs); }
+.theme-swatch { display: block; height: 18px; border-radius: 5px; border: 1px solid rgba(0, 0, 0, 0.25); }
+.theme-card-name { font-size: 0.78rem; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.theme-card-del { position: absolute; top: 2px; right: 2px; }
+.theme-market { display: flex; flex-direction: column; gap: 4px; padding: 8px; }
+.theme-market-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.theme-market-ok { font-size: 0.75rem; font-weight: 800; color: var(--ink-soft); }
+body.theme-vscode-100 .theme-group { border-color: var(--theme-sidebar-border, #2b2b2b); background: var(--theme-sidebar-bg, #181818); }
+body.theme-vscode-100 .theme-group-head { background: var(--theme-tab-inactive-bg, #252526); color: var(--theme-sidebar-fg, #cccccc); }
+body.theme-vscode-100 .theme-card { background: var(--theme-editor-bg, #1f1f1f); color: var(--theme-sidebar-fg, #cccccc); border-color: var(--theme-sidebar-border, #3c3c3c); }
+body.theme-vscode-100 .theme-card.selected { border-color: var(--theme-actbar-active, #0078d4); background: var(--theme-tab-active-bg, #1f1f1f); }
+
+/* ---- decorations that a theme leaves out ---- */
+body.mochi-themed:not(.mochi-decor-stars) .sky-stars,
+body.mochi-themed:not(.mochi-decor-city) .city-pastel,
+body.mochi-themed:not(.mochi-decor-washi) .tape-pink,
+body.mochi-themed:not(.mochi-decor-washi) .tape-blue,
+body.mochi-themed:not(.mochi-decor-polaroid) .polaroid-box { display: none; }
+body.mochi-themed:not(.mochi-decor-spiral) .spiral-ring { visibility: hidden; }
+body.mochi-dark .sky-stars::before { color: rgba(255, 246, 200, 0.9); }
+
+/* ---- page patterns (fixed layer behind the workbench) ---- */
+body.mochi-themed #app::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: 0.55;
+}
+body.mochi-themed.mochi-decor-polkadot #app::before {
+  background-image: radial-gradient(var(--pink-300) 18%, transparent 19%), radial-gradient(var(--blue-300) 18%, transparent 19%);
+  background-size: 34px 34px; background-position: 0 0, 17px 17px;
+}
+body.mochi-themed.mochi-decor-polkadot-strong #app::before { background-size: 22px 22px; background-position: 0 0, 11px 11px; opacity: 0.75; }
+body.mochi-themed.mochi-decor-paper #app::before {
+  background-image: repeating-linear-gradient(180deg, transparent 0 25px, var(--pink-200) 25px 26px);
+}
+body.mochi-themed.mochi-decor-grid #app::before {
+  background-image: linear-gradient(var(--lavender-200) 1px, transparent 1px), linear-gradient(90deg, var(--lavender-200) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+body.mochi-themed.mochi-decor-rain #app::before {
+  background-image: repeating-linear-gradient(105deg, transparent 0 14px, var(--blue-300) 14px 15px, transparent 15px 40px);
+  opacity: 0.35;
+}
+body.mochi-themed.mochi-decor-sakura #app::before {
+  background-image: radial-gradient(ellipse 6px 4px at 30% 30%, var(--pink-300) 60%, transparent 62%), radial-gradient(ellipse 5px 3px at 70% 65%, var(--pink-200) 60%, transparent 62%);
+  background-size: 90px 90px, 130px 130px;
+}
+body.mochi-themed.mochi-decor-bubbles #app::before {
+  background-image: radial-gradient(circle at 50% 50%, var(--ink-soft) 0 5px, transparent 6px), radial-gradient(circle at 50% 50%, var(--pink-300) 0 3px, transparent 4px);
+  background-size: 70px 70px, 46px 46px; background-position: 0 0, 23px 30px; opacity: 0.3;
+}
+body.mochi-themed.mochi-decor-leaves #app::before {
+  background-image: radial-gradient(ellipse 9px 4px at 50% 50%, var(--mint-200) 60%, transparent 62%);
+  background-size: 60px 48px; opacity: 0.6;
+}
+body.mochi-themed.mochi-decor-glitter #app::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  background-image: radial-gradient(circle, var(--yellow-200) 0 1.5px, transparent 2px), radial-gradient(circle, var(--white) 0 1px, transparent 1.5px);
+  background-size: 53px 47px, 31px 37px; opacity: 0.8;
+}
+
+/* ---- screen effects on top (never catch touches) ---- */
+body.mochi-themed.mochi-decor-scanline #app::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 9000;
+  background: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.14) 0 1px, transparent 1px 3px);
+}
+body.mochi-themed.mochi-decor-crt .notebook-spread { text-shadow: 0 0 4px var(--mochi-glow); }
+body.mochi-themed.mochi-decor-glitch .mbb-titlebar { text-shadow: -1.5px 0 rgba(255, 40, 80, 0.75), 1.5px 0 rgba(40, 230, 255, 0.75); }
+body.mochi-themed.mochi-decor-glitch .notebook-spread { box-shadow: -2px 0 0 rgba(255, 40, 80, 0.55), 2px 0 0 rgba(40, 230, 255, 0.55), var(--shadow-hard); }
+body.mochi-themed.mochi-decor-neon .mbb-titlebar,
+body.mochi-themed.mochi-decor-neon .notebook-spread { box-shadow: 0 0 0 1px var(--mochi-glow), 0 0 16px var(--mochi-glow); }
+body.mochi-themed.mochi-decor-pixel .mbb-titlebar,
+body.mochi-themed.mochi-decor-pixel .setup-label,
+body.mochi-themed.mochi-decor-pixel .polaroid-label { font-family: "Courier New", ui-monospace, monospace; letter-spacing: 0.04em; text-transform: uppercase; }
+body.mochi-themed.mochi-decor-pixel .photo-frame img,
+body.mochi-themed.mochi-decor-pixel .photo-frame svg { image-rendering: pixelated; }
+body.mochi-themed.mochi-decor-bevel .tool-pill,
+body.mochi-themed.mochi-decor-bevel .choice-chip,
+body.mochi-themed.mochi-decor-bevel .tab-item {
+  box-shadow: inset -2px -2px 0 rgba(0, 0, 0, 0.35), inset 2px 2px 0 rgba(255, 255, 255, 0.85);
+}
+body.mochi-themed.mochi-decor-washi-strong .tape-pink,
+body.mochi-themed.mochi-decor-washi-strong .tape-blue { transform: scale(1.35); }
+body.mochi-themed.mochi-decor-polaroid-tilt .polaroid-berry { transform: rotate(-5deg); }
+body.mochi-themed.mochi-decor-polaroid-tilt .polaroid-chan { transform: rotate(4deg); }
+body.mochi-themed.mochi-decor-cat-ears .tab-item.active {
+  background-image: linear-gradient(135deg, var(--pink-300) 0 7px, transparent 7px), linear-gradient(225deg, var(--pink-300) 0 7px, transparent 7px);
+  background-repeat: no-repeat; background-position: left top, right top;
+}
+body.mochi-themed.mochi-decor-big-icons .act-btn { font-size: 1.3em; min-height: 52px; }
+body.mochi-themed.mochi-decor-mascot-big .polaroid-box { transform: scale(1.08); transform-origin: top center; }
+
+/* ---- featured mascot ---- */
+body.mochi-themed[data-mochi-mascot="berry"] .polaroid-berry,
+body.mochi-themed[data-mochi-mascot="chan"] .polaroid-chan { transform: scale(1.07) rotate(-2deg); z-index: 2; }
+body.mochi-themed[data-mochi-mascot="chan"] .polaroid-chan { order: -1; }
+body.mochi-themed[data-mochi-mascot="sprout"] .polaroid-label::after { content: " 🌱"; }
+body.mochi-themed[data-mochi-mascot="sid"] .polaroid-label::after { content: " 😈"; }
+
+/* ---- shapes ---- */
+body.mochi-themed .tool-pill,
+body.mochi-themed .choice-chip { border-radius: var(--mochi-radius); }
+body.mochi-style-retro.mochi-themed .notebook-spread,
+body.mochi-style-retro.mochi-themed .polaroid-card { border-radius: 3px; }
+body.mochi-style-soft.mochi-themed .notebook-spread { border-radius: 18px; }
+
+.theme-gallery-bar { display: flex; gap: 6px; align-items: center; }
+.theme-gallery-bar .theme-gallery-search { flex: 1; min-width: 0; }

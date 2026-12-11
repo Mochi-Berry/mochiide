@@ -1,3 +1,44 @@
+/* Language packs (ide/lang): auto.js + one file per language, bundled right after the module
+   loader. The folder is scanned at every build (fs.readdirSync: SEVM fs on mbjs, Node fs in
+   server/app.js), so a new <language>.js needs no list here. */
+const LANG_ROOTS = ["lang/", "../lang/"];
+const LANG_FALLBACK = ["lang/auto.js", "lang/english.js", "lang/indonesian.js"];
+
+function langFiles(fs) {
+  for (const root of LANG_ROOTS) {
+    const dir = root.slice(0, -1);
+    let names = null;
+    try {
+      if (typeof fs.readdirSync === "function") names = fs.readdirSync(dir);
+    } catch {
+      names = null;
+    }
+    const js = (names || []).map(String).filter((n) => /^[\w-]+\.js$/.test(n));
+    if (js.length) {
+      js.sort((a, b) => (a === "auto.js" ? -1 : b === "auto.js" ? 1 : a.localeCompare(b)));
+      return js.map((n) => `lang/${n}`);
+    }
+  }
+  return LANG_FALLBACK;
+}
+
+/* The default theme (Y2K Scrapbook) lives in the theme package like every other theme; it is
+   inlined as window.__MBB_DEFAULT_THEME so the first paint needs no request. */
+const DEFAULT_THEME_FILES = [
+  "themes/mochiberry.mochi-themes/themes/y2k-scrapbook-default.json",
+  "../themes/mochiberry.mochi-themes/themes/y2k-scrapbook-default.json"
+];
+
+function defaultThemeScript(fs) {
+  try {
+    const raw = readFirst(fs, DEFAULT_THEME_FILES);
+    if (raw) return `window.__MBB_DEFAULT_THEME = ${JSON.stringify(JSON.parse(raw))};`;
+  } catch {
+    /* broken file: the engine falls back to the stylesheet defaults */
+  }
+  return "window.__MBB_DEFAULT_THEME = null;";
+}
+
 const PUBLIC_ROOTS = [
   "public/",
   "../public/"
@@ -11,7 +52,8 @@ const CSS_FILES = [
   "vendor/xterm.css",
   "styles/tokens.css",
   "styles/workbench.css",
-  "styles/extra-keys.css"
+  "styles/extra-keys.css",
+  "styles/themes.css"
 ];
 
 const BUNDLE_MODULE_FILES = [
@@ -29,6 +71,7 @@ const BUNDLE_MODULE_FILES = [
   "src/services/vscodeThemeEngine.js",
   "src/services/mochicodeShell.js",
   "src/services/agentBridge.js",
+  "src/services/fileSave.js",
   "src/services/vtScreen.js",
   "src/composables/useModals.js",
   "src/composables/useContextMenu.js",
@@ -73,6 +116,7 @@ const BUNDLE_MODULE_FILES = [
   "src/components/modals/FolderPickerModal.js",
   "src/components/modals/RenameModal.js",
   "src/components/modals/HistoryModal.js",
+  "src/components/settings/ThemeGallery.js",
   "src/components/modals/SettingsModal.js",
   "src/components/modals/RunOutputModal.js",
   "src/components/modals/MbjsLaunchModal.js",
@@ -136,7 +180,9 @@ export function createFrontendCache(fs, { faviconUrl = "/favicon.svg", version =
     const candidates =
       cleanRel === "vendor/vue.global.prod.js"
         ? VENDOR_VUE_CANDIDATES
-        : PUBLIC_ROOTS.map((root) => root + cleanRel);
+        : cleanRel.startsWith("lang/")
+          ? LANG_ROOTS.map((root) => root + cleanRel.slice(5))
+          : PUBLIC_ROOTS.map((root) => root + cleanRel);
 
     const data = readFirst(fs, candidates);
     if (data !== null) {
@@ -156,10 +202,11 @@ export function createFrontendCache(fs, { faviconUrl = "/favicon.svg", version =
   function build() {
     const started = Date.now();
     const cssFiles = liveList(fs, "CSS_FILES", CSS_FILES);
-    const moduleFiles = liveList(fs, "BUNDLE_MODULE_FILES", BUNDLE_MODULE_FILES);
+    const listed = liveList(fs, "BUNDLE_MODULE_FILES", BUNDLE_MODULE_FILES);
+    // module loader, then the language packs (they localize everything mounted after them)
+    const moduleFiles = [listed[0], ...langFiles(fs), ...listed.slice(1)];
     cssBundle = cssFiles.map((f) => readPublic(f) || "").join("\n");
-    jsBundle = moduleFiles
-      .map((f) => readPublic(f) || "")
+    jsBundle = [defaultThemeScript(fs), ...moduleFiles.map((f) => readPublic(f) || "")]
       .join("\n")
       .replace(/<\/script/gi, "<\\/script");
     readPublic("vendor/vue.global.prod.js"); // pre-warm the Vue runtime

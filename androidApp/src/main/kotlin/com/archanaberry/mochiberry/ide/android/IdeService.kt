@@ -80,8 +80,8 @@ class IdeService : Service() {
             val nm = context.getSystemService(NotificationManager::class.java)
             if (nm.getNotificationChannel(CHANNEL_ID) != null) return
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Mochi IDE running", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Shown while the Mochi IDE server is running in the background"
+                NotificationChannel(CHANNEL_ID, Lang.t("android.channel_name", "Mochi IDE running"), NotificationManager.IMPORTANCE_LOW).apply {
+                    description = Lang.t("android.channel_desc", "Shown while the Mochi IDE server is running in the background")
                     setShowBadge(false)
                 }
             )
@@ -97,8 +97,9 @@ class IdeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Lang.init(this)
         createChannel(this)
-        startForeground(NOTIFICATION_ID, notification("Starting…"))
+        startForeground(NOTIFICATION_ID, notification(Lang.t("android.starting", "Starting…")))
         when (intent?.action) {
             ACTION_STOP -> {
                 stopEverything()
@@ -124,12 +125,12 @@ class IdeService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, IdeService::class.java).setAction(ACTION_STOP), flags)
         @Suppress("DEPRECATION")
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID) else Notification.Builder(this)
-        return b.setContentTitle("${MochiIde.NAME} is running")
+        return b.setContentTitle(Lang.t("android.notif_running", "{app} is running", "app" to MochiIde.NAME))
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setOngoing(true)
             .setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .addAction(Notification.Action.Builder(null, Lang.t("android.notif_stop", "Stop"), stop).build())
             .build()
     }
 
@@ -163,39 +164,39 @@ class IdeService : Service() {
                 val host = detectHost()
                 val plan = planTerminal(host)
                 log("Terminal: ${plan.summary}")
-                if (plan !is TerminalPlan.ProotAlpine) throw IllegalStateException("This device's CPU is not supported (${host.arch}).")
+                if (plan !is TerminalPlan.ProotAlpine) throw IllegalStateException(Lang.t("android.err_cpu", "This device's CPU is not supported ({arch}).", "arch" to host.arch))
                 val alpine = AlpineHost(this, ::log)
                 alpine.prepare(plan.arch) { p ->
                     stage(p.stage + if (p.fraction >= 0) " ${(p.fraction * 100).roundToInt()}%" else "…", p.fraction)
                 }
                 val url = "http://127.0.0.1:${MochiIde.ANDROID_PORT}"
                 if (!ping("$url/api/version")) {
-                    stage("Starting the IDE server…")
+                    stage(Lang.t("android.stage_starting_server", "Starting the IDE server…"))
                     val p = alpine.startIdeServer()
                     server = p
                     thread(name = "mochi-server-log") {
                         p.inputStream.bufferedReader().forEachLine { log(it) }
                         // the server stopped: let START_STICKY / the activity bring it back
                         if (state.url != null) {
-                            publish(state.copy(url = null, error = "The IDE server stopped (code ${runCatching { p.exitValue() }.getOrDefault(-1)})."))
-                            updateNotification("Stopped — tap to restart")
+                            publish(state.copy(url = null, error = Lang.t("android.err_server_stopped", "The IDE server stopped (code {code}).", "code" to runCatching { p.exitValue() }.getOrDefault(-1))))
+                            updateNotification(Lang.t("android.notif_stopped", "Stopped — tap to restart"))
                         }
                     }
                     val deadline = System.currentTimeMillis() + 90_000
                     while (!ping("$url/api/version")) {
-                        if (!p.isAlive) throw IllegalStateException("The IDE server exited (code ${p.exitValue()}).")
-                        if (System.currentTimeMillis() > deadline) throw IllegalStateException("The IDE server did not start within 90 s.")
+                        if (!p.isAlive) throw IllegalStateException(Lang.t("android.err_server_exited", "The IDE server exited (code {code}).", "code" to p.exitValue()))
+                        if (System.currentTimeMillis() > deadline) throw IllegalStateException(Lang.t("android.err_server_timeout", "The IDE server did not start within 90 s."))
                         Thread.sleep(300)
                     }
                 }
                 acquireWakeLock()
-                publish(state.copy(stage = "Opening the workbench…", url = url, error = null))
-                updateNotification("Serving on $url")
+                publish(state.copy(stage = Lang.t("android.stage_opening", "Opening the workbench…"), url = url, error = null))
+                updateNotification(Lang.t("android.notif_serving", "Serving on {url}", "url" to url))
             } catch (t: Throwable) {
                 log("✗ ${t.message ?: t}")
                 val tail = synchronized(logLines) { logLines.takeLast(60).joinToString("\n") }
-                publish(state.copy(error = t.message ?: t.javaClass.simpleName, logTail = tail + "\n\n(full log: ${bootLog.absolutePath})"))
-                updateNotification("Couldn't start — tap for details")
+                publish(state.copy(error = t.message ?: t.javaClass.simpleName, logTail = tail + "\n\n(" + Lang.t("android.full_log", "full log: {path}", "path" to bootLog.absolutePath) + ")"))
+                updateNotification(Lang.t("android.notif_failed", "Couldn't start — tap for details"))
             } finally {
                 booting = false
             }
@@ -226,7 +227,7 @@ class IdeService : Service() {
         server?.destroy()
         server = null
         releaseWakeLock()
-        publish(State(stage = "Stopped", error = "Mochi IDE was stopped from the notification."))
+        publish(State(stage = Lang.t("android.stage_stopped", "Stopped"), error = Lang.t("android.err_stopped_notification", "Mochi IDE was stopped from the notification.")))
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
         stopSelf()
     }
