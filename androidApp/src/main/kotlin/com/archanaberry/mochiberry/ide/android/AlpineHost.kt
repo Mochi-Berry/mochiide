@@ -10,6 +10,12 @@ import com.archanaberry.mochiberry.ide.ProotLayout
 import com.archanaberry.mochiberry.ide.TarGz
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.zip.ZipInputStream
 
 /**
@@ -50,16 +56,66 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
     val buildLabel: String = "${packageInfo.versionName} (${packageInfo.versionCode})"
     private val apkUpdateTime: Long = packageInfo.lastUpdateTime
 
+    /**
+     * Deletes a tree WITHOUT following symbolic links. Kotlin's File.deleteRecursively() enters
+     * symlinked directories, and a guest link such as /root/projects -> /mnt/sdcard/mochiide
+     * resolves on the host to real shared storage: deleting the old rootfs must never reach it.
+     */
+    private fun deleteTree(target: File) {
+        val path = target.toPath()
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
+        if (Files.isSymbolicLink(path) || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            Files.deleteIfExists(path)
+            return
+        }
+        Files.walkFileTree(path, object : SimpleFileVisitor<Path>() { // no FOLLOW_LINKS option
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                Files.deleteIfExists(file) // regular files and symlinks (the link, not its target)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                runCatching { Files.deleteIfExists(file) }
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                runCatching { Files.deleteIfExists(dir) }
+                return FileVisitResult.CONTINUE
+            }
+        })
+    }
+
+    /** Moves the user's data from an old tree into its replacement (same file system: a rename). */
+    private fun carryOver(from: File, to: File, paths: List<String>): List<String> {
+        val moved = mutableListOf<String>()
+        for (p in paths) {
+            val old = File(from, p)
+            if (!Files.exists(old.toPath(), LinkOption.NOFOLLOW_LINKS)) continue
+            val fresh = File(to, p)
+            deleteTree(fresh)
+            fresh.parentFile?.mkdirs()
+            if (old.renameTo(fresh)) moved += p else log("could not keep /$p across the update")
+        }
+        return moved
+    }
+
     private fun unpackEmbeddedRootfs(stamp: String, progress: (Progress) -> Unit) {
         progress(Progress("Unpacking Linux", 0f))
         val staging = File(files, "alpine.partial")
-        staging.deleteRecursively()
+        deleteTree(staging)
         staging.mkdirs()
         val total = embeddedRootfs.length().toFloat()
         embeddedRootfs.inputStream().use { input ->
             TarGz.extract(input, staging) { done -> progress(Progress("Unpacking Linux", (done / total).coerceIn(0f, 1f))) }
         }
-        rootfs.deleteRecursively()
+        // An APK update brings a new image, but what the user made inside the old one stays:
+        // installed extensions, themes, logs, MCP token (.ide), cloned repos and the home folder.
+        if (rootfs.isDirectory) {
+            val kept = carryOver(rootfs, staging, USER_DATA_IN_ROOTFS)
+            if (kept.isNotEmpty()) log("Kept across the update: " + kept.joinToString { "/$it" })
+        }
+        deleteTree(rootfs)
         if (!staging.renameTo(rootfs)) throw IOException("Could not move the rootfs into place")
         rootfsStamp.writeText(stamp)
         log("Alpine rootfs unpacked from the APK ($buildLabel, ${embeddedRootfs.length()} bytes)")
@@ -145,7 +201,12 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
         val dest = File(rootfs, "opt/mochi-ide")
         val marker = File(dest, ".mochi-version")
         if (marker.exists() && marker.readText() == MochiIde.version) return
-        dest.deleteRecursively()
+        // keep the IDE's own data while its program files are replaced
+        val parked = File(files, "mochi-ide.keep")
+        deleteTree(parked)
+        parked.mkdirs()
+        carryOver(dest, parked, IDE_DATA)
+        deleteTree(dest)
         dest.mkdirs()
         val root = dest.canonicalFile
         context.assets.open("mochi-ide.zip").use { raw ->
@@ -161,7 +222,18 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
                 }
             }
         }
+        val restored = carryOver(parked, dest, IDE_DATA)
+        if (restored.isNotEmpty()) log("Kept the IDE data: " + restored.joinToString())
+        deleteTree(parked)
         marker.writeText(MochiIde.version)
+    }
+
+    private companion object {
+        /** IDE data inside /opt/mochi-ide that program updates must not erase. */
+        val IDE_DATA = listOf(".ide", "repos")
+
+        /** Paths of the Linux image that belong to the user (relative to the rootfs). */
+        val USER_DATA_IN_ROOTFS = IDE_DATA.map { "opt/mochi-ide/$it" } + "root"
     }
 
     fun runInAlpine(command: List<String>): Int {
