@@ -2,6 +2,7 @@ import * as std from "mbjs:std";
 import * as os from "mbjs:os";
 import { exec } from "../../vendor/sevm/node_modules/mochinode/index.js";
 import { ensureGitSafeDirectory } from "./gitSafe.js";
+import { logIde, logBootClient, debugSummary, readLogTail, markLogs, LOG_FILES, gapJournal, featureReport, searchLogs, debugReport, noteClientUsage, noteFeature, RUN_ID } from "./debugLog.js";
 import { getEngineStatus, resolveMbjsPath, runMochiCode, runTerminalCommand } from "./mochiberryService.js";
 import {
   getPtyStatus,
@@ -910,9 +911,15 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
 
   app.post("/api/workspace/project/load", (req, res) => {
     const body = readJsonBody(req);
-    const loaded = loadProject(body);
+    let loaded;
+    try {
+      loaded = loadProject(body);
+    } catch (err) {
+      res.status(409).json({ ok: false, error: String(err && err.message ? err.message : err), code: err && err.code });
+      return;
+    }
     if (!loaded) {
-      res.status(404).json({ error: "Project not found." });
+      res.status(404).json({ ok: false, error: `Project not found: ${body.projectName || "(no name)"}` });
       return;
     }
     res.json(loaded);
@@ -957,9 +964,9 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     }
   });
 
-  app.post("/api/workspace/clone", (req, res) => {
+  app.post("/api/workspace/clone", async (req, res) => {
     const body = readJsonBody(req);
-    const result = cloneGitRepo(body);
+    const result = await cloneGitRepo({ ...body, execAsync: execBounded });
     if (!result || result.ok === false) {
       res.status(400).json({ ok: false, error: (result && result.error) || "A valid repository URL is required." });
       return;
@@ -972,7 +979,35 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     res.json({ recentHistory: recordRecent(body.kind, body.name, body.projectName) });
   });
 
+  /*
+   * Source Control works on the open folder only, like VS Code. With no folder open the git root
+   * would fall back to the workspace root (/opt in the Android app = the IDE's own install
+   * folder; the IDE repo itself on a desktop checkout): "Add remote" there ran git init + checkout
+   * inside the IDE directory. Changing requests are refused until a folder is open.
+   */
+  const scmFolderOpen = () => {
+    if (!isOwner) return true; // guests always work inside their own workspace root
+    const ws = getWorkspace();
+    return Boolean(ws && ws.projectOpen && ws.diskWorkspaceRoot);
+  };
+  app.use("/api/scm", (req, res, next) => {
+    if (req.method === "GET" || scmFolderOpen()) return next();
+    res.status(409).json({
+      ok: false,
+      noFolder: true,
+      error: "Open a folder first (Load Project / Open Folder) or clone a repository — Source Control works on the open folder."
+    });
+  });
+
   app.get("/api/scm/status", (_req, res) => {
+    if (!scmFolderOpen()) {
+      res.json({
+        initialized: false, unborn: false, noFolder: true, repoRoot: "", branch: "", branches: [], remotes: [],
+        changes: [], staged: [], unstaged: [], untracked: [], clean: true, ahead: 0, behind: 0, upstream: "",
+        error: "No folder open."
+      });
+      return;
+    }
     res.json(readGitMetadata(getActiveGitRoot()));
   });
 
@@ -1360,9 +1395,14 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
       }
 
       if (!pullOut.ok) {
+        let pullErr = String(pullOut.stderr || pullOut.stdout || "Git pull failed").trim();
+        if (/untracked working tree files would be overwritten/i.test(pullErr)) {
+          pullErr += "\n\nThis folder already has files that also exist in the remote. Move or delete them, " +
+            "or use Git Clone to get the repository into a new folder.";
+        }
         res.status(400).json({
           ok: false,
-          error: String(pullOut.stderr || pullOut.stdout || "Git pull failed").trim(),
+          error: pullErr,
           scm: readGitMetadata(repoRoot)
         });
         return;
@@ -1961,6 +2001,71 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
       urls: info.urls,
       firewallHint: firewallHint(ctx.hotspot ? ctx.hotspot.basePort : 9000)
     });
+  });
+
+  /* .ide/logs/ide.log: DOM interaction trace batches from services/ideTrace.js */
+  /* Diagnostics (.ide/logs): ide.log + the workbench part of boot.log come from
+   * services/ideTrace.js; summary / tail / mark are for tracing missing features. */
+  app.post("/api/debug/ide-log", (req, res) => {
+    const body = readJsonBody(req);
+    const meta = { session: String(body.session || "").slice(0, 16), ua: String(body.ua || "").slice(0, 40) };
+    logIde(Array.isArray(body.lines) ? body.lines.slice(0, 500) : [], meta);
+    if (Array.isArray(body.boot) && body.boot.length) logBootClient(body.boot.slice(0, 200), meta);
+    /* client usage counters (ui:label, api:path) + feature failures reported by
+     * the workbench ("feature.name, fail, { error }") -> gaps.log */
+    if (body.usage && typeof body.usage === "object") {
+      try { noteClientUsage(body.usage); } catch { /* never break logging */ }
+    }
+    if (Array.isArray(body.features) && body.features.length) {
+      for (const f of body.features.slice(0, 100)) {
+        if (!f || !f.name) continue;
+        try {
+          noteFeature(String(f.name).slice(0, 80), f.state === "fail" ? "fail" : "used", { error: f.error, source: "workbench" });
+        } catch { /* never break logging */ }
+      }
+    }
+    res.json({ ok: true, files: LOG_FILES });
+  });
+
+  app.get("/api/debug/summary", (_req, res) => {
+    res.json(debugSummary());
+  });
+
+  app.get("/api/debug/logs", (req, res) => {
+    res.json(readLogTail(String(req.query?.file || "ide"), { tail: req.query?.tail, grep: String(req.query?.grep || "") }));
+  });
+
+  /* the persistent gap journal (gaps.log): every GAP event as one JSONL record,
+   * cumulative across restarts — the "which features are still missing" ledger */
+  app.get("/api/debug/gaps", (req, res) => {
+    res.json(gapJournal({ tail: req.query?.tail }));
+  });
+
+  /* per-feature status: blocked (tools missing), failing, ready, used most */
+  app.get("/api/debug/features", (_req, res) => {
+    res.json({ ok: true, runId: RUN_ID, features: featureReport() });
+  });
+
+  /* grep across ide.log / parameter.log / boot.log / gaps.log */
+  app.get("/api/debug/search", (req, res) => {
+    res.json(searchLogs({ query: String(req.query?.q || ""), file: String(req.query?.file || "all"), kind: String(req.query?.kind || ""), limit: req.query?.limit }));
+  });
+
+  /* one human-readable digest: boot stages, missing tools, blocked / failing
+   * features, gap tally, recent failures — paste into a bug report */
+  app.get("/api/debug/report", (req, res) => {
+    const fmt = String(req.query?.format || "text");
+    const report = debugReport();
+    if (fmt === "json") res.json({ ok: true, report, summary: debugSummary() });
+    else {
+      res.set("Content-Type", "text/plain; charset=utf-8");
+      res.end(report, "text/plain; charset=utf-8");
+    }
+  });
+
+  app.post("/api/debug/mark", (req, res) => {
+    const body = readJsonBody(req);
+    res.json({ ok: true, line: markLogs(body.label || "") });
   });
 
   app.use("/api", (req, res) => {

@@ -143,6 +143,7 @@ private fun startServer(plan: ServerPlan, root: File, port: Int, mbjs: String?):
     val pb = when (plan) {
         is ServerPlan.Mbjs -> ProcessBuilder(mbjs!!, "-m", "src/server.js").also {
             it.environment()["MBBIDE_PORT"] = port.toString()
+            it.environment()["MBJS_NO_EXIT_ON_REJECTION"] = "1" // extension rejections: report, keep serving
         }
         else -> ProcessBuilder(if (detectHost().os == OsFamily.WINDOWS) "node.exe" else "node", "server/index.js").also {
             it.environment()["PORT"] = port.toString()

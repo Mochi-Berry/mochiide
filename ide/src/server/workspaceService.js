@@ -10,7 +10,7 @@
 import * as std from "mbjs:std";
 import * as os from "mbjs:os";
 import { exec } from "../../vendor/sevm/node_modules/mochinode/index.js";
-import { IDE_ROOT, WORKSPACE_ROOT, envVar as pathsEnv } from "./paths.js";
+import { IDE_ROOT, WORKSPACE_ROOT, IS_WINDOWS, envVar as pathsEnv } from "./paths.js";
 import { ensureGitSafeDirectory } from "./gitSafe.js";
 
 const FOLDER_SKIP_DIRS = new Set([
@@ -59,7 +59,7 @@ function statEntry(targetPath) {
 }
 
 export function listDirectoriesAt(rawDir = "") {
-  const clean = normalizeCleanPath(rawDir) || WORKSPACE_ROOT;
+  const clean = normalizeAbsPath(rawDir) || WORKSPACE_ROOT;
   const st = statEntry(clean);
   if (!st.exists || !st.isDir) return { ok: false, path: clean, parent: "", dirs: [], hasGit: false };
   let entries = [];
@@ -101,9 +101,19 @@ function normalizeCleanPath(p) {
     .replace(/^\/+|\/+$/g, "");
 }
 
+/* Absolute paths: like normalizeCleanPath but a leading "/" is kept. On Linux / Android
+ * "/opt/mochi-ide/repos/x" must not become "opt/mochi-ide/repos/x" (relative to the server's
+ * cwd): that left a cloned or opened folder's Explorer empty and made mkdirp create stray
+ * folders under the IDE directory. Windows drive paths (E:/...) are unchanged. */
+function normalizeAbsPath(p) {
+  const raw = String(p || "").replace(/\\+/g, "/").replace(/\/+/g, "/");
+  const clean = raw.replace(/^\/+|\/+$/g, "");
+  return raw.startsWith("/") ? `/${clean}` : clean;
+}
+
 function mkdirp(dirPath) {
-  const clean = normalizeCleanPath(dirPath);
-  if (!clean) return;
+  const clean = normalizeAbsPath(dirPath);
+  if (!clean || clean === "/") return;
   try {
     const st = os.stat(clean);
     if (Array.isArray(st) && st[0] !== null && Number(st[1] || 0) === 0) return;
@@ -677,8 +687,8 @@ export function createWorkspaceStore({
   }
 
   function removeRecursive(absPath) {
-    const clean = normalizeCleanPath(absPath);
-    if (!clean) return;
+    const clean = normalizeAbsPath(absPath);
+    if (!clean || clean === "/") return;
     const st = statEntry(clean);
     if (!st.exists) return;
     if (st.isDir) {
@@ -714,8 +724,14 @@ export function createWorkspaceStore({
     };
   }
 
-  function loadDiskTreeIntoState(dirPath, { maxFiles = 260, maxDepth = 5 } = {}) {
-    const cleanRoot = normalizeCleanPath(dirPath);
+  /*
+   * Explorer tree of a disk folder. No practical limit (VS Code shows the whole tree): only the
+   * first `eagerFiles` small text files carry their content; every other file is listed with
+   * lazyContent and its text is fetched when opened (/api/workspace/read-disk-file), so a big
+   * repository opens quickly. node_modules / .git etc. stay skipped (FOLDER_SKIP_DIRS).
+   */
+  function loadDiskTreeIntoState(dirPath, { maxFiles = 50000, maxDepth = 64, eagerFiles = 250, eagerBytes = 256 * 1024 } = {}) {
+    const cleanRoot = normalizeAbsPath(dirPath);
     const loadedFolders = [];
     const loadedFiles = {};
     let fileCount = 0;
@@ -757,13 +773,15 @@ export function createWorkspaceStore({
             mediaUrl: "",
             content: ""
           };
-        } else if (st.size > 512 * 1024) {
+        } else if (fileCount >= eagerFiles || st.size > eagerBytes) {
           loadedFiles[key] = {
             path: rel,
             lang: meta.lang,
             badge: meta.badge,
             diskPath: full,
-            content: `// Large file (${st.size} bytes): ${rel}\n`
+            sizeBytes: st.size,
+            lazyContent: true,
+            content: ""
           };
         } else {
           let text = "";
@@ -1069,10 +1087,23 @@ export function createWorkspaceStore({
   }
 
   function loadProject({ projectName: rawName }) {
-    const saved = state.savedProjects.find((p) => p.name === rawName) || state.savedProjects[0];
+    // exactly the project asked for (falling back to the first one opened a different project)
+    const saved = state.savedProjects.find((p) => p.name === rawName);
     if (!saved) return null;
-    if (saved.diskPath && statEntry(saved.diskPath).isDir) {
-      return openFolderOnDisk({ folderPath: saved.diskPath });
+    if (saved.diskPath) {
+      // a cloned repo / opened folder: its files are on disk. If the folder is gone say so,
+      // instead of quietly showing starter-kit files under its name.
+      if (statEntry(saved.diskPath).isDir) return openFolderOnDisk({ folderPath: saved.diskPath });
+      const err = new Error(`The folder of "${saved.name}" is missing: ${saved.diskPath}`);
+      err.code = "FOLDER_MISSING";
+      throw err;
+    }
+    // a project made in the IDE keeps its files in <projects root>/<name>: open that folder
+    const ownDir = `${projectsRoot}/${safeProjectDirName(saved.name)}`;
+    if (statEntry(ownDir).isDir) {
+      const opened = openFolderOnDisk({ folderPath: ownDir });
+      state.projectName = saved.name;
+      return opened;
     }
     const kitName = STARTER_KITS[saved.starterKit] ? saved.starterKit : "Vue + Crystallium UI";
     const kit = STARTER_KITS[kitName](saved.name, state.setup);
@@ -1082,6 +1113,7 @@ export function createWorkspaceStore({
     state.diskWorkspaceRoot = "";
     state.folders = [...kit.folders];
     state.files = kit.files;
+    state.fromTemplate = kitName; // nothing on disk yet: these are the starter-kit files
     saved.lastOpenedAt = new Date().toISOString();
     recordSnapshot(`Loaded project "${saved.name}".`);
     recordRecent("project", saved.name, saved.name);
@@ -1089,8 +1121,8 @@ export function createWorkspaceStore({
   }
 
   function openFolderOnDisk({ folderPath } = {}) {
-    const clean = normalizeCleanPath(folderPath);
-    if (!clean || clean.includes("..")) {
+    const clean = normalizeAbsPath(folderPath);
+    if (!clean || clean === "/" || clean.includes("..")) {
       throw new Error("A valid local folder path is required.");
     }
     const st = statEntry(clean);
@@ -1105,6 +1137,7 @@ export function createWorkspaceStore({
     state.projectName = dirName;
     state.projectSource = clean;
     state.diskWorkspaceRoot = clean;
+    state.fromTemplate = "";
     state.folders = folders;
     state.files = files;
 
@@ -1141,7 +1174,19 @@ export function createWorkspaceStore({
     return text.split(/\r?\n/).filter(Boolean).slice(-4).join("\n") || "Unknown git error";
   }
 
-  function cloneGitRepo({ repoUrl, branch, targetDir: rawTargetDir }) {
+  /*
+   * Clone like VS Code: a full clone (history, branches, push works), run asynchronously when
+   * the caller passes execAsync (mbjsReplService.execBounded) so the server keeps answering
+   * other requests during a long download; a failed clone leaves no half-written folder behind.
+   */
+  async function cloneGitRepo({ repoUrl, branch, targetDir: rawTargetDir, execAsync = null, timeoutMs = 110000 }) {
+    const run = async (cmd) => {
+      if (typeof execAsync === "function") {
+        const r = await execAsync(cmd, { cwd: IS_WINDOWS ? "" : "/", timeoutMs });
+        if (r) return { ok: r.ok, stdout: r.output || "", stderr: "", timedOut: r.timedOut };
+      }
+      return exec(cmd, { mergeStderr: true });
+    };
     const cleanUrl = String(repoUrl || "").trim();
     if (!cleanUrl) return { ok: false, error: "Repository URL is required." };
     const safeUrl = normalizeGitRemoteUrl(cleanUrl);
@@ -1152,19 +1197,24 @@ export function createWorkspaceStore({
     const isOwnerStore = projectsRoot === OWNER_PROJECTS_ROOT;
     /* Optional parent folder for the clone (owner only; guests stay inside
      * their isolated projects root). */
-    const customBase = isOwnerStore ? normalizeCleanPath(rawTargetDir || "") : "";
+    const customBase = isOwnerStore ? normalizeAbsPath(rawTargetDir || "") : "";
     if (customBase && (customBase.includes("..") || /["`$]/.test(customBase))) {
       return { ok: false, error: "Invalid target folder." };
     }
     const reposBase = customBase || (isOwnerStore ? `${IDE_ROOT}/repos` : projectsRoot);
     const targetDir = `${reposBase}/${safeProjectDirName(repoName)}`;
-    const envPrefix = [
-      'set "GIT_TERMINAL_PROMPT=0"',
-      'set "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"',
-      'set "GIT_HTTP_LOW_SPEED_LIMIT=1000"',
-      'set "GIT_HTTP_LOW_SPEED_TIME=15"'
-    ].join(" && ") + " && ";
-    const stdinNul = "<nul";
+    // cmd.exe syntax only on Windows: on Linux / Android `sh` read "<nul" as a file named nul
+    // ("cannot open nul: No such file") and `set "X=1"` sets nothing
+    const envPrefix = IS_WINDOWS
+      ? [
+        'set "GIT_TERMINAL_PROMPT=0"',
+        'set "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"',
+        'set "GIT_HTTP_LOW_SPEED_LIMIT=1000"',
+        'set "GIT_HTTP_LOW_SPEED_TIME=15"'
+      ].join(" && ") + " && "
+      : 'GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15" ' +
+        "GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=15 ";
+    const stdinNul = IS_WINDOWS ? "<nul" : "</dev/null";
 
     let checkGit;
     try {
@@ -1179,14 +1229,19 @@ export function createWorkspaceStore({
       mkdirp(reposBase);
       const alreadyExists = statEntry(`${targetDir}/.git`).exists;
       if (alreadyExists) {
-        const pullRes = exec(`${envPrefix}git -C "${targetDir}" pull --ff-only ${stdinNul}`, { mergeStderr: true });
+        const pullRes = await run(`${envPrefix}git -C "${targetDir}" pull --ff-only ${stdinNul} 2>&1`);
         if (!pullRes.ok) return { ok: false, error: gitFailTail(pullRes) };
         return finalizeCloneWorkspace({ state, targetDir, repoName, cleanUrl, branch: safeBranch, cloneInfo: `Updated existing clone in ${targetDir}` });
       }
 
+      const existedBefore = statEntry(targetDir).exists;
       const branchFlag = safeBranch ? `-b "${safeBranch}"` : "";
-      const res = exec(`${envPrefix}git clone --depth 1 ${branchFlag} "${safeUrl}" "${targetDir}" ${stdinNul}`, { mergeStderr: true });
-      if (!res.ok || !statEntry(targetDir).isDir) return { ok: false, error: gitFailTail(res) };
+      const res = await run(`${envPrefix}git clone --no-progress ${branchFlag} "${safeUrl}" "${targetDir}" ${stdinNul} 2>&1`);
+      if (!res.ok || !statEntry(`${targetDir}/.git`).exists) {
+        if (!existedBefore) removeRecursive(targetDir); // no half-cloned folder (the next try would "pull" into it)
+        const why = res.timedOut ? "Clone took too long (network). Try again, or clone in the terminal." : gitFailTail(res);
+        return { ok: false, error: why };
+      }
       return finalizeCloneWorkspace({ state, targetDir, repoName, cleanUrl, branch: safeBranch, cloneInfo: `Cloned ${cleanUrl} into ${targetDir}` });
     } catch (err) {
       return { ok: false, error: `Clone failed: ${String(err && err.message ? err.message : err)}` };

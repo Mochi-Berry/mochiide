@@ -468,10 +468,20 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
     }
 
     async function loadFromServer() {
+      const traceBoot = (stage, data) => {
+        try { require("services/ideTrace").bootStage(stage, data); } catch { /* no trace */ }
+      };
       try {
         const data = await apiClient.getWorkspace();
         hydrateWorkspace(data);
-      } catch {
+        traceBoot("workspace.loaded", {
+          project: data && data.projectOpen ? data.projectName : "(none)",
+          files: data && data.files ? Object.keys(data.files).length : 0,
+          folders: data && Array.isArray(data.folders) ? data.folders.length : 0
+        });
+      } catch (err) {
+        traceBoot("workspace.FAIL", { error: String(err && err.message ? err.message : err) });
+        traceBoot("workspace.loaded", { fallback: "client starter workspace" });
         /* fallback to client starter workspace */
       }
     }
@@ -596,6 +606,27 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       pushRecent("file", files.value[key].path);
       if (files.value[key].mediaKind && files.value[key].diskMedia && !files.value[key].mediaUrl) {
         loadMediaFileContent(key);
+      } else if (files.value[key].lazyContent) {
+        loadLazyFileContent(key);
+      }
+    }
+
+    /* Big folders list every file but carry only some texts (server loadDiskTreeIntoState):
+     * the rest is read from disk the first time the file is opened. */
+    async function loadLazyFileContent(key) {
+      const target = files.value[key];
+      if (!target || !target.lazyContent || target.loadingContent) return;
+      target.loadingContent = true;
+      target.content = "// Loading file from disk...";
+      try {
+        const res = await apiClient.readDiskWorkspaceFile(target.path);
+        target.content = typeof res.content === "string" ? res.content : String(res.textContent || "");
+        if (res.sizeBytes) target.sizeBytes = res.sizeBytes;
+        target.lazyContent = false;
+      } catch (err) {
+        target.content = `// Could not read ${target.path}: ${String(err && err.message ? err.message : err)}`;
+      } finally {
+        target.loadingContent = false;
       }
     }
 
@@ -815,6 +846,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       const key = activeFileKey.value;
       if (!key || !files.value[key]) return;
       if (files.value[key].isGitDiff || files.value[key].isExtensionTab) return;
+      if (files.value[key].lazyContent) return; // text not loaded yet: never overwrite the disk file
       files.value[key].content = nextContent;
 
       clearTimeout(syncTimer);
@@ -826,6 +858,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
     function updateFileContentByKey(key, nextContent) {
       if (!key || !files.value[key]) return;
       if (files.value[key].isGitDiff || files.value[key].isExtensionTab) return;
+      if (files.value[key].lazyContent) return; // text not loaded yet: never overwrite the disk file
       files.value[key].content = nextContent;
       apiClient.saveFileContent(key, nextContent).catch(() => {});
     }
@@ -1198,14 +1231,54 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       }
     }
 
+    const traceUi = (kind, data) => {
+      try { require("services/ideTrace").trace(kind, data); } catch { /* no trace */ }
+    };
+    const loadError = ref("");
+
     async function loadProject(name) {
-      const saved =
-        savedProjects.value.find((p) => p.name === name) || savedProjects.value[0];
-      if (!saved) return;
+      const saved = savedProjects.value.find((p) => p.name === name);
+      loadError.value = "";
+      if (!saved) {
+        loadError.value = `Project not found: ${name}`;
+        traceUi("GAP.project-load", { name, error: loadError.value });
+        return { ok: false, error: loadError.value };
+      }
+      traceUi("project.load", { name, diskPath: saved.diskPath, kit: saved.starterKit });
 
       if (saved.diskPath) {
-        await openDiskProjectFolder(saved.diskPath);
-        return;
+        const r = await openDiskProjectFolder(saved.diskPath);
+        if (!r.ok) {
+          loadError.value = r.error;
+          react("Gagal membuka 😿", r.error);
+          traceUi("GAP.project-load", { name, diskPath: saved.diskPath, error: r.error });
+        }
+        return r;
+      }
+
+      // Ask the server first: the project may have real files on disk (<projects root>/<name>).
+      // Only when the server cannot be reached show the starter kit made in the browser.
+      try {
+        const res = await apiClient.loadWorkspaceProject(saved.name);
+        if (res?.files) {
+          hydrateWorkspace({ ...res, projectOpen: true }, { freshOpen: true });
+          saved.lastOpenedAt = new Date().toISOString();
+          isExplorerDrawerOpen.value = false;
+          addSnapshot(`Loaded project "${saved.name}".`);
+          pushRecent("project", saved.name, saved.name);
+          react(res.fromTemplate ? "Template ✨" : "Loaded! ★", saved.name);
+          traceUi("project.loaded", { name, files: Object.keys(res.files).length, folders: (res.folders || []).length, root: res.diskWorkspaceRoot, template: res.fromTemplate });
+          if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("mbbide:scm-refresh"));
+          return { ok: true };
+        }
+      } catch (err) {
+        const msg = String(err && err.message ? err.message : err);
+        if (!/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+          loadError.value = msg;
+          react("Gagal membuka 😿", msg);
+          traceUi("GAP.project-load", { name, error: msg });
+          return { ok: false, error: msg };
+        }
       }
 
       const bundle = createStarterBundle(saved.name, saved.starterKit, setupState);
@@ -1219,22 +1292,16 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       saved.lastOpenedAt = new Date().toISOString();
       isExplorerDrawerOpen.value = false;
 
-      addSnapshot(`Loaded project "${saved.name}".`);
+      addSnapshot(`Loaded project "${saved.name}" (offline starter kit).`);
       pushRecent("project", saved.name, saved.name);
       react("Loaded! ★", saved.name);
-
-      try {
-        const res = await apiClient.loadWorkspaceProject(saved.name);
-        if (res?.files) hydrateWorkspace({ ...res, projectOpen: true }, { freshOpen: true });
-      } catch {
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(new CustomEvent("mbbide:scm-refresh"));
-        }
-      }
+      return { ok: true, offline: true };
     }
 
     async function openDiskProjectFolder(folderPath) {
-      const clean = normalizeCleanPath(folderPath);
+      // keep the leading "/" (or "C:/"): normalizeCleanPath made "/opt/x" the relative "opt/x",
+      // the server then answered "folder not found" and the Explorer never changed
+      const clean = String(folderPath || "").trim().replace(/\\+/g, "/").replace(/\/{2,}/g, "/").replace(/(.)\/+$/, "$1");
       if (!clean) return { ok: false, error: "Folder path required" };
       try {
         const res = await apiClient.openWorkspaceFolder(clean);
@@ -1472,6 +1539,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       applyMochiSetup,
       createNewProject,
       loadProject,
+      loadError,
       openDiskProjectFolder,
       loadPickedBrowserFolder,
       cloneRepository,

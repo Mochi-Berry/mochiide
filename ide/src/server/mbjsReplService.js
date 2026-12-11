@@ -147,7 +147,11 @@ export async function execBounded(command, { cwd = "", timeoutMs = 60000, maxByt
   }
   if (truncated) output += "\n[output truncated]";
   if (timedOut) output += `\n[stopped: command exceeded ${Math.round(timeoutMs / 1000)}s — it may be waiting for input or running forever]`;
-  return { ok: exitCode === 0, exitCode, output: output.replace(/\r\n/g, "\n"), durationMs: Date.now() - startedAt, timedOut };
+  const result = { ok: exitCode === 0, exitCode, output: output.replace(/\r\n/g, "\n"), durationMs: Date.now() - startedAt, timedOut };
+  if (typeof globalThis.__mbbExecHook === "function") {
+    try { globalThis.__mbbExecHook(command, result, result.durationMs, "execBounded"); } catch { /* ignore */ }
+  }
+  return result;
 }
 
 export function conptyBackendName() {

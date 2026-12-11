@@ -16,6 +16,7 @@ targets:
         MARKETING_VERSION: 0.0.3_alpha
         CURRENT_PROJECT_VERSION: 5
         GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Mochi IDE connects to a Mochi IDE host (PC or Android) on your network to use its terminal and workspace."
         FRAMEWORK_SEARCH_PATHS: "$(SRCROOT)/../shared/build/bin/iosSimulatorArm64/debugFramework $(SRCROOT)/../shared/build/bin/iosArm64/releaseFramework"

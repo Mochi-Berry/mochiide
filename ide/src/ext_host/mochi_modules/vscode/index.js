@@ -245,6 +245,14 @@ export function createVscodeApiShim({
     async executeCommand(id, ...args) {
       const fn = registeredCommands.get(id);
       if (typeof fn !== "function") {
+        // Commands of the VS Code workbench itself (workbench.*, setContext, vscode.open ...) are
+        // not implemented here. Extensions often fire them without a catch, and an unhandled
+        // rejection stops the mbjs server, so they resolve to undefined and are listed as a gap.
+        const builtin = /^(workbench|vscode|editor|setContext|cursor|default|notebook|search|git|github|markdown|list|explorer|terminal|debug|references-view|_)\b/.test(String(id));
+        if (typeof globalThis.__mbbNoteGap === "function") {
+          globalThis.__mbbNoteGap("vscode-command", String(id), { quiet: !builtin });
+        }
+        if (builtin) return undefined;
         throw new Error(`Command not registered in extension host: ${id}`);
       }
       return await fn(...args);
@@ -363,7 +371,8 @@ export function createVscodeApiShim({
 
   const extensions = {
     getExtension: () => undefined,
-    all: []
+    all: [],
+    onDidChange: () => new Disposable(() => {})
   };
 
   const languages = {

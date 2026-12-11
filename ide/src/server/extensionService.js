@@ -46,6 +46,21 @@ function httpGetCmd(url, { maxTime = 8, connectTimeout = 0, outFile = "" } = {})
   return `${wget} -q -T ${maxTime} -O "${outFile || "-"}" "${url}"`;
 }
 
+/* Open VSX answers its metadata endpoint slowly at times (12 s+ measured from a phone), so
+ * short timeouts left the details page empty. Successful answers are cached for 15 minutes. */
+const OPEN_VSX_TTL_MS = 15 * 60 * 1000;
+const openVsxCache = new Map();
+function fetchOpenVsx(url, { maxTime = 30, connectTimeout = 10 } = {}) {
+  const hit = openVsxCache.get(url);
+  if (hit && Date.now() - hit.at < OPEN_VSX_TTL_MS) return { ok: true, stdout: hit.text };
+  const res = exec(httpGetCmd(url, { maxTime, connectTimeout }), { mergeStderr: true });
+  if (res.ok && res.stdout) {
+    if (openVsxCache.size > 200) openVsxCache.clear();
+    openVsxCache.set(url, { at: Date.now(), text: String(res.stdout) });
+  }
+  return res;
+}
+
 /** shell command that extracts a .zip / .vsix archive into destDir */
 function unzipCmd(archive, destDir) {
   if (IS_WINDOWS) return `${TOOL.tar} -xf "${archive}" -C "${destDir}"`;
@@ -723,6 +738,7 @@ function readIconDataUrl(extRoot, relIconPath) {
     ext === "svg" ? "image/svg+xml"
       : ext === "jpg" || ext === "jpeg" ? "image/jpeg"
       : ext === "webp" ? "image/webp"
+      : ext === "gif" ? "image/gif"
       : "image/png";
   try {
     const f = std.open(fullPath, "rb");
@@ -743,12 +759,182 @@ function readIconDataUrl(extRoot, relIconPath) {
   }
 }
 
+/* ---------- extension details like VS Code (More Info, Features, README assets) ---------- */
+
+const asArray = (v) => (Array.isArray(v) ? v : []);
+
+/** "%key%" strings from package.nls.json (VS Code localizes the manifest the same way) */
+function localizeManifest(manifest, nls) {
+  if (!nls || typeof nls !== "object") return manifest;
+  const sub = (v) => {
+    if (typeof v === "string") {
+      const m = v.match(/^%(.+)%$/);
+      if (m && nls[m[1]] !== undefined) {
+        const t = nls[m[1]];
+        return typeof t === "string" ? t : (t && t.message) || v;
+      }
+      return v;
+    }
+    if (Array.isArray(v)) return v.map(sub);
+    if (v && typeof v === "object") {
+      const o = {};
+      for (const [k, x] of Object.entries(v)) o[k] = sub(x);
+      return o;
+    }
+    return v;
+  };
+  return sub(manifest);
+}
+
+function cleanRepoUrl(url) {
+  return String(url || "")
+    .replace(/^git\+/, "")
+    .replace(/^git:\/\//, "https://")
+    .replace(/^git@github\.com:/, "https://github.com/")
+    .replace(/\.git$/, "");
+}
+
+const textOf = (v) => (typeof v === "string" ? v : (v && (v.value || v.original)) || "");
+
+/** Every contribution point VS Code shows on its Features tab */
+export function summarizeContributes(manifest = {}) {
+  const c = manifest.contributes || {};
+  const commands = asArray(c.commands);
+  const languages = asArray(c.languages);
+  const grammars = asArray(c.grammars);
+  const debuggers = asArray(c.debuggers);
+  const settings = [];
+  for (const section of Array.isArray(c.configuration) ? c.configuration : c.configuration ? [c.configuration] : []) {
+    for (const [key, p] of Object.entries((section && section.properties) || {})) {
+      let def = "";
+      try { def = p.default === undefined ? "" : JSON.stringify(p.default); } catch { def = ""; }
+      settings.push({
+        key,
+        type: Array.isArray(p.type) ? p.type.join(" | ") : String(p.type || (p.enum ? "enum" : "")),
+        default: def.length > 80 ? `${def.slice(0, 80)}…` : def,
+        description: textOf(p.markdownDescription || p.description).slice(0, 240)
+      });
+    }
+  }
+  const keybindings = asArray(c.keybindings);
+  const themes = asArray(c.themes);
+  const iconThemes = asArray(c.iconThemes);
+  const productIconThemes = asArray(c.productIconThemes);
+  const snippets = asArray(c.snippets);
+  const views = Object.values(c.views || {}).flat().filter(Boolean);
+  const viewsContainers = Object.values(c.viewsContainers || {}).flat().filter(Boolean);
+  const taskDefinitions = asArray(c.taskDefinitions);
+  return {
+    commandsCount: commands.length,
+    commands: commands.slice(0, 60).map((x) => ({ command: x.command || "", title: textOf(x.title), category: textOf(x.category) })),
+    languagesCount: languages.length,
+    languages: languages.slice(0, 30),
+    grammarsCount: grammars.length,
+    grammars: grammars.slice(0, 30),
+    debuggersCount: debuggers.length,
+    debuggers: debuggers.slice(0, 8).map((d) => ({ type: d.type || "", label: textOf(d.label) })),
+    settingsCount: settings.length,
+    settings: settings.slice(0, 120),
+    keybindingsCount: keybindings.length,
+    keybindings: keybindings.slice(0, 60).map((k) => ({ key: k.key || "", mac: k.mac || "", command: k.command || "", when: k.when || "" })),
+    themes: themes.slice(0, 40).map((t) => ({ label: textOf(t.label) || t.id || t.path || "", uiTheme: t.uiTheme || "" })),
+    iconThemes: iconThemes.slice(0, 20).map((t) => ({ label: textOf(t.label) || t.id || "" })),
+    productIconThemes: productIconThemes.slice(0, 20).map((t) => ({ label: textOf(t.label) || t.id || "" })),
+    snippets: snippets.slice(0, 40).map((s) => ({ language: s.language || "", path: s.path || "" })),
+    views: views.slice(0, 40).map((v) => ({ id: v.id || "", name: textOf(v.name) || v.id || "" })),
+    viewsContainers: viewsContainers.slice(0, 20).map((v) => ({ id: v.id || "", title: textOf(v.title) || v.id || "" })),
+    taskDefinitions: taskDefinitions.slice(0, 20).map((t) => ({ type: t.type || "" })),
+    activationEvents: asArray(manifest.activationEvents).slice(0, 40)
+  };
+}
+
+const depId = (d) => (typeof d === "string" ? d : d && (d.namespace || d.publisher) ? `${d.namespace || d.publisher}.${d.extension || d.name}` : "");
+
+/** VS Code's "More Info" / "Resources" panel */
+function buildMoreInfo({ meta = {}, manifest = {}, id = "", namespace = "", extName = "", installedAt = "", sizeBytes = 0 }) {
+  const repo = cleanRepoUrl(
+    (typeof manifest.repository === "string" ? manifest.repository : manifest.repository && manifest.repository.url) || meta.repository || ""
+  );
+  const bugs = (typeof manifest.bugs === "string" ? manifest.bugs : manifest.bugs && manifest.bugs.url) || meta.bugs || "";
+  const ns = namespace || meta.namespace || "";
+  const nm = extName || meta.name || "";
+  return {
+    identifier: id,
+    lastUpdated: meta.timestamp || "",
+    published: meta.publishedDate || "",
+    installedAt,
+    sizeBytes,
+    homepage: manifest.homepage || meta.homepage || "",
+    repository: repo,
+    bugs,
+    qna: meta.qnaLink || (typeof manifest.qna === "string" ? manifest.qna : ""),
+    licenseUrl: (meta.files && meta.files.license) || "",
+    marketplaceUrl: ns && nm ? `https://open-vsx.org/extension/${encodeURIComponent(ns)}/${encodeURIComponent(nm)}` : "",
+    engine: (manifest.engines && manifest.engines.vscode) || (meta.engines && meta.engines.vscode) || "",
+    tags: asArray(meta.tags && meta.tags.length ? meta.tags : manifest.keywords).filter((t) => typeof t === "string" && !t.startsWith("__")).slice(0, 30),
+    dependencies: asArray(manifest.extensionDependencies || meta.dependencies).map(depId).filter(Boolean),
+    extensionPack: asArray(manifest.extensionPack || meta.bundledExtensions).map(depId).filter(Boolean),
+    verified: meta.verified === true,
+    publisherName: (meta.publishedBy && (meta.publishedBy.fullName || meta.publishedBy.loginName)) || "",
+    reviewCount: Number(meta.reviewCount || 0),
+    preRelease: meta.preRelease === true || manifest.preview === true,
+    targetPlatform: meta.targetPlatform || "",
+    pricing: manifest.pricing || ""
+  };
+}
+
+/** Local README: relative images (images/demo.gif) become data URLs so they show offline. */
+function inlineLocalReadmeImages(markdown, extRoot) {
+  let budget = 16;
+  const toData = (rel) => {
+    const clean = String(rel || "").trim().replace(/^\.\//, "").split(/[?#]/)[0];
+    if (!clean || /^[a-z][a-z0-9+.-]*:/i.test(clean) || clean.startsWith("/") || clean.includes("..") || budget <= 0) return "";
+    const url = readIconDataUrl(extRoot, decodeURIComponent(clean));
+    if (url) budget -= 1;
+    return url;
+  };
+  return String(markdown || "")
+    .replace(/(!\[[^\]]*\]\()([^)\s]+)((?:\s+"[^"]*")?\))/g, (m, a, src, b) => {
+      const d = toData(src);
+      return d ? `${a}${d}${b}` : m;
+    })
+    .replace(/(<img\b[^>]*?\bsrc\s*=\s*["'])([^"']+)(["'])/gi, (m, a, src, b) => {
+      const d = toData(src);
+      return d ? `${a}${d}${b}` : m;
+    });
+}
+
+function dirSizeBytes(dir, budget = { n: 4000 }) {
+  let total = 0;
+  let entries = [];
+  try {
+    const res = os.readdir(dir);
+    entries = Array.isArray(res) && Array.isArray(res[0]) ? res[0] : [];
+  } catch {
+    return 0;
+  }
+  for (const name of entries) {
+    if (name === "." || name === ".." || budget.n-- <= 0) continue;
+    const full = `${dir}/${name}`;
+    try {
+      const [st, err] = os.stat(full);
+      if (err || !st) continue;
+      if ((st.mode & os.S_IFMT) === os.S_IFDIR) total += dirSizeBytes(full, budget);
+      else total += Number(st.size || 0);
+    } catch {
+      /* skip */
+    }
+  }
+  return total;
+}
+
 function inspectInstalledExtensionDir(dirName, regMeta = {}) {
   const fullDir = `${EXT_STORE_DIR}/${dirName}`;
   const located = locateManifestRoot(fullDir, false);
   if (!located) return null;
 
-  const { extRoot, format, manifest } = located;
+  const { extRoot, format } = located;
+  const manifest = localizeManifest(located.manifest, readJsonFile(`${extRoot}/package.nls.json`, null));
   const publisher = manifest.publisher || regMeta.publisher || "local";
   const name = manifest.name || dirName;
   const id = regMeta.id || `${publisher}.${name}`;
@@ -779,9 +965,9 @@ function inspectInstalledExtensionDir(dirName, regMeta = {}) {
   if (!iconUrl && regMeta.iconUrl) {
     iconUrl = regMeta.iconUrl;
   }
-  const readmeMarkdown =
+  const readmeMarkdown = inlineLocalReadmeImages(
     readTextCapped(`${extRoot}/README.md`) ||
-    readTextCapped(`${extRoot}/readme.md`);
+    readTextCapped(`${extRoot}/readme.md`), extRoot);
   const changelogMarkdown =
     readTextCapped(`${extRoot}/CHANGELOG.md`, 12000) ||
     readTextCapped(`${extRoot}/changelog.md`, 12000);
@@ -818,7 +1004,17 @@ function inspectInstalledExtensionDir(dirName, regMeta = {}) {
     hasMochiModules,
     activationEvents,
     readmeMarkdown,
+    readmeBase: "",
     changelogMarkdown,
+    moreInfo: buildMoreInfo({
+      meta: regMeta,
+      manifest,
+      id,
+      namespace: regMeta.namespace || publisher,
+      extName: regMeta.extName || manifest.name || name,
+      installedAt: regMeta.installedAt || ""
+    }),
+    contributesFull: summarizeContributes(manifest),
     contributes: {
       commandsCount: commands.length,
       commands: commands.slice(0, 20),
@@ -865,7 +1061,7 @@ export function searchOpenVsxMarketplace(query = "", limit = 12) {
   const url = `https://open-vsx.org/api/-/search?query=${encodeURIComponent(q)}&size=${safeLimit}`;
 
   try {
-    const res = exec(httpGetCmd(url, { maxTime: 8 }), { mergeStderr: true });
+    const res = exec(httpGetCmd(url, { maxTime: 15 }), { mergeStderr: true });
     if (!res.ok || !res.stdout) {
       return { online: false, error: res.stdout || "Open VSX unreachable", results: [] };
     }
@@ -904,7 +1100,8 @@ export function getExtensionDetails({ id = "", namespace = "", name = "" } = {})
   const { extensions } = listAllExtensions();
   const localMatch = extensions.find((e) => e.id === id);
   if (localMatch) {
-    return { ok: true, details: localMatch };
+    const moreInfo = { ...(localMatch.moreInfo || {}), sizeBytes: localMatch.extRoot ? dirSizeBytes(localMatch.extRoot) : 0 };
+    return { ok: true, details: { ...localMatch, moreInfo } };
   }
 
   const ns = String(namespace || "").trim();
@@ -914,7 +1111,7 @@ export function getExtensionDetails({ id = "", namespace = "", name = "" } = {})
   }
 
   const metaUrl = `https://open-vsx.org/api/${encodeURIComponent(ns)}/${encodeURIComponent(extName)}`;
-  const metaRes = exec(httpGetCmd(metaUrl, { maxTime: 8 }), { mergeStderr: true });
+  const metaRes = fetchOpenVsx(metaUrl, { maxTime: 30 });
   if (!metaRes.ok || !metaRes.stdout) {
     throw new Error(`Unable to fetch Open VSX details for ${ns}.${extName}`);
   }
@@ -922,19 +1119,38 @@ export function getExtensionDetails({ id = "", namespace = "", name = "" } = {})
 
   let readmeMarkdown = "";
   if (meta.files?.readme) {
-    const r = exec(httpGetCmd(meta.files.readme, { maxTime: 6 }), { mergeStderr: true });
-    if (r.ok && r.stdout) readmeMarkdown = String(r.stdout).slice(0, 24000);
+    const r = fetchOpenVsx(meta.files.readme, { maxTime: 20 });
+    if (r.ok && r.stdout) readmeMarkdown = String(r.stdout).slice(0, 60000);
+  }
+  // relative README links / images resolve against the package's file URL (VS Code does the same)
+  const readmeBase = meta.files?.readme ? String(meta.files.readme).replace(/[^/]*$/, "") : "";
+
+  // Features tab before installing: the package.json (and its package.nls.json) from Open VSX
+  let manifest = {};
+  if (meta.files?.manifest) {
+    const m = fetchOpenVsx(meta.files.manifest, { maxTime: 20 });
+    if (m.ok && m.stdout) {
+      try { manifest = JSON.parse(String(m.stdout)); } catch { manifest = {}; }
+    }
+    if (JSON.stringify(manifest.contributes || {}).includes("%")) {
+      const nlsUrl = String(meta.files.manifest).replace(/[^/]*$/, "package.nls.json");
+      const n = fetchOpenVsx(nlsUrl, { maxTime: 15 });
+      if (n.ok && n.stdout) {
+        try { manifest = localizeManifest(manifest, JSON.parse(String(n.stdout))); } catch { /* keep raw */ }
+      }
+    }
   }
 
   let changelogMarkdown = "";
   if (meta.files?.changelog) {
-    const c = exec(httpGetCmd(meta.files.changelog, { maxTime: 6 }), { mergeStderr: true });
+    const c = fetchOpenVsx(meta.files.changelog, { maxTime: 20 });
     if (c.ok && c.stdout) changelogMarkdown = String(c.stdout).slice(0, 12000);
   }
 
   const versions = meta.allVersions && typeof meta.allVersions === "object"
-    ? Object.keys(meta.allVersions).filter((v) => v !== "latest").slice(0, 20)
+    ? Object.keys(meta.allVersions).filter((v) => v !== "latest" && v !== "pre-release").slice(0, 40)
     : [];
+  const contributesFull = summarizeContributes(manifest);
 
   return {
     ok: true,
@@ -958,7 +1174,19 @@ export function getExtensionDetails({ id = "", namespace = "", name = "" } = {})
       format: "vsix",
       versions,
       readmeMarkdown,
-      changelogMarkdown
+      readmeBase,
+      changelogMarkdown,
+      moreInfo: buildMoreInfo({ meta, manifest, id: `${meta.namespace}.${meta.name}`, namespace: meta.namespace, extName: meta.name }),
+      contributesFull,
+      contributes: {
+        commandsCount: contributesFull.commandsCount,
+        commands: contributesFull.commands.slice(0, 20),
+        languagesCount: contributesFull.languagesCount,
+        languages: contributesFull.languages.slice(0, 12),
+        grammarsCount: contributesFull.grammarsCount,
+        grammars: contributesFull.grammars.slice(0, 12)
+      },
+      activationEvents: contributesFull.activationEvents
     }
   };
 }
@@ -969,7 +1197,7 @@ export function getOpenVsxVersions(namespace, name) {
   if (!ns || !extName) throw new Error("Namespace and extension name are required.");
 
   const metaUrl = `https://open-vsx.org/api/${encodeURIComponent(ns)}/${encodeURIComponent(extName)}`;
-  const metaRes = exec(httpGetCmd(metaUrl, { maxTime: 8 }), { mergeStderr: true });
+  const metaRes = fetchOpenVsx(metaUrl, { maxTime: 30 });
   if (!metaRes.ok || !metaRes.stdout) {
     throw new Error(`Unable to fetch versions from Open VSX for ${ns}.${extName}`);
   }
@@ -1035,6 +1263,14 @@ export function installFromArchivePath({ archivePath, trust = false, overrideMet
     iconUrl: overrideMeta.iconUrl || oldMeta?.iconUrl || inspected.iconUrl || "",
     downloads: overrideMeta.downloads || oldMeta?.downloads || "",
     rating: overrideMeta.rating || oldMeta?.rating || "",
+    // marketplace facts for the details "More Info" panel (VS Code keeps the gallery data too)
+    timestamp: overrideMeta.timestamp || oldMeta?.timestamp || "",
+    verified: overrideMeta.verified === true || oldMeta?.verified === true,
+    publishedBy: overrideMeta.publishedBy || oldMeta?.publishedBy || null,
+    reviewCount: overrideMeta.reviewCount || oldMeta?.reviewCount || 0,
+    tags: overrideMeta.tags || oldMeta?.tags || [],
+    files: overrideMeta.files || oldMeta?.files || null,
+    installedAt: new Date().toISOString(),
     installed: true,
     enabled: inspected.compatible,
     trusted: inspected.trusted,
@@ -1066,7 +1302,7 @@ export function installFromOpenVsx({ namespace, name, version = "" }) {
   const metaUrl = ver
     ? `https://open-vsx.org/api/${encodeURIComponent(ns)}/${encodeURIComponent(extName)}/${encodeURIComponent(ver)}`
     : `https://open-vsx.org/api/${encodeURIComponent(ns)}/${encodeURIComponent(extName)}`;
-  const metaRes = exec(httpGetCmd(metaUrl, { connectTimeout: 10, maxTime: 20 }), { mergeStderr: true });
+  const metaRes = fetchOpenVsx(metaUrl, { maxTime: 30 });
   if (!metaRes.ok) {
     throw new Error(`Failed to fetch Open VSX metadata: ${metaRes.stdout}`);
   }
@@ -1092,7 +1328,13 @@ export function installFromOpenVsx({ namespace, name, version = "" }) {
       extName,
       iconUrl: meta.files?.icon || "",
       downloads: meta.downloadCount ? String(meta.downloadCount) : "",
-      rating: meta.averageRating ? String(Number(meta.averageRating).toFixed(1)) : ""
+      rating: meta.averageRating ? String(Number(meta.averageRating).toFixed(1)) : "",
+      timestamp: meta.timestamp || "",
+      verified: meta.verified === true,
+      publishedBy: meta.publishedBy ? { loginName: meta.publishedBy.loginName || "", fullName: meta.publishedBy.fullName || "" } : null,
+      reviewCount: Number(meta.reviewCount || 0),
+      tags: Array.isArray(meta.tags) ? meta.tags.slice(0, 30) : [],
+      files: meta.files && meta.files.license ? { license: meta.files.license } : null
     }
   });
 }

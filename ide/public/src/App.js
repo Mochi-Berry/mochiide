@@ -1089,6 +1089,8 @@ window.__MBB.define("App", (require, _exports, module) => {
           :x="menuState.x"
           :y="menuState.y"
           :items="menuState.items"
+          :avoid="menuState.avoid"
+          :seq="menuState.seq"
           @close="closeContextMenu"
         />
 

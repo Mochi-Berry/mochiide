@@ -257,3 +257,13 @@ html.mbb-xkeys-on #app {
 .layout-btn.xkeys-toggle.active {
   background: #ffe58a;
 }
+
+/* aligned with the Mochi IDE window (mobileExtraKeys.alignToWindow): same left edge + width */
+html.mbb-xkeys-aligned .mbb-xkeys {
+  left: var(--mbb-xkeys-left);
+  right: auto;
+  width: var(--mbb-xkeys-width);
+  max-width: none;
+  margin: 0;
+  box-sizing: border-box;
+}

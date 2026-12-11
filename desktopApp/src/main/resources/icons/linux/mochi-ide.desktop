@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Mochi IDE
+GenericName=Code Editor
+Comment=MochiBerry Bundle IDE
+Exec=mochi-ide %F
+Icon=mochi-ide
+Terminal=false
+Categories=Development;IDE;TextEditor;
+StartupWMClass=mochi-ide

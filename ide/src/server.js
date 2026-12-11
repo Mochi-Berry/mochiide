@@ -14,6 +14,9 @@ import * as std from "mbjs:std";
 import * as os from "mbjs:os";
 import { exec, require } from "../vendor/sevm/node_modules/mochinode/index.js";
 import { registerApiRoutes } from "./server/routes.js";
+import { registerMcpRoutes } from "./server/mcpServer.js";
+import { apiLogMiddleware, bootEnvironment, bootFinish, bootStep, captureConsole, logBoot } from "./server/debugLog.js";
+import { listAllExtensions, listAllThemes } from "./server/extensionService.js";
 import { getEngineStatus } from "./server/mochiberryService.js";
 import { initMbjsReplService } from "./server/mbjsReplService.js";
 import { getWorkspace } from "./server/workspaceService.js";
@@ -194,7 +197,38 @@ function writeText(path, text) {
   return false;
 }
 
+/* boot.log: which tools the IDE features rely on are on PATH (git for Source Control / clone,
+ * curl|wget for Open VSX, unzip|bsdtar for .vsix, ssh for git over ssh ...) */
+function logToolInventory() {
+  const tools = ["git", "curl", "wget", "unzip", "bsdtar", "tar", "zip", "ssh", "sh", "bash", "node", "npm", "python3", "gcc", "clang", "make", "cmake", "busybox"];
+  try {
+    // one '##name' marker per tool, then its path when found (where / command -v)
+    const cmd = IS_WINDOWS
+      ? tools.map((t) => `echo ##${t} & where ${t} 2>nul`).join(" & ")
+      : tools.map((t) => `echo "##${t}"; command -v ${t} 2>/dev/null`).join("; ");
+    const out = String(exec(cmd, { mergeStderr: true }).stdout || "");
+    const found = [];
+    const missing = [];
+    let current = "";
+    let hit = "";
+    const flush = () => { if (current) (hit ? found.push(`${current}:${hit}`) : missing.push(current)); };
+    for (const raw of out.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (line.startsWith("##")) { flush(); current = line.slice(2); hit = ""; continue; }
+      if (current && line && !hit && !/could not find/i.test(line)) hit = line;
+    }
+    flush();
+    logBoot("tools", { found: found.join(" "), missing: missing.join(" ") || undefined });
+    const ver = String(exec(IS_WINDOWS ? "git --version & curl --version" : "git --version 2>&1; curl --version 2>&1 | head -1", { mergeStderr: true }).stdout || "");
+    logBoot("tools.versions", { out: ver.trim().split(/\r?\n/).filter((l) => /git version|^curl /.test(l)).join(" ; ") });
+  } catch (err) {
+    logBoot("tools.FAIL", { error: err });
+  }
+}
+
 async function main() {
+  captureConsole();
+  bootEnvironment({ version: MOCHI_IDE_VERSION, sevmRoot: SEVM_ROOT, windows: IS_WINDOWS });
   const initialCwd = cwdString();
   /* The net shim resolves `mochinode_net.dll` from the working directory when
    * honoServer.js is first imported (it wraps SEVM's createServer). Import it
@@ -205,21 +239,25 @@ async function main() {
     os.chdir(SEVM_ROOT);
   }
 
-  const fs = await require("fs", SEVM_ROOT);
-  const { default: createHttpApp } = await import(HONO_SERVER_PATH);
+  const fs = await bootStep("sevm.fs", () => require("fs", SEVM_ROOT));
+  const { default: createHttpApp } = await bootStep("http.hono-import", () => import(HONO_SERVER_PATH));
 
   if (needsSevmCwd && typeof os.chdir === "function") {
     os.chdir(initialCwd);
   }
 
-  const initialEngineStatus = getEngineStatus(true);
-  await initMbjsReplService();
-  const brandAssets = syncBrandLogos();
-  const frontend = createFrontendCache(fs, { faviconUrl: brandAssets.faviconUrl, version: MOCHI_IDE_VERSION });
+  const initialEngineStatus = bootStep("engine.status", () => getEngineStatus(true));
+  await bootStep("native.mochiproc", () => initMbjsReplService());
+  const brandAssets = bootStep("brand.logos", () => syncBrandLogos());
+  const frontend = bootStep("frontend.cache", () => createFrontendCache(fs, { faviconUrl: brandAssets.faviconUrl, version: MOCHI_IDE_VERSION }));
+  bootStep("workspace.restore", () => {
+    const ws = getWorkspace() || {};
+    return { ok: true, count: (ws.savedProjects || []).length, projectOpen: Boolean(ws.projectOpen) };
+  });
   const serverStartedAt = Date.now();
 
   /* ---------------- hotspot service ---------------- */
-  const registry = createRegistry({ stateRoot: hotspotRootFromEnv(), basePort: basePortFromEnv() });
+  const registry = bootStep("hotspot.registry", () => createRegistry({ stateRoot: hotspotRootFromEnv(), basePort: basePortFromEnv() }));
   const pool = createDevicePool({ registry, createHttpApp, frontend, engineStatus: initialEngineStatus });
 
   const ownerRecoveryToken = registry.secret.slice(0, 24);
@@ -357,6 +395,7 @@ async function main() {
   /* ---------------- owner app ---------------- */
   const app = createHttpApp();
   app.use(createHttpApp.json());
+  app.use(apiLogMiddleware); // .ide/logs/parameter.log: every /api call, terminal stdin/stdout
 
   /*
    * Owner exclusivity: the admin workspace may be open on one remote device at
@@ -414,6 +453,9 @@ async function main() {
     res.json(result);
   });
 
+  // MCP endpoint for agents (POST /mcp) + live-UI bridge for the MochiCode Inspector.
+  // Before registerApiRoutes: it ends with the /api/* "endpoint not found" fallback.
+  registerMcpRoutes(app, { version: MOCHI_IDE_VERSION });
   registerApiRoutes(app, OWNER_CONTEXT);
 
   app.post("/api/hotspot/owner/release", (req, res) => {
@@ -494,6 +536,7 @@ async function main() {
           console.log(`  runtime : ${initialEngineStatus.version}`);
           console.log(`  binary  : ${initialEngineStatus.binaryPath}`);
           console.log(`  hotspot : ${env("MBBIDE_HOTSPOT", "") === "1" ? `starting base :${registry.basePort}` : "disabled (MBBIDE_HOTSPOT=1 to enable)"}`);
+          logBoot("listen", { port: PORT, runtime: initialEngineStatus.version, binary: initialEngineStatus.binaryPath });
           resolve(true);
         });
         if (pending && typeof pending.catch === "function") pending.catch(reject);
@@ -514,6 +557,7 @@ async function main() {
         serverListening = true;
       } catch (retryErr) {
         console.error(`[mbbide] Retry listen on port ${PORT} failed:`, retryErr);
+        bootFinish({ fatal: "listen retry failed" });
         return;
       }
     }
@@ -521,9 +565,29 @@ async function main() {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`[mbbide] FAILED to bind port ${PORT}: ${msg}`);
       console.error(IS_WINDOWS ? `[mbbide] Run in cmd: taskkill /F /IM mbjs.exe` : `[mbbide] Run: pkill -x mbjs`);
+      bootFinish({ fatal: `port ${PORT} busy` });
       return;
     }
   }
+
+  // after the port is up (the page can already load): inventory that boot.log keeps for tracing
+  bootStep("tools.inventory", () => logToolInventory());
+  bootStep("extensions.scan", () => {
+    const { extensions = [] } = listAllExtensions() || {};
+    const broken = extensions.filter((e) => e.native && !e.native.compatible).map((e) => e.id);
+    logBoot("extensions", {
+      count: extensions.length,
+      enabled: extensions.filter((e) => e.enabled).length,
+      incompatible: broken.join(", ") || undefined,
+      ids: extensions.map((e) => `${e.id}@${e.version}`).join(", ") || undefined
+    });
+    return { ok: true, count: extensions.length };
+  });
+  bootStep("themes.scan", () => {
+    const t = listAllThemes() || {};
+    const list = t.themes || t.list || (Array.isArray(t) ? t : []);
+    return { ok: true, count: Array.isArray(list) ? list.length : 0 };
+  });
 
   /* Hotspot workspace: on by default only when asked. */
   if (env("MBBIDE_HOTSPOT", "") === "1") {
@@ -536,6 +600,11 @@ async function main() {
     const addrs = listAddresses();
     if (!addrs.available) console.warn(`[mbbide] hotspot: ${addrs.error}`);
   }
+  bootFinish({ port: PORT });
 }
 
-main();
+main().catch((err) => {
+  logBoot("boot.FATAL", { error: err });
+  bootFinish({ fatal: true });
+  console.error("[mbbide] boot failed:", err);
+});

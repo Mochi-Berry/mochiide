@@ -285,6 +285,15 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
 
     function setMochiShellContext(ctx) {
       mochiShellContext = ctx;
+      // agents (MCP ide_inspector) run MochiCode commands in this workbench through the bridge
+      // and what the agent runs is echoed into the open "mochicode" tabs, so the user sees it
+      try {
+        require("services/agentBridge").start(ctx, {
+          echo(type, text) {
+            for (const t of terminals.value) if (t.shellMode === "mochicode") appendLine(t, type, text);
+          }
+        });
+      } catch { /* bridge unavailable */ }
     }
 
     function appendLine(tab, type, text) {

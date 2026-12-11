@@ -731,6 +731,19 @@ export function createHttpApp() {
   };
 
   app.fetch = (request) => hono.fetch(request);
+  // in-process request built exactly like a network one (body parsed into req.body): used by
+  // the MCP server to reuse the /api routes. net = { method, url, headers (lower-case), body }
+  app.inject = (net) => {
+    const [path, search = ""] = String(net.url).split("?");
+    const query = Object.create(null);
+    for (const pair of search.split("&")) {
+      if (!pair) continue;
+      const eq = pair.indexOf("=");
+      const k = decodeURIComponent((eq >= 0 ? pair.slice(0, eq) : pair).replace(/\+/g, " "));
+      query[k] = decodeURIComponent((eq >= 0 ? pair.slice(eq + 1) : "").replace(/\+/g, " "));
+    }
+    return hono.fetch(netRequestToFetch({ path, query, ...net }));
+  };
   app.request = (input, init) => hono.request(input, init);
 
   return app;

@@ -1,5 +1,7 @@
 window.__MBB.define("components/workbench/CodeEditor", (require, _exports, module) => {
   const { highlightCodeToHtml } = require("services/vscodeThemeEngine");
+  const touchTiming = require("services/touchTiming");
+  const { trace } = require("services/ideTrace");
   const { computed, defineComponent, nextTick, ref } = window.Vue;
 
   module.exports = defineComponent({
@@ -15,6 +17,28 @@ window.__MBB.define("components/workbench/CodeEditor", (require, _exports, modul
       const textareaRef = ref(null);
       const gutterRef = ref(null);
       const highlightRef = ref(null);
+
+      /*
+       * Editor menu gate (second fence after services/touchTiming). On a phone / tablet the
+       * editor menu opens ONLY from the Android selection toolbar's "Menu" item or the ☰ button
+       * below; a long press, a selection-handle drag or any browser contextmenu is ignored.
+       * A mouse right-click (pointerdown mouse button 2) still works everywhere.
+       */
+      function onEditorContext(event) {
+        event.preventDefault();
+        const source = event[touchTiming.FLAG];
+        const allowed = !touchTiming.isMobileDevice() || source === "toolbar" || source === "button" ||
+          (!source && touchTiming.realMouseContext());
+        trace(allowed ? "editor.menu.open" : "editor.menu.refuse", { source: source || "browser", mobile: touchTiming.isMobileDevice() });
+        if (allowed) emit("editor-context", event);
+      }
+
+      /* ☰ (mobile only, CSS html.mbb-mobile): the editor menu's own trigger */
+      function openMenuButton(event) {
+        const target = textareaRef.value || event.currentTarget;
+        const r = event.currentTarget.getBoundingClientRect();
+        touchTiming.openMenuAt(target, { x: r.left, y: r.bottom + 4 }, "button");
+      }
 
       const lineCount = computed(() => Math.max(1, props.modelValue.split("\n").length));
       const highlightedHtml = computed(() =>
@@ -142,13 +166,24 @@ window.__MBB.define("components/workbench/CodeEditor", (require, _exports, modul
         lineCount,
         highlightedHtml,
         emitCursor,
+        onEditorContext,
+        openMenuButton,
         onInput,
         syncScroll,
         insertTab
       };
     },
     template: `
-      <div class="code-workspace" @contextmenu.prevent="$emit('editor-context', $event)">
+      <div class="code-workspace" data-mbb-zone="editor" @contextmenu="onEditorContext">
+        <button
+          type="button"
+          class="mbb-editor-menu-btn"
+          title="Editor menu"
+          aria-label="Editor menu"
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click.stop="openMenuButton"
+        >☰</button>
         <div ref="gutterRef" class="gutter-lines" :style="{ fontSize }" aria-hidden="true">
           <div v-for="line in lineCount" :key="line">{{ line }}</div>
         </div>

@@ -11,6 +11,7 @@ import * as os from "mbjs:os";
 import { createNodeBuiltinMap, createPathModule } from "../ext_host/mochi_modules/node-compat/index.js";
 import { createVscodeApiShim } from "../ext_host/mochi_modules/vscode/index.js";
 import { WORKSPACE_ROOT } from "./paths.js";
+import { logParam, noteGap, watchMissingApi } from "./debugLog.js";
 
 const activeHosts = new Map();
 
@@ -118,6 +119,8 @@ export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROO
 
   const resolvedModules = [];
   const moduleCache = new Map();
+  // members the shim lacks are logged as GAP.vscode-api (parameter.log + /api/debug/summary)
+  const vscodeApi = watchMissingApi(vscodeShim.api, { extensionId: extId });
 
   function resolveModulePath(request, fromDir) {
     if (request.startsWith("./") || request.startsWith("../") || pathMod.isAbsolute(request)) {
@@ -166,7 +169,7 @@ export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROO
     const localRequire = (specifier) => {
       if (specifier === "vscode") {
         resolvedModules.push("vscode -> mochi_modules/vscode");
-        return vscodeShim.api;
+        return vscodeApi;
       }
 
       const builtin = nodeCompat.resolve(specifier);
@@ -177,6 +180,7 @@ export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROO
 
       const targetPath = resolveModulePath(specifier, modDir);
       if (!targetPath) {
+        noteGap("node-module", specifier, { extension: extId, from: modDir });
         throw new Error(`Module '${specifier}' not found (checked node_modules & mochi_modules)`);
       }
       resolvedModules.push(`${specifier} -> ${targetPath}`);
@@ -226,9 +230,21 @@ export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROO
   }
 
   const startedAt = Date.now();
-  const extExports = loadCjsModule(entryFile);
-  if (typeof extExports?.activate === "function") {
-    await extExports.activate(vscodeShim.context);
+  let extExports;
+  try {
+    extExports = loadCjsModule(entryFile);
+    if (typeof extExports?.activate === "function") {
+      await extExports.activate(vscodeShim.context);
+    }
+  } catch (err) {
+    logParam("ext.activate.FAIL", {
+      id: extId,
+      entry: entryFile,
+      ms: Date.now() - startedAt,
+      error: err,
+      modules: [...new Set(resolvedModules)].join(", ")
+    });
+    throw err;
   }
   const durationMs = Date.now() - startedAt;
 
@@ -245,6 +261,12 @@ export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROO
   };
 
   activeHosts.set(extId, { state: hostState, shim: vscodeShim, extExports });
+  logParam("ext.activate", {
+    id: extId,
+    ms: durationMs,
+    commands: (telemetry.commands || []).length,
+    modules: hostState.resolvedModules.join(", ")
+  });
   return hostState;
 }
 
@@ -253,7 +275,15 @@ export async function executeExtensionCommand(extId, commandId, args = []) {
   if (!entry || !entry.shim) {
     throw new Error(`Extension '${extId}' is not active in Extension Host.`);
   }
-  const result = await entry.shim.invokeCommand(commandId, ...args);
+  const t0 = Date.now();
+  let result;
+  try {
+    result = await entry.shim.invokeCommand(commandId, ...args);
+  } catch (err) {
+    logParam("ext.command.FAIL", { id: extId, command: commandId, ms: Date.now() - t0, error: err });
+    throw err;
+  }
+  logParam("ext.command", { id: extId, command: commandId, ms: Date.now() - t0 });
   const telemetry = entry.shim.getTelemetry();
   entry.state.notifications = telemetry.notifications;
   entry.state.logs = telemetry.logs;

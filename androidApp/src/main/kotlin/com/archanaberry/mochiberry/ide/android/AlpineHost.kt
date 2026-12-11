@@ -182,7 +182,7 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
         listOf(
             "/bin/sh", "-c",
             "export MBBIDE_HOST=127.0.0.1 MBBIDE_PORT=$port MBBIDE_PROJECTS_ROOT=$projectsInGuest " +
-                "MBBIDE_WORKSPACE_ROOT=/opt MBJS_BIN=/usr/bin/mbjs TMPDIR=/tmp; " +
+                "MBBIDE_WORKSPACE_ROOT=/opt MBJS_BIN=/usr/bin/mbjs TMPDIR=/tmp MBJS_NO_EXIT_ON_REJECTION=1; " +
                 // terminal + Node layer natives come with MochiBerry in the rootfs (install-node-layer.sh)
                 "[ -f /usr/lib/mochiberry/mochiproc.so ] && export MOCHIPROC_PATH=/usr/lib/mochiberry/mochiproc.so; " +
                 "[ -x /usr/bin/node ] && export MOCHI_NODE_BIN=/usr/bin/node; " +

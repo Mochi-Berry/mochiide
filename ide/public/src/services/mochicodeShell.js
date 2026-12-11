@@ -79,6 +79,29 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
       "                                          terminalOpen, terminalHeight, projectName",
       "  mochi.setConfig({ fontSize: 16 })       Apply multiple config updates at once",
       "  mochi.state                             Read live snapshot of IDE & workspace state",
+      "",
+      "UI Inspection:",
+      "  mochi.snapshot()                        state + open modal/menu, banners, focus, viewport",
+      '  mochi.dom(".tab-item", 20)              Matching elements: text, rect, visible, value',
+      '  mochi.click("Git") / (".sel")           Click by CSS selector or by visible text',
+      '  mochi.fill(".pastel-input", "text")     Type into an input (fires input/change)',
+      "  mochi.menu() / mochi.errors(30)         Open menu items / latest problems on this page",
+      "",
+      "Diagnostics (.ide/logs: boot.log, ide.log, parameter.log):",
+      '  mochi.logs("parameter", "GAP|FAIL")     Tail a log, filtered by a regular expression',
+      "  mochi.gaps()                            Missing / broken features (GAP.*) with counts",
+      '  mochi.mark("drag test")                 Separator in all three logs before a repro',
+      '  mochi.trace("verbose")                  Trace level: off | normal | verbose',
+      "",
+      "Host, Git & Search:",
+      '  mochi.exec("ls -la")                    Shell command in the project folder',
+      '  mochi.git("log --oneline -5")           git in the project folder',
+      '  mochi.grep("TODO") / (/re/, 50)         Search the loaded project files',
+      '  mochi.ext() / ("activate", "pub.id")    Extensions: list, activate, details',
+      '  mochi.api("/api/scm/status")            Call any IDE route (body => POST)',
+      "  mochi.mcp()                             Connect an agent (Claude Code) over MCP",
+      '  mochi.agent("pesan")                    Send a message to the connected agent',
+      "  mochi.agent()                           Agent bridge status + its recent commands",
       "  clear / cls / mochi.clear()             Clear active terminal screen"
     ].join("\n");
   }
@@ -103,6 +126,13 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
     };
     return aliases[key.toLowerCase()] || key;
   }
+
+  const traceApi = () => {
+    try { return require("services/ideTrace"); } catch { return null; }
+  };
+  const traceDescribe = (el) => { const t = traceApi(); return t ? t.describe(el, 3) : el && el.tagName; };
+  const traceProblems = (n) => { const t = traceApi(); return t && t.recentProblems ? t.recentProblems(n) : []; };
+  const flushTrace = () => { const t = traceApi(); if (t) t.flush(false); };
 
   function createMochiApi(ctx) {
     const { tab, workspace, engine, mascots, modals, terminal, logBuffer } = ctx;
@@ -269,8 +299,9 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
           modals.openModal("loadProject");
           return "Opened Load Project dialog.";
         }
-        await workspace.loadProject(String(name).trim());
-        return `Loaded project "${workspace.projectName.value}".`;
+        const r = await workspace.loadProject(String(name).trim());
+        if (r && r.ok === false) throw new Error(r.error);
+        return `Loaded project "${workspace.projectName.value}" — ${workspace.folders.value.length} folders, ${Object.keys(workspace.files.value || {}).length} files.`;
       },
 
       async clone(repoUrl, branch = "main") {
@@ -554,6 +585,203 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
 
       set(key, value) {
         return mochi.setConfig({ [key]: value });
+      },
+
+      /* ---------- UI inspection (also used by agents through MCP ide_inspector) ---------- */
+
+      snapshot() {
+        const doc = document;
+        const txt = (el, n = 80) => (el ? el.textContent.replace(/\s+/g, " ").trim().slice(0, n) : null);
+        const menu = doc.querySelector(".pastel-popup-menu");
+        const modal = doc.querySelector(".pastel-modal");
+        const focus = doc.activeElement;
+        return {
+          ...mochi.state,
+          ui: {
+            viewport: `${window.innerWidth}x${window.innerHeight}@${window.devicePixelRatio}`,
+            mobile: doc.documentElement.classList.contains("mbb-mobile"),
+            modal: modal ? txt(modal.querySelector(".modal-head"), 60) : null,
+            menu: menu ? [...menu.querySelectorAll(".popup-item")].map((b) => txt(b, 30)) : null,
+            banners: [...doc.querySelectorAll(".search-error-banner, .search-status-banner")].map((b) => txt(b, 200)).filter(Boolean),
+            focused: focus && focus !== doc.body ? traceDescribe(focus) : null,
+            extraKeys: doc.documentElement.classList.contains("mbb-xkeys-on")
+          },
+          recentProblems: traceProblems(10)
+        };
+      },
+
+      dom(selector = "body", limit = 20) {
+        const els = [...document.querySelectorAll(String(selector))].slice(0, Math.max(1, Number(limit) || 20));
+        return els.map((el) => {
+          const r = el.getBoundingClientRect();
+          const cs = window.getComputedStyle(el);
+          return {
+            el: traceDescribe(el),
+            text: el.textContent.replace(/\s+/g, " ").trim().slice(0, 100),
+            rect: `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`,
+            visible: r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none",
+            disabled: el.disabled || undefined,
+            value: "value" in el && el.type !== "password" ? String(el.value).slice(0, 100) : undefined
+          };
+        });
+      },
+
+      /** click a CSS selector, or the first button/link/menu item whose text contains the words */
+      click(target) {
+        const t = String(target || "").trim();
+        if (!t) throw new Error('Usage: mochi.click(".selector") or mochi.click("Button text")');
+        let el = null;
+        try { el = document.querySelector(t); } catch { el = null; }
+        if (!el) {
+          const low = t.toLowerCase();
+          el = [...document.querySelectorAll("button, a, [role=menuitem], [role=tab], .popup-item, .tool-pill, .choice-chip, .tree-row, .tab-item")]
+            .find((b) => b.offsetParent !== null && (b.textContent || b.title || "").toLowerCase().includes(low));
+        }
+        if (!el) throw new Error(`Nothing to click for: ${t}`);
+        el.click();
+        return `Clicked ${traceDescribe(el)}${el.textContent.trim() ? ` "${el.textContent.replace(/\s+/g, " ").trim().slice(0, 40)}"` : ""}`;
+      },
+
+      /** type into an input/textarea (fires input + change like the keyboard would) */
+      fill(selector, value) {
+        const el = document.querySelector(String(selector));
+        if (!el || !("value" in el)) throw new Error(`No input for: ${selector}`);
+        el.focus();
+        el.value = String(value ?? "");
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        return `Filled ${traceDescribe(el)} (${el.value.length} chars)`;
+      },
+
+      menu() {
+        const m = document.querySelector(".pastel-popup-menu");
+        return m ? [...m.querySelectorAll(".popup-item")].map((b) => b.textContent.replace(/\s+/g, " ").trim()) : "No menu open.";
+      },
+
+      /** latest GAP.* / failed API / console.error lines of this page */
+      errors(n = 30) {
+        const list = traceProblems(n);
+        return list.length ? list.join("\n") : "No problems recorded on this page.";
+      },
+
+      /* ---------- diagnostics: .ide/logs ---------- */
+
+      async logs(file = "parameter", opts = {}) {
+        const o = typeof opts === "string" ? { grep: opts } : opts || {};
+        const q = new URLSearchParams({ file: String(file), tail: String(o.tail || 80), grep: o.grep || "" });
+        const j = await (await fetch(`/api/debug/logs?${q}`)).json();
+        if (!j.ok) throw new Error(j.error || "log not readable");
+        return `${j.file} (${j.totalLines} lines)\n${j.lines.join("\n")}`;
+      },
+
+      async gaps() {
+        flushTrace();
+        const j = await (await fetch("/api/debug/summary")).json();
+        if (!j.gaps.length) return "No feature gaps recorded since the server started.";
+        return [
+          `API ${j.api.total} calls · ${j.api.failed} failed · ${j.api.errors} errors · ${j.api.slow} slow`,
+          ...j.gaps.map((g) => `${g.kind.padEnd(15)} ${g.detail}  ×${g.count}${g.extension ? `  [${g.extension}]` : ""}`)
+        ].join("\n");
+      },
+
+      async mark(label = "reproduce") {
+        flushTrace();
+        const j = await (await fetch("/api/debug/mark", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: String(label) }) })).json();
+        return j.line || "marked";
+      },
+
+      trace(levelName) {
+        const t = require("services/ideTrace");
+        if (levelName === undefined) return `trace level: ${t.getLevel()} (off | normal | verbose)`;
+        return `trace level set to ${t.setLevel(levelName)} — reload the IDE to apply.`;
+      },
+
+      /* ---------- host: shell, git, search ---------- */
+
+      async exec(command, opts = {}) {
+        const cwd = opts.cwd || (workspace.projectSource && workspace.projectSource.value) || undefined;
+        const j = await apiClient.execTerminalCommand({ shellMode: "sh", command: String(command), cwd, timeoutMs: opts.timeoutMs || 60000 });
+        const out = String(j.output ?? j.stdout ?? "").replace(/\s+$/, "");
+        if (j.ok === false && opts.throw !== false) throw new Error(`exit ${j.exitCode ?? "?"}\n${out}`);
+        return out || `(exit ${j.exitCode ?? 0}, no output)`;
+      },
+
+      git(args = "status --short --branch") {
+        return mochi.exec(`git ${args}`, { timeoutMs: 120000, throw: false });
+      },
+
+      /** search the text of the loaded project files: mochi.grep("TODO") or mochi.grep(/fetch\(/) */
+      grep(pattern, limit = 100) {
+        const re = pattern instanceof RegExp ? pattern : new RegExp(String(pattern).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+        const hits = [];
+        let lazy = 0;
+        for (const f of Object.values(workspace.files.value || {})) {
+          if (f.lazyContent) { lazy += 1; continue; }
+          const lines = String(f.content || "").split("\n");
+          for (let i = 0; i < lines.length && hits.length < limit; i += 1) {
+            if (re.test(lines[i])) hits.push(`${f.path}:${i + 1}: ${lines[i].trim().slice(0, 140)}`);
+          }
+          if (hits.length >= limit) break;
+        }
+        if (lazy) hits.push(`(${lazy} large/unopened files not searched — use mochi.exec("grep -rn ..."))`);
+        return hits.length ? hits.join("\n") : "No match.";
+      },
+
+      /* ---------- extensions, raw API, agents ---------- */
+
+      async ext(action = "list", id) {
+        if (action === "list") {
+          const j = await apiClient.getExtensions();
+          const list = (j && (j.extensions || j)) || [];
+          return Array.isArray(list) ? list.map((e) => `${e.id}@${e.version}${e.enabled === false ? " (disabled)" : ""}`) : j;
+        }
+        if (!id) throw new Error('Usage: mochi.ext("activate" | "details", "publisher.name")');
+        if (action === "activate") return apiClient.activateExtension(id);
+        if (action === "details") return (await fetch(`/api/extensions/details?id=${encodeURIComponent(id)}`)).json();
+        throw new Error(`Unknown action: ${action}`);
+      },
+
+      /** call any IDE route: mochi.api("/api/scm/status") or mochi.api("/api/x", { a: 1 }, "POST") */
+      async api(path, body, method) {
+        const m = (method || (body !== undefined ? "POST" : "GET")).toUpperCase();
+        const res = await fetch(String(path), {
+          method: m,
+          headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+          body: body !== undefined ? JSON.stringify(body) : undefined
+        });
+        const raw = await res.text();
+        try { return { status: res.status, body: JSON.parse(raw) }; } catch { return { status: res.status, body: raw.slice(0, 4000) }; }
+      },
+
+      /**
+       * talk to the connected agent: mochi.agent("the menu is cut off at the bottom") sends a
+       * message (MCP tool ide_inspector_inbox); mochi.agent() shows the agent's recent commands
+       */
+      async agent(message) {
+        const bridgeApi = require("services/agentBridge");
+        if (message !== undefined && String(message).trim()) {
+          const j = await bridgeApi.say(message);
+          return j.ok ? `📨 Sent to the agent (${j.unread} unread). It reads it with ide_inspector_inbox.` : `Not sent: ${j.error}`;
+        }
+        const h = await bridgeApi.history();
+        const lines = [`agent bridge: ${h.uiConnected ? "connected" : "not connected"} · ${h.unread} unread message(s) for the agent`];
+        for (const job of h.jobs) lines.push(`${job.ok ? "✓" : "✗"} ${job.at.slice(11, 19)} ${job.code}  (${job.ms} ms)`);
+        if (!h.jobs.length) lines.push("(the agent has not run anything yet)");
+        return lines.join("\n");
+      },
+
+      /** how to connect an agent (Claude Code ...) to this IDE over MCP */
+      async mcp() {
+        const j = await (await fetch("/api/agent/mcp-info")).json();
+        return [
+          `MCP endpoint : ${j.url}`,
+          `tools        : ${j.tools.join(", ")}`,
+          `UI bridge    : ${j.uiConnected ? "connected" : "not connected"}`,
+          "",
+          "Claude Code:",
+          `  ${j.claudeCode}`,
+          "Android from a PC: adb forward tcp:3001 tcp:3001 first."
+        ].join("\n");
       },
 
       help() {

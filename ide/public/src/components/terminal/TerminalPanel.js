@@ -307,11 +307,57 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
           pill.style.display = "flex";
           const w = pill.offsetWidth || 240;
           const h = pill.offsetHeight || 34;
-          const left = Math.min(Math.max(4, x - r.left - w / 2), Math.max(4, r.width - w - 4));
-          const top = y - r.top - h - 18 > 2 ? y - r.top - h - 18 : Math.min(r.height - h - 2, y - r.top + 22);
+          const GAP = 8;
+          // Like Termux: the menu floats ABOVE the selected block, never on it or on the
+          // needles (they hang below the first / last line). No room above -> below the lower
+          // needle. Falls back to the finger position without a selection.
+          let cx = x - r.left;
+          let top = y - r.top - h - 18;
+          const pos = term.hasSelection() && term.getSelectionPosition();
+          if (pos) {
+            const sr = screen().getBoundingClientRect();
+            const cw = sr.width / Math.max(1, term.cols);
+            const ch = sr.height / Math.max(1, term.rows);
+            const vy = term.buffer.active.viewportY;
+            const firstRow = Math.max(0, pos.start.y - vy);
+            const lastRow = Math.min(term.rows - 1, pos.end.y - vy - (pos.end.x === 0 && pos.end.y > pos.start.y ? 1 : 0));
+            const offX = sr.left - r.left;
+            const offY = sr.top - r.top;
+            const x0 = pos.start.y === pos.end.y ? pos.start.x : 0;
+            const x1 = pos.start.y === pos.end.y ? pos.end.x : term.cols;
+            cx = offX + ((x0 + x1) / 2) * cw;
+            const above = offY + firstRow * ch - h - GAP;
+            const needle = 24; // needle height under the last line
+            const below = offY + (lastRow + 1) * ch + needle + GAP;
+            if (above >= 2) top = above;
+            else if (below + h <= r.height - 2) top = below;
+            else top = 2; // tall selection: stay at the top edge, clear of the lower needle
+          }
+          const left = Math.min(Math.max(4, cx - w / 2), Math.max(4, r.width - w - 4));
           pill.style.left = left + "px";
           pill.style.top = Math.max(2, top) + "px";
         }
+        /* The IDE menu from a long press on the selection: tell useContextMenu where the block and
+         * its needles are, so the menu opens above them instead of on top of them. Same event
+         * object reaches App's @terminal-context handler. */
+        el.addEventListener("contextmenu", (ev) => {
+          if (!fingerSel || !term.hasSelection()) return;
+          const pos = term.getSelectionPosition();
+          if (!pos) return;
+          const sr = screen().getBoundingClientRect();
+          const ch = sr.height / Math.max(1, term.rows);
+          const vy = term.buffer.active.viewportY;
+          const firstRow = Math.max(0, pos.start.y - vy);
+          const lastRow = Math.min(term.rows - 1, pos.end.y - vy - (pos.end.x === 0 && pos.end.y > pos.start.y ? 1 : 0));
+          ev.__mbbAvoidRect = {
+            top: sr.top + firstRow * ch,
+            bottom: sr.top + (lastRow + 1) * ch + 24, // the needle under the last line
+            left: sr.left,
+            right: sr.right
+          };
+          hidePill(); // the menu replaces the pill
+        }, true);
+
         /* ---- Termux-style selection handles (the two "needles") ---- */
         let fingerSel = false; // the selection was made with a finger: show the handles
         let dragging = null; // "start" | "end"

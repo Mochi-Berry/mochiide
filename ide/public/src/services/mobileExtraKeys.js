@@ -194,6 +194,7 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
         kb = Math.max(0, Math.round(win.innerHeight - (vv.height + vv.offsetTop)));
       }
       root.style.setProperty("--mbb-xkeys-kb", kb + "px");
+      alignToWindow();
       if (visible) {
         // only the two base rows are reserved; FN grows over the IDE window
         const reserved = Math.ceil(rows.getBoundingClientRect().height) + 12 + 5 + 6 + 6;
@@ -201,6 +202,29 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
       } else {
         root.style.setProperty("--mbb-xkeys-reserved", "0px");
       }
+    }
+
+    /* same left edge and width as the Mochi IDE window (.mbb-window), so the bar reads as part
+     * of the window; without a window (or one too narrow) it falls back to the CSS insets */
+    let windowEl = null;
+    let windowObserver = null;
+    function alignToWindow() {
+      if (!windowEl || !windowEl.isConnected) {
+        windowEl = doc.querySelector(".mbb-window");
+        if (windowEl && typeof ResizeObserver === "function") {
+          if (windowObserver) windowObserver.disconnect();
+          windowObserver = new ResizeObserver(() => { if (visible) alignToWindow(); });
+          windowObserver.observe(windowEl);
+        }
+      }
+      const r = windowEl ? windowEl.getBoundingClientRect() : null;
+      if (!r || r.width < 200) {
+        root.classList.remove("mbb-xkeys-aligned");
+        return;
+      }
+      root.style.setProperty("--mbb-xkeys-left", Math.round(r.left) + "px");
+      root.style.setProperty("--mbb-xkeys-width", Math.round(r.width) + "px");
+      root.classList.add("mbb-xkeys-aligned");
     }
 
     function show(el, now = false) {
