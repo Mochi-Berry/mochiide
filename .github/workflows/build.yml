@@ -270,7 +270,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # every CI build is its own version: 0.0.3_alpha-ci<run> (versionCode = run number), so
+          # every CI build is its own version: <mochi.version>-ci<run> (versionCode = run number), so
           # the installed APK can be told apart from older ones and always updates over them
           base=$(sed -n 's/^mochi.version=//p' gradle.properties | tr -d '\r')
           VER="$base-ci${{ github.run_number }}"

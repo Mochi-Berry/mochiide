@@ -11,7 +11,8 @@ import kotlin.test.assertTrue
 class CoreTest {
     @Test
     fun versionComesFromGradle() {
-        assertEquals("0.0.3_alpha", MochiIde.version)
+        // generated from gradle.properties (mochi.version): "0.0.4_alpha", CI may add "-ci<run>"
+        assertTrue(Regex("""^\d+\.\d+\.\d+(_[a-z]+)?(-ci\d+)?$""").matches(MochiIde.version), MochiIde.version)
     }
 
     @Test

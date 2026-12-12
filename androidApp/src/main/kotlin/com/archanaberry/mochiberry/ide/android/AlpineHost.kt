@@ -51,7 +51,7 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
     private val rootfsStamp = File(files, "alpine.stamp")
 
     private val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-    /** e.g. "0.0.3_alpha-ci57 (57)": tells one CI build of the APK from another. */
+    /** e.g. "0.0.4_alpha-ci57 (57)": tells one CI build of the APK from another. */
     @Suppress("DEPRECATION")
     val buildLabel: String = "${packageInfo.versionName} (${packageInfo.versionCode})"
     private val apkUpdateTime: Long = packageInfo.lastUpdateTime
