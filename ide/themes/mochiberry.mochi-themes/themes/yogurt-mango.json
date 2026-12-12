@@ -365,6 +365,7 @@
     "decor": [
       "polaroid"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#5a3612",
       "--ink-soft": "#8f765e",

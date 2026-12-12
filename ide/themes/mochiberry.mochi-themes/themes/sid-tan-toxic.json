@@ -365,6 +365,7 @@
     "decor": [
       "neon"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#eaf7da",
       "--ink-soft": "#aab49f",

@@ -367,6 +367,7 @@
       "glitter",
       "polaroid"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#3d2d63",
       "--ink-soft": "#7b7095",

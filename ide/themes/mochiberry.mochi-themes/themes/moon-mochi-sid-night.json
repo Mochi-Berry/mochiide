@@ -366,6 +366,7 @@
       "stars",
       "neon"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#e6ffef",
       "--ink-soft": "#a2b6aa",

@@ -366,6 +366,7 @@
       "leaves",
       "polaroid"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#34431e",
       "--ink-soft": "#757f64",

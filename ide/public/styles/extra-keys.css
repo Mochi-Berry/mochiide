@@ -1,8 +1,13 @@
 /* ==========================================================================
-   Mobile Extra Keys (Termux-style) — Rounded Brutalism Pastel
+   Mobile Extra Keys (Termux-style) — follows the active theme
    services/mobileExtraKeys.js builds the bar. It appears 0.3 s after a text field gets focus
    on phones/tablets, sits above the soft keyboard on the top-most layer, and reserves room for
    its two base rows only: FN grows the F1–F12 row upward over the IDE without squashing it.
+
+   The Y2K Scrapbook default keeps the pastel look. Any other theme re-skins the bar:
+   `mochi-themed` themes inherit the shared scrapbook palette (pink/blue/ink tokens), and
+   `theme-vscode-100` themes switch to VS Code's flat panels through the engine-remapped
+   --vc-* literals (same mechanism the workbench uses).
    ========================================================================== */
 .mbb-xkeys {
   --xk-ink: #3d2846;
@@ -29,7 +34,7 @@
   z-index: 2147483647;
   isolation: isolate;
 
-  background: linear-gradient(180deg, #fff9db 0%, #e7fbf1 100%);
+  background: var(--mbb-xkeys-bg, linear-gradient(180deg, #fff9db 0%, #e7fbf1 100%));
   border: var(--xk-b-thick);
   border-radius: 18px;
   box-shadow: var(--xk-sh-lg);
@@ -80,8 +85,8 @@
 
 /* FN pressed: the dock rises as the top-most overlay with a firm elevation shadow */
 .mbb-xkeys.fn-expanded {
-  background: linear-gradient(180deg, #fff6c9 0%, #dcf4ff 100%);
-  box-shadow: 0 -8px 20px rgba(61, 40, 70, 0.22), var(--xk-sh-lg);
+  background: var(--mbb-xkeys-bg-fn, linear-gradient(180deg, #fff6c9 0%, #dcf4ff 100%));
+  box-shadow: var(--xk-sh-fn, 0 -8px 20px rgba(61, 40, 70, 0.22)), var(--xk-sh-lg);
 }
 
 /* F1–F12 grow from the bottom up inside the same dock */
@@ -255,7 +260,85 @@ html.mbb-xkeys-on #app {
   line-height: 1;
 }
 .layout-btn.xkeys-toggle.active {
-  background: #ffe58a;
+  background: var(--theme-actbar-active, #ffe58a);
+  color: var(--theme-actbar-bg, var(--xk-ink, #3d2846));
+}
+
+/* ── Theme integration ──────────────────────────────────────────────────────
+   Default (Y2K Scrapbook identity) never gets `mochi-themed`, so it keeps the
+   untouched pastel above. Everything below only applies once a theme opts in. */
+
+/* Scrapbook themes: reuse the shared palette the workbench paints with */
+body.mochi-themed .mbb-xkeys {
+  --xk-ink: var(--ink, #3d2846);
+  --xk-pink-50: var(--pink-100, #fff4fa);
+  --xk-pink-100: var(--pink-200, #ffdfef);
+  --xk-pink-200: var(--pink-300, #ffbee0);
+  --xk-blue-50: var(--blue-100, #eef9ff);
+  --xk-blue-200: var(--blue-200, #aaddff);
+  --xk-yellow-200: var(--yellow-200, #ffe375);
+  --xk-white: var(--white, #ffffff);
+  --xk-b-thick: var(--border-main, 2.5px solid var(--xk-ink));
+  --xk-b-med: var(--border-soft, 2px solid var(--xk-ink));
+  --xk-sh-lg: var(--shadow-hard, 4px 4px 0px var(--xk-ink));
+  --mbb-xkeys-bg: linear-gradient(180deg, var(--cream-100, #fffdf9) 0%, var(--mint-100, #e6fbf0) 100%);
+  --mbb-xkeys-bg-fn: linear-gradient(180deg, var(--yellow-100, #fff8d6) 0%, var(--blue-100, #eff9ff) 100%);
+}
+
+/* 100% VS Code Flat Panels: switch the pastel brutalist look to VS Code's flat chrome,
+   driven by the same semantic --theme-* variables the workbench's flat mode uses
+   (services/vscodeThemeEngine sets them per active VS Code theme). */
+body.theme-vscode-100 .mbb-xkeys {
+  --xk-ink: var(--theme-sidebar-fg, #cccccc);
+  --xk-pink-50: var(--theme-sidebar-bg, #181818);
+  --xk-pink-100: var(--theme-actbar-active, #0078d4);
+  --xk-pink-200: var(--theme-actbar-active, #0078d4);
+  --xk-blue-50: var(--theme-sidebar-bg, #181818);
+  --xk-blue-200: var(--theme-actbar-active, #0078d4);
+  --xk-yellow-200: var(--theme-sidebar-fg, #cccccc);
+  --xk-white: var(--theme-tab-inactive-bg, #252526);
+  --xk-b-thick: 1px solid var(--theme-sidebar-border, #3c3c3c);
+  --xk-b-med: 1px solid var(--theme-sidebar-border, #3c3c3c);
+  --xk-r-key: 4px;
+  --xk-sh-lg: 0 10px 28px rgba(0, 0, 0, 0.42);
+  --xk-sh-fn: 0 -10px 24px rgba(0, 0, 0, 0.38);
+  --xk-font-mono: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  --mbb-xkeys-bg: var(--theme-panel-bg, #1f1f1f);
+  --mbb-xkeys-bg-fn: var(--theme-editor-bg, #1f1f1f);
+  border-radius: 6px;
+}
+
+/* flat mode has no hard offset shadows: keys read as VS Code buttons */
+body.theme-vscode-100 .mbb-xkeys-key {
+  box-shadow: none;
+  font-weight: 600;
+  transition: background-color 0.1s ease;
+}
+body.theme-vscode-100 .mbb-xkeys-key:active,
+body.theme-vscode-100 .mbb-xkeys-key.is-pressed,
+body.theme-vscode-100 .mbb-xkeys-key.fn-subkey:active,
+body.theme-vscode-100 .mbb-xkeys-key.fn-subkey.is-pressed {
+  transform: none;
+  box-shadow: none;
+  color: var(--white, #ffffff);
+}
+body.theme-vscode-100 .mbb-xkeys-key.mod-key.is-armed {
+  color: var(--white, #ffffff);
+}
+body.theme-vscode-100 .mbb-xkeys-key.mod-key.is-armed::after {
+  background: var(--white, #ffffff);
+}
+body.theme-vscode-100 .mbb-xkeys-key.mod-key.is-locked {
+  color: var(--theme-panel-bg, #1f1f1f);
+}
+body.theme-vscode-100 .mbb-xkeys-key.mod-key.is-locked::after {
+  background: var(--theme-panel-bg, #1f1f1f);
+}
+body.theme-vscode-100 .mbb-xkeys.fn-expanded {
+  border-color: var(--theme-sidebar-border, #454545);
+}
+body.theme-vscode-100 .layout-btn.xkeys-toggle.active {
+  color: var(--white, #ffffff);
 }
 
 /* aligned with the Mochi IDE window (mobileExtraKeys.alignToWindow): same left edge + width */

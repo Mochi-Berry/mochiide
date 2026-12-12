@@ -49,10 +49,10 @@ export function createMcpCore(deps) {
     queue: [], // jobs not yet picked up by the page
     waiting: new Map(), // id -> { resolve, timer }
     lastPoll: 0,
-    visible: true, // the page says whether it is on screen (Android freezes hidden WebViews)
+    visible: true, // the page says whether it is on screen (WebView hidden / screen off)
     seq: 0
   };
-  const hiddenHint = () => (bridge.visible ? "" : " The workbench page is in the background (app hidden or screen off) and Android pauses it: bring Mochi IDE to the front.");
+  const hiddenHint = () => (bridge.visible ? "" : " The workbench page is in the background (app hidden): bring Mochi IDE to the front for the answer.");
   const uiConnected = () => Date.now() - bridge.lastPoll < 8000;
 
   /* inspector -> agent messages (mochi.agent("...")) and the agent's recent jobs */
@@ -69,11 +69,14 @@ export function createMcpCore(deps) {
     }
     const id = `j${++bridge.seq}`;
     return new Promise((resolve) => {
+      // A backgrounded workbench is slower (timers are throttled, the screen may be off):
+      // give it more time instead of dropping the job.
+      const waitMs = bridge.visible ? timeoutMs : Math.max(timeoutMs, 180000);
       const timer = setTimeout(() => {
         bridge.waiting.delete(id);
         bridge.queue = bridge.queue.filter((j) => j.id !== id);
-        resolve({ ok: false, output: `Timed out after ${timeoutMs} ms waiting for the workbench.${hiddenHint()}` });
-      }, timeoutMs);
+        resolve({ ok: false, output: `Timed out after ${waitMs} ms waiting for the workbench.${hiddenHint()}` });
+      }, waitMs);
       const started = Date.now();
       bridge.waiting.set(id, {
         resolve: (r) => {
@@ -486,6 +489,126 @@ export function createMcpCore(deps) {
         const r = await runInUi(code, { timeoutMs: Number(ms) + 8000 || 35000 });
         return r.ok ? text(r.output) : fail(r.output);
       }
+    },
+
+    /* ---------------- workspace live-sync (fingerprint) ---------------- */
+    {
+      name: "ide_workspace_fingerprint",
+      description: "Cheap fingerprint of the open project's on-disk tree (paths + sizes folded into a hash). Call it twice to detect whether files changed on disk outside the IDE (another process, git, a device on the hotspot) — a different hash means the Explorer will live-sync. Also reports the entry count and the root folder.",
+      inputSchema: { type: "object", properties: {} },
+      async run() {
+        const r = await callApi("GET", "/api/workspace/fingerprint");
+        if (r.status >= 400 || !r.json) return fail(`HTTP ${r.status}`);
+        const j = r.json;
+        return text(`${j.hash}  (${j.entries} entries${j.truncated ? ", truncated" : ""})\nroot: ${j.root}`);
+      }
+    },
+
+    /* ---------------- preferences backup / restore ---------------- */
+    {
+      name: "ide_prefs_export",
+      description: "Build a portable preferences bundle (theme, panel style, layout, language, feature flags, agent settings, workspace state, the active theme). Returns the bundle JSON — save it, or POST it to ide_prefs_import on another machine/instance to clone the setup. Secrets (agent API keys) are excluded unless includeSecrets is set.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          includeSecrets: { type: "boolean", default: false, description: "also include agent API keys (sensitive)" }
+        }
+      },
+      async run({ includeSecrets = false }) {
+        const r = await callApi("POST", "/api/preferences/export", { preferences: {}, includeSecrets });
+        if (r.status >= 400 || !r.json || !r.json.ok) return fail(`HTTP ${r.status} ${JSON.stringify(r.json)}`);
+        const b = r.json.bundle;
+        return text(JSON.stringify({ schemaVersion: b.schemaVersion, ideVersion: b.ideVersion, exportedAt: b.exportedAt, preferences: b.preferences, workspace: b.workspace, theme: b.theme ? "included" : null, bundle: b }, null, 2).slice(0, 120000));
+      }
+    },
+    {
+      name: "ide_prefs_import",
+      description: "Restore a preferences bundle produced by ide_prefs_export (pass it back as `bundle`), or fetch one from a URL. Applies settings with per-key fallback — unknown/future keys are skipped, invalid values fall back to defaults, so a bundle from a different IDE version never hard-fails. Server-owned parts (theme, workspace) only apply on the owner instance.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          bundle: { type: "object", description: "a preferences bundle object" },
+          url: { type: "string", description: "http(s) URL serving a preferences bundle (used when bundle is omitted)" },
+          restoreWorkspace: { type: "boolean", default: true },
+          restoreTheme: { type: "boolean", default: true }
+        }
+      },
+      async run({ bundle, url, restoreWorkspace = true, restoreTheme = true }) {
+        const path = url ? "/api/preferences/import-url" : "/api/preferences/import";
+        const body = url ? { url, restoreWorkspace, restoreTheme } : { bundle, restoreWorkspace, restoreTheme };
+        if (!url && !bundle) return fail("Provide either `bundle` or `url`.");
+        const r = await callApi("POST", path, body);
+        if (r.status >= 400 || !r.json || !r.json.ok) return fail(`HTTP ${r.status} ${JSON.stringify(r.json)}`);
+        const j = r.json;
+        const applied = Object.keys(j.preferences || {}).length;
+        return text([
+          `gate: ${j.gate}`,
+          `client settings applied: ${applied}`,
+          j.appliedThemeId ? `theme installed: ${j.appliedThemeId}` : "theme: kept",
+          `workspace merged: ${j.workspaceApplied ? "yes" : "no"}`,
+          ...(j.notes || []).map((n) => `note: ${n}`)
+        ].join("\n"));
+      }
+    },
+    {
+      name: "ide_prefs_snapshots",
+      description: "List the local preference snapshots (timestamped backups kept in .ide/preferences/backups, last 20) or restore one by name. Owner only.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          restore: { type: "string", description: "snapshot name to restore (from the list)" }
+        }
+      },
+      async run({ restore = "" }) {
+        if (restore) {
+          const snap = await callApi("GET", `/api/preferences/snapshots/${encodeURIComponent(restore)}`);
+          if (snap.status >= 400 || !snap.json || !snap.json.ok) return fail(`snapshot not found: HTTP ${snap.status}`);
+          const imp = await callApi("POST", "/api/preferences/import", { bundle: snap.json.bundle });
+          if (!imp.json || !imp.json.ok) return fail(`restore failed: HTTP ${imp.status}`);
+          return text(`Restored snapshot "${restore}" (gate ${imp.json.gate}).`);
+        }
+        const r = await callApi("GET", "/api/preferences/snapshots");
+        if (r.status >= 400 || !r.json || !r.json.ok) return fail(`HTTP ${r.status}`);
+        const snaps = r.json.snapshots || [];
+        return snaps.length
+          ? text(snaps.map((s) => `${s.name}${s.ideVersion ? `  (IDE ${s.ideVersion})` : ""}`).join("\n"))
+          : text("No snapshots yet.");
+      }
+    },
+
+    /* ---------------- devtools inspection (CDP: network / cpu / heap) ---------------- */
+    {
+      name: "ide_devtools_network",
+      description: "Chrome-DevTools-grade Network waterfall of the IDE's own browser page (DNS/TCP/TLS/TTFB timings, statuses, priorities, WebSocket frames) captured over CDP — invisible to page-level fetch hooks. Needs a reachable Chromium with the CDP port open (MOCHI_CDP_PORT); otherwise returns the reason it is unavailable.",
+      inputSchema: {
+        type: "object",
+        properties: { limit: { type: "integer", minimum: 1, maximum: 500, default: 30 } }
+      },
+      async run({ limit = 30 }) {
+        const r = await callApi("GET", `/api/devtools/network?limit=${Math.max(1, Math.min(500, Number(limit) || 30))}`);
+        return (r.status >= 400 ? fail : text)(JSON.stringify(r.json, null, 2).slice(0, 60000));
+      }
+    },
+    {
+      name: "ide_devtools_profile",
+      description: "Start or stop a sampled V8 CPU profile of the IDE page (a real flamegraph with C++/JS frames — not performance.now() around a function). Call with start:true, do some work in the UI (ide_ui_click ...), then call with start:false to get the profile summary.",
+      inputSchema: {
+        type: "object",
+        properties: { start: { type: "boolean", default: true } }
+      },
+      async run({ start = true }) {
+        const r = await callApi("POST", start ? "/api/devtools/profile/start" : "/api/devtools/profile/stop");
+        return (r.status >= 400 ? fail : text)(JSON.stringify(r.json, null, 2).slice(0, 60000));
+      }
+    },
+    {
+      name: "ide_devtools_heap",
+      description: "Take a Heap snapshot of the IDE page over CDP (the object graph with retainers) — unreachable from page JS, which cannot see the GC heap. Useful to find leaks / what is holding memory. Needs a reachable Chromium with the CDP port open.",
+      inputSchema: { type: "object", properties: {} },
+      async run() {
+        const r = await callApi("POST", "/api/devtools/heap-snapshot");
+        return (r.status >= 400 ? fail : text)(JSON.stringify(r.json, null, 2).slice(0, 60000));
+      }
     }
   ];
 
@@ -681,8 +804,10 @@ export function createMcpCore(deps) {
     if (!originAllowed(headers && headers.origin)) return { status: 403, json: { ok: false } };
     bridge.lastPoll = Date.now();
     bridge.visible = !(query && (query.visible === "0" || query.visible === "false"));
-    // a hidden page may freeze before it answers: keep the jobs until it is visible again
-    const jobs = bridge.visible ? bridge.queue.splice(0, 4) : [];
+    // Jobs are handed out even when the page is hidden: the workbench keeps polling in the
+    // background (the agent panel stays mounted, the IDE service stays alive), so the agent
+    // must not be paused just because the window is in the background.
+    const jobs = bridge.queue.splice(0, 4);
     return { status: 200, json: { ok: true, jobs } };
   };
 

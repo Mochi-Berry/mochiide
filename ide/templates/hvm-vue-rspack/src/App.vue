@@ -1,6 +1,6 @@
 <template>
   <main class="hvm-card">
-    <h1>MochiBerry HVM</h1>
+    <h1>MochiBerry HRVM</h1>
     <p>Vue 3 compiled by <strong>Rspack</strong> and served as plain ESM.</p>
     <button type="button" @click="count++">clicked {{ count }}×</button>
   </main>

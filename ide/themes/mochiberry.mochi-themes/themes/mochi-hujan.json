@@ -365,6 +365,7 @@
     "decor": [
       "rain"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#33475b",
       "--ink-soft": "#72808e",

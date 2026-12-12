@@ -20,12 +20,16 @@
 (function () {
   "use strict";
   const STORE = "mbbide.lang";
+  /* first run without a stored choice defaults to Indonesian (the workbench's primary
+     audience); "auto" (system language) remains selectable in Settings. */
+  const DEFAULT_CHOICE = "id";
   const packs = [];
   const listeners = new Set();
   let current = null; // active pack
   let english = null;
-  let choice = "auto";
+  let choice = DEFAULT_CHOICE;
   let textIndex = new Map(); // normalized text of any pack -> key
+  let patterns = [];         // entries with {placeholders}: { re, key, names } (dynamic text: "{count} items")
   const missing = new Map(); // text -> count (UI text no pack knows)
 
   /* ---------- packs ---------- */
@@ -51,16 +55,44 @@
     const m = /^([^\p{L}\p{N}]*)([\s\S]*?)([\s(:：…·—-]*)$/u.exec(text);
     return m ? { lead: m[1], core: m[2], tail: m[3] } : { lead: "", core: text, tail: "" };
   }
+  const escRe = (s) => s.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
   function rebuildIndex() {
     textIndex = new Map();
+    patterns = [];
+    const seen = new Set();
     for (const p of packs) {
       for (const [k, v] of Object.entries(p.strings)) {
         const n = norm(v);
         if (n && !textIndex.has(n)) textIndex.set(n, k);
         const c = norm(splitCore(n).core);
         if (c && !textIndex.has(c)) textIndex.set(c, k);
+        // "{count} items" also matches "11 items": placeholders capture the values
+        if (/\{\w+\}/.test(n) && /\p{L}{2}/u.test(n.replace(/\{\w+\}/g, "")) && !seen.has(n)) {
+          seen.add(n);
+          const names = [];
+          const src = n.split(/(\{\w+\})/).map((part) => {
+            const m = /^\{(\w+)\}$/.exec(part);
+            if (m) { names.push(m[1]); return "(.+?)"; }
+            return escRe(part);
+          }).join("");
+          try { patterns.push({ re: new RegExp("^" + src + "$", "u"), key: k, names }); } catch { /* skip */ }
+        }
       }
     }
+    // longer (more literal text) patterns first, so "{n} files changed" wins over "{n} files"
+    patterns.sort((a, b) => b.re.source.length - a.re.source.length);
+  }
+  function matchPattern(n) {
+    for (const p of patterns) {
+      const m = p.re.exec(n);
+      if (!m) continue;
+      const out = current.strings[p.key] ?? english?.strings[p.key];
+      if (!out) return null;
+      const params = {};
+      p.names.forEach((name, i) => { params[name] = m[i + 1]; });
+      return format(out, params);
+    }
+    return null;
   }
 
   /* ---------- system language ---------- */
@@ -120,15 +152,23 @@
     if (key) {
       const out = current.strings[key] ?? english?.strings[key];
       if (!out) return null;
-      // keep the original spacing around the text
-      return text.replace(n, out);
+      // keep the original spacing around the text (multi-line text: whitespace differs, use the pack text)
+      return text.includes(n) ? text.replace(n, out) : out;
     }
     const { lead, core, tail } = splitCore(n);
     key = core && textIndex.get(norm(core));
-    if (!key) return null;
+    if (!key) {
+      const whole = matchPattern(n);
+      if (whole !== null) return text.replace(n, whole);
+      const part = core && matchPattern(norm(core));
+      return part !== null && part !== undefined && core ? text.replace(n, lead + part + tail) : null;
+    }
     const out = current.strings[key] ?? english?.strings[key];
     if (!out) return null;
-    return text.replace(n, lead + out + tail);
+    // matched on the core: put the core of the translation between the source's own lead and
+    // tail, so "⚙ Setup…" -> "⚙ Atur…" (not "⚙ Atur……") and the icons are not doubled
+    const o = splitCore(norm(out));
+    return text.replace(n, lead + (lead.trim() ? o.core : o.lead + o.core) + tail);
   }
 
   /* ---------- DOM ---------- */
@@ -136,15 +176,29 @@
     "[data-i18n-skip]", ".code-workspace", ".xterm", ".terminal-lines", ".term-line", ".terminal-body",
     ".ext-readme", ".md-body", ".markdown-body", ".chat-message", ".agent-msg", ".hermes-msg",
     ".tree-row .tree-label", ".file-name", ".breadcrumbs", "textarea", "pre", "code", "script", "style",
-    ".mbb-debug-summary", ".search-result-line", ".diff-view", ".git-diff"
+    ".mbb-debug-summary", ".search-result-line", ".diff-view", ".git-diff",
+    // data, not UI text: names of projects/files, terminal tabs, version, keyboard keys, mascot names
+    ".recent-name", ".recent-proj", ".term-tab", ".status-version", ".mbb-xkeys-key", ".polaroid-label",
+    ".ext-name", ".ext-publisher", ".scm-path", ".launcher-recent-name", ".ag-session-title", ".ag-tool-name",
+    ".ag-attach-chip", ".theme-card-name", "kbd", ".menu-shortcut", ".shortcut"
   ].join(",");
   const ATTRS = ["title", "placeholder", "aria-label", "alt"];
   const nodeState = new WeakMap(); // node -> { source, shown } ; attrs: el -> { attr: {source, shown} }
   const attrState = new WeakMap();
   let applying = false;
 
-  const skipped = (el) => !el || (el.closest && el.closest(SKIP));
-  const looksLikeUiText = (s) => /\p{L}{2}/u.test(s) && s.length <= 120 && !/[\\/]\w|\.\w{1,4}$|^[\w.-]+@|^\$|^--?\w|[{}<>=;]/.test(s);
+  // [data-i18n-allow] opts a node back in inside a skipped area (IDE notices in the agent chat)
+  const skipped = (el) => {
+    if (!el || !el.closest) return true;
+    const s = el.closest(SKIP);
+    if (!s) return false;
+    const a = el.closest("[data-i18n-allow]");
+    return !(a && s.contains(a));
+  };
+  // shortcuts (Ctrl+S), versions (v0.0.4_alpha), single keys (ESC, PGUP) and bare names are not UI text
+  const NOT_UI = /^(?:(?:Ctrl|Shift|Alt|Cmd|Meta|⌘|⇧)\s*[+-]|v?\d+(?:\.\d+)+|[A-Z]{1,5}\d{0,2}$|[\p{So}\p{Sk}\s]*[\w.-]+$)/u;
+  const looksLikeUiText = (s) => /\p{L}{2}/u.test(s) && s.length <= 300 && !/[\\/]\w|\.\w{1,4}$|^[\w.-]+@|^\$|^--?\w|[{}<>=;]/.test(s)
+    && !(NOT_UI.test(s) && !/^[\p{So}\p{Sk}\s]*\p{Ll}{3,}$/u.test(s));
 
   function noteMissing(text, where) {
     if (!current || current.id === "en") return; // English UI: the source text is English already
@@ -176,8 +230,12 @@
     if (now !== out) node.nodeValue = out;
   }
 
+  // a form field's own content is user data (skipped), but its placeholder/title is UI text:
+  // for fields, the attributes follow the parent's skip state
+  const FIELD = "textarea,input,select";
+  const attrSkipped = (el) => (el.matches && el.matches(FIELD) ? skipped(el.parentElement) : skipped(el));
   function localizeAttrs(el) {
-    if (skipped(el)) return;
+    if (attrSkipped(el)) return;
     let st = attrState.get(el);
     for (const a of ATTRS) {
       if (!el.hasAttribute(a)) continue;
@@ -195,10 +253,15 @@
   function localizeTree(root, force) {
     if (!root) return;
     if (root.nodeType === 3) { localizeTextNode(root, force); return; }
-    if (root.nodeType !== 1 || skipped(root)) return;
+    if (root.nodeType !== 1) return;
+    if (skipped(root)) { if (root.matches && root.matches(FIELD)) localizeAttrs(root); return; }
     localizeAttrs(root);
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-      acceptNode: (n) => (n.nodeType === 1 && skipped(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
+      acceptNode: (n) => {
+        if (n.nodeType !== 1 || !skipped(n)) return NodeFilter.FILTER_ACCEPT;
+        if (n.matches(FIELD)) localizeAttrs(n); // its placeholder/title, not its content
+        return NodeFilter.FILTER_REJECT;
+      }
     });
     let n = walker.nextNode();
     while (n) {
@@ -232,7 +295,7 @@
 
   /* ---------- choice ---------- */
   function readChoice() {
-    try { return window.localStorage.getItem(STORE) || "auto"; } catch { return "auto"; }
+    try { return window.localStorage.getItem(STORE) || DEFAULT_CHOICE; } catch { return DEFAULT_CHOICE; }
   }
 
   function apply(want) {

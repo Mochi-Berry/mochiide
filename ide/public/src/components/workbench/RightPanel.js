@@ -2,6 +2,11 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
   const { defineComponent, ref, computed, watch, nextTick, onMounted, onBeforeUnmount } = window.Vue;
   const { apiClient } = require("services/apiClient");
   const hermesjs = require("services/hermesjs");
+  /* text the IDE writes into the chat (not model output) in the UI language; fallback English */
+  const i18nT = (key, params, fallback) => {
+    const I = window.__MBB_I18N;
+    return I ? I.t(key, params, fallback) : String(fallback).replace(/\{(\w+)\}/g, (m, k) => (params && params[k] !== undefined ? params[k] : m));
+  };
 
   const hp = require("services/hermesProviders");
   const AgentModelMenu = require("components/workbench/AgentModelMenu");
@@ -77,6 +82,32 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
     return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   }
 
+  /* Chat bubbles are skipped by the DOM translator (they are the model's voice), so fixed chat
+     lines are localized when created, and the system prompt pins the reply language. */
+  function trText(text) {
+    try {
+      const i18n = window.__MBB_I18N;
+      const out = i18n && typeof i18n.translateText === "function" ? i18n.translateText(text) : null;
+      return out || text;
+    } catch {
+      return text;
+    }
+  }
+
+  function languageRule() {
+    let lang = null;
+    try {
+      lang = window.__MBB_I18N ? window.__MBB_I18N.current() : null;
+    } catch {
+      lang = null;
+    }
+    if (!lang || !lang.id || lang.id === "en") {
+      return "## Language\nReply in the same language the user writes in. Keep code, commands, file paths and identifiers unchanged.";
+    }
+    const name = lang.nativeName || lang.name || lang.id;
+    return `## Language\nAlways reply in ${name}${lang.name && lang.name !== name ? ` (${lang.name})` : ""}, even if the user writes in another language. Keep code, commands, file paths and identifiers unchanged.`;
+  }
+
   function createSession(title) {
     return {
       id: makeId("chat"),
@@ -86,7 +117,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         {
           id: makeId("msg"),
           role: "assistant",
-          text: "Mochi Agent ready. Type a shell command (e.g. `dir`, `git status`, `mbjs --version`) or open Side Chat on the right for a quick talk.",
+          text: trText("Mochi Agent ready. Type a shell command (e.g. `dir`, `git status`, `mbjs --version`) or open Side Chat on the right for a quick talk."),
           ts: Date.now()
         }
       ],
@@ -156,7 +187,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
       const hermesSettings = ref(hp.loadSettings());
       const hermesSetupOpen = ref(false);
       const hermesAgents = new Map(); // `${sessionId}:${pane}` -> { agent, sig }
-      const hermesAborts = { main: null, side: null };
+      const hermesAborts = new Map(); // `${sessionId}:${pane}` -> AbortController (a run per pane/session)
       const diaryOpen = ref(false);
       const diaryEntries = diary.entries;
       const diaryPath = diary.filePath;
@@ -503,8 +534,10 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         persistSessions();
       }
 
-      function stopHermes(pane = "main") {
-        if (hermesAborts[pane]) hermesAborts[pane].abort();
+      function stopHermes(pane = "main", session = null) {
+        const target = session || activeSession.value;
+        const ctl = target ? hermesAborts.get(`${target.id}:${pane}`) : null;
+        if (ctl) ctl.abort();
       }
 
       /* ---- diary (shared notebook, editable) ---- */
@@ -598,7 +631,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         const base = hermesSettings.value.systemPrompt || hp.DEFAULT_SYSTEM_PROMPT;
         const other = pane === "main" ? session.sideMessages : session.messages;
         const otherName = pane === "main" ? "Side Chat" : "Main Chat";
-        const parts = [base, `You are in the ${pane === "main" ? "Main Chat" : "Side Chat"} pane. The two panes are connected: you can refer to what was said in the other one.`];
+        const parts = [base, languageRule(), `You are in the ${pane === "main" ? "Main Chat" : "Side Chat"} pane. The two panes are connected: you can refer to what was said in the other one.`];
         const t = transcriptOf(other);
         if (t) parts.push(`## Recent ${otherName} messages\n${t}`);
         const d = diary.digest();
@@ -616,8 +649,14 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
       const RESUME_WINDOW_MS = 15 * 60 * 1000;
       // A reload aborts the in-flight fetch; its catch handler must not mark the turn finished.
       let pageUnloading = false;
-      window.addEventListener("pagehide", () => { pageUnloading = true; });
-      window.addEventListener("beforeunload", () => { pageUnloading = true; });
+      const onPageHide = () => { pageUnloading = true; };
+      const onBeforeUnload = () => { pageUnloading = true; };
+      // Keep the transcript up to date when the tab is hidden (the agent keeps running in the
+      // background), so reopening the app shows the messages streamed while it was hidden.
+      const onVisibilityChange = () => { if (document.visibilityState === "hidden") persistSessions(); };
+      window.addEventListener("pagehide", onPageHide);
+      window.addEventListener("beforeunload", onBeforeUnload);
+      window.addEventListener("visibilitychange", onVisibilityChange);
 
       function readRuns() {
         try {
@@ -653,7 +692,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         const scroll = () => scrollMessages(pane === "main" ? messagesRef : sideMessagesRef);
         if (!provider || !choice.model || !ep.baseUrl) {
           hermesSetupOpen.value = !hermesProviders.value.length;
-          list.push({ id: makeId("msg"), role: "assistant", text: "Pick a Hermes model from the ▴ menu, or add a provider in ⚙ Setup providers & gateway.", isError: true, ts: Date.now() });
+          list.push({ id: makeId("msg"), role: "assistant", text: "Pick a Hermes model from the ▴ menu, or add a provider in ⚙ Setup providers & gateway.", isError: true, ui: true, ts: Date.now() });
           return;
         }
         const key = `${session.id}:${pane}`;
@@ -708,7 +747,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         };
         const toolCards = new Map();
         const ctl = new AbortController();
-        hermesAborts[pane] = ctl;
+        hermesAborts.set(key, ctl);
         try {
           const runOpts = {
             signal: ctl.signal,
@@ -780,7 +819,9 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             ? await entry.agent.continueConversation(runOpts)
             : await entry.agent.runConversation(text, runOpts);
           writeRun(key, entry.agent.messages, false);
-          if (tw) await tw.drain();
+          // Synchronous flush: a hidden tab never fires requestAnimationFrame, so awaiting
+          // the typewriter's rAF drain would stall the run forever in the background.
+          if (tw) tw.flushNow();
           if (twThink) twThink.flushNow();
           // The last streamed bubble shows the canonical final answer (think-stripped by hermesjs).
           const final = result.finalResponse || "";
@@ -794,12 +835,16 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
           if (pageUnloading) return; // keep the checkpoint in flight: resumed after the reload
           const aborted = ctl.signal.aborted;
           writeRun(key, entry.agent.messages, false);
+          if (tw) tw.flushNow();
+          if (twThink) twThink.flushNow();
           dropEmptyBubbles();
-          list.push({ id: makeId("msg"), role: "assistant", text: aborted ? "Stopped." : "Hermes error: " + (err && err.message ? err.message : String(err)), isError: !aborted, ts: Date.now() });
+          list.push({ id: makeId("msg"), role: "assistant", text: aborted ? trText("Stopped.") : trText("Hermes error:") + " " + (err && err.message ? err.message : String(err)), isError: !aborted, ts: Date.now() });
         } finally {
           closeBubble();
           for (const b of bubbles) b.streaming = false;
-          if (hermesAborts[pane] === ctl) hermesAborts[pane] = null;
+          if (tw) tw.flushNow();
+          if (twThink) twThink.flushNow();
+          if (hermesAborts.get(key) === ctl) hermesAborts.delete(key);
           session.updatedAt = Date.now();
           persistSessions();
           scroll();
@@ -922,6 +967,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             id: makeId("msg"),
             role: "assistant",
             text: "Conversation cleared.",
+            ui: true,
             ts: Date.now()
           });
           persistSessions();
@@ -934,8 +980,9 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             id: makeId("msg"),
             role: "assistant",
             text: scmItems.value.length
-              ? `Changed files (${scmItems.value.length}):\n` + scmItems.value.map((f) => `- ${f.status || "M"} ${f.path}`).join("\n")
+              ? i18nT("agent.scm_changed", { count: scmItems.value.length }, `Changed files (${scmItems.value.length}):`) + "\n" + scmItems.value.map((f) => `- ${f.status || "M"} ${f.path}`).join("\n")
               : "Working tree clean — no pending SCM changes.",
+            ui: !scmItems.value.length,
             ts: Date.now()
           });
           persistSessions();
@@ -947,6 +994,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             id: makeId("msg"),
             role: "assistant",
             text: "Quick commands:\n- `/scm` — check Git working tree\n- `/clear` — clear messages\n- Any command (e.g. `git status`, `dir`, `mbjs --version`) executes on host.",
+            ui: true,
             ts: Date.now()
           });
           persistSessions();
@@ -958,6 +1006,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             id: makeId("msg"),
             role: "assistant",
             text: `Tip for "${cmd}": switch mode to Host Exec or run a shell command like \`git status\`, \`dir\`, or \`/scm\`.`,
+            ui: true,
             ts: Date.now()
           });
           persistSessions();
@@ -967,11 +1016,13 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         try {
           // Shell commands go to cmd.exe; "mbjs ..." keeps the MochiBerry CLI path.
           const res = await apiClient.execTerminalCommand({ command: cmd, shellMode: /^mbjs(\.exe)?\b/i.test(cmd) ? "mbjs" : "cmd" });
-          const out = (res && (res.output || res.stdout || res.stderr || res.error)) || "(no output)";
+          const raw = res && (res.output || res.stdout || res.stderr || res.error);
+          const out = raw || "(no output)";
           targetMessages.push({
             id: makeId("msg"),
             role: "assistant",
             text: String(out).trim() || "(done)",
+            ui: !raw || !String(raw).trim(),
             command: cmd,
             ts: Date.now()
           });
@@ -981,6 +1032,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             role: "assistant",
             text: `Error: ${err && err.message ? err.message : String(err)}`,
             isError: true,
+            ui: true,
             ts: Date.now()
           });
         }
@@ -1210,7 +1262,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
               m.text = "interrupted by page reload, re-run below";
             }
           }
-          list.push({ id: makeId("msg"), role: "assistant", text: "↻ Continuing after page reload…", notice: true, ts: Date.now() });
+          list.push({ id: makeId("msg"), role: "assistant", text: "↻ Continuing after page reload…", notice: true, ui: true, ts: Date.now() });
           const flag = pane === "main" ? isSending : isSideSending;
           flag.value = true;
           runHermes(null, session, pane, { resume: true }).finally(() => {
@@ -1222,6 +1274,12 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
 
       onBeforeUnmount(() => {
         document.removeEventListener("pointerdown", handleDocPointerDown);
+        window.removeEventListener("pagehide", onPageHide);
+        window.removeEventListener("beforeunload", onBeforeUnload);
+        window.removeEventListener("visibilitychange", onVisibilityChange);
+        // The run keeps going in the background (the panel is hidden, not destroyed): flush the
+        // transcript so a reopen shows everything up to this point.
+        persistSessions();
       });
 
       watch(
@@ -1486,7 +1544,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                   </div>
                   <template v-else>
                     <div v-if="m.command" class="ag-msg-cmd">$ {{ m.command }}</div>
-                    <pre v-if="m.text || !m.thinking" class="ag-msg-text" :class="{ 'ag-caret': m.streaming }">{{ m.text }}</pre>
+                    <pre v-if="m.text || !m.thinking" class="ag-msg-text" :class="{ 'ag-caret': m.streaming }" :data-i18n-allow="m.ui || m.notice ? '' : null">{{ m.text }}</pre>
                     <div v-if="m.attachments && m.attachments.length" class="ag-msg-attachments">
                       <span v-for="att in m.attachments" :key="att.path" class="ag-attach-chip" :title="att.path">
                         {{ att.isMedia ? '🖼' : '📎' }} {{ att.name }}
@@ -1707,7 +1765,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                     </ul>
                     <pre v-else class="ag-msg-text">{{ sm.text }}</pre>
                   </div>
-                  <pre v-else-if="sm.text || !sm.thinking" class="ag-msg-text" :class="{ 'ag-caret': sm.streaming }">{{ sm.text }}</pre>
+                  <pre v-else-if="sm.text || !sm.thinking" class="ag-msg-text" :class="{ 'ag-caret': sm.streaming }" :data-i18n-allow="sm.ui || sm.notice ? '' : null">{{ sm.text }}</pre>
                 </div>
                 <div v-if="isSideSending && !(activeSession && activeSession.sideMessages && activeSession.sideMessages.some((x) => x.streaming))" class="ag-msg assistant thinking">
                   <span class="ag-thinking-dots">{{ sideChoice.mode === 'hermes' ? 'Hermes is thinking…' : 'Checking...' }}</span>

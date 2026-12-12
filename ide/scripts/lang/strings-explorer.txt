@@ -1,0 +1,50 @@
+# key || English || Indonesian    ("-" key = derived from the English text)
+# Explorer › OUTLINE and TIMELINE panes, inline rename (F2), Explorer clipboard / undo, context menu additions.
+- || OUTLINE || KERANGKA
+- || TIMELINE || LINI MASA
+- || Outline || Kerangka
+- || Timeline || Lini Masa
+- || More Actions... || Tindakan Lainnya...
+- || Follow Cursor || Ikuti Kursor
+- || Filter on Type || Filter saat Mengetik
+- || Sort By: Position || Urutkan: Posisi
+- || Sort By: Name || Urutkan: Nama
+- || Sort By: Category || Urutkan: Kategori
+- || There are no editors open that can provide outline information. || Tidak ada editor terbuka yang dapat menyediakan informasi kerangka.
+- || The active editor cannot provide outline information. || Editor aktif tidak dapat menyediakan informasi kerangka.
+- || No symbols found in document '{name}' || Tidak ada simbol di dokumen '{name}'
+- || Filter Timeline || Filter Lini Masa
+- || Git History || Riwayat Git
+- || Local History || Riwayat Lokal
+- || The active editor cannot provide timeline information. || Editor aktif tidak dapat menyediakan informasi lini masa.
+- || No timeline information was provided. || Tidak ada informasi lini masa.
+- || Loading timeline… || Memuat lini masa…
+- || File Saved || File Disimpan
+- || Restore Contents || Pulihkan Isi
+- || Copy Commit ID || Salin ID Commit
+- || Contents restored from Local History. || Isi dipulihkan dari Riwayat Lokal.
+- || {n} min || {n} mnt
+- || {n} mins || {n} mnt
+- || {n} hr || {n} jam
+- || {n} hrs || {n} jam
+- || {n} day || {n} hari
+- || {n} days || {n} hari
+- || {n} wk || {n} mgg
+- || {n} wks || {n} mgg
+- || {n} mo || {n} bln
+- || {n} mos || {n} bln
+- || {n} yr || {n} thn
+- || {n} yrs || {n} thn
+- || Files Explorer || Penjelajah File
+- || Rename || Ganti Nama
+- || Open to the Side || Buka di Samping
+- || A file or folder name must be provided. || Nama file atau folder harus diisi.
+- || A file or folder {name} already exists at this location. Please choose a different name. || File atau folder {name} sudah ada di lokasi ini. Silakan pilih nama lain.
+- || Rename failed 😿 || Gagal mengganti nama 😿
+- || Paste failed 😿 || Gagal menempel 😿
+- || Save first! || Simpan dulu!
+- || Pasted! || Ditempel!
+- || Cut! || Dipotong!
+- || Copied! || Disalin!
+- || {count} items || {count} item
+- || Pasted {count} item(s) into {target}. || {count} item ditempel ke {target}.

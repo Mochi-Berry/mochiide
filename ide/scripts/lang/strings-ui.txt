@@ -1,0 +1,146 @@
+# key || English || Indonesian    ("-" key = derived from the English text)
+# Text with {placeholders} also matches dynamic text: "{count} items" translates "11 items".
+
+# Launcher / welcome
+- || PROJECT LAUNCHER || PELUNCUR PROYEK
+- || You are on the Main Launcher. Create, load, or clone a project on the left or start a file below. || Kamu ada di Peluncur Utama. Buat, muat, atau clone proyek di kiri, atau mulai file di bawah.
+- || {count} items || {count} item
+- || project || proyek
+
+# Status bar / title bar / live sync
+- || {name} ready || {name} siap
+- || Ln {line}, Col {col} || Baris {line}, Kol {col}
+- || Save (Ctrl+S) — {count} unsaved file(s) || Simpan (Ctrl+S) — {count} file belum disimpan
+- || Save As… — pick a location in Files (DocumentsUI) || Simpan Sebagai… — pilih lokasi di Files (DocumentsUI)
+- || {count} unsaved file(s) — disk changes on hold || {count} file belum disimpan — perubahan disk ditahan
+- || Updated from disk || Diperbarui dari disk
+- || Save failed 😿 || Gagal simpan 😿
+- || Could not open 😿 || Gagal membuka 😿
+
+# Mochi Agent / Hermes
+- || {count} msg || {count} pesan
+- || now || baru saja
+- || Working on host... || Mengerjakan di host...
+- || Checking... || Memeriksa...
+- || Hermes is thinking… || Hermes sedang berpikir…
+- || Thinking || Berpikir
+- || running… || berjalan…
+- || done || selesai
+- || On || Aktif
+- || Off || Mati
+- || Attach file from workspace || Lampirkan file dari workspace
+- || Attach URL… || Lampirkan URL…
+- || Setup providers & gateway… || Atur provider & gateway…
+- || Pick a Hermes model from the ▴ menu, or add a provider in ⚙ Setup providers & gateway. || Pilih model Hermes dari menu ▴, atau tambah provider di ⚙ Atur provider & gateway.
+- || Conversation cleared. || Percakapan dihapus.
+agent.scm_changed || Changed files ({count}): || File berubah ({count}):
+- || Quick commands:\n- `/scm` — check Git working tree\n- `/clear` — clear messages\n- Any command (e.g. `git status`, `dir`, `mbjs --version`) executes on host. || Perintah cepat:\n- `/scm` — cek working tree Git\n- `/clear` — hapus pesan\n- Perintah apa pun (mis. `git status`, `dir`, `mbjs --version`) dijalankan di host.
+- || Tip for "{cmd}": switch mode to Host Exec or run a shell command like `git status`, `dir`, or `/scm`. || Tips untuk "{cmd}": ganti mode ke Host Exec atau jalankan perintah shell seperti `git status`, `dir`, atau `/scm`.
+- || (no output) || (tidak ada output)
+- || (done) || (selesai)
+- || Error: {message} || Galat: {message}
+- || ↻ Continuing after page reload… || ↻ Melanjutkan setelah halaman dimuat ulang…
+
+# Settings: theme groups and options
+- || Moon Mochi (Dark) || Moon Mochi (Gelap)
+- || 100% VS Code Flat Panels || Panel Datar 100% VS Code
+- || Auto (phone & tablet) || Otomatis (HP & tablet)
+- || Always shown || Selalu tampil
+- || Verbose (every movement) || Verbose (semua gerakan)
+- || No Template (Empty) || Tanpa Template (Kosongan)
+
+# Settings: backup & restore
+- || Settings Backup & Restore — file or URL (hybrid) || Backup & Restore Setelan — file atau URL (hibrida)
+- || One bundle with theme, panels, layout, language, features, agents & workspace state. Save it to a file or share it by URL. A bundle from another version is still restored as far as possible (unknown keys are skipped, invalid values fall back to defaults). || Satu bundle berisi tema, panel, layout, bahasa, fitur, agen & status workspace. Simpan ke file atau bagikan lewat URL. Bundle dari versi lain tetap dipulihkan sebisanya (kunci tak dikenal dilewati, nilai tak valid kembali ke default).
+- || Export to File || Ekspor ke File
+- || Restore from File || Pulihkan dari File
+- || Local Snapshot || Snapshot Lokal
+- || Include agent API keys (secret) || Sertakan kunci API agen (rahasia)
+- || Restore from URL || Pulihkan dari URL
+- || Version status: || Status versi:
+- || workspace merged || workspace digabung
+- || Fell back to defaults: || Kembali ke default:
+- || Skipped (keys of another version): || Dilewati (kunci versi lain):
+- || Categories: || Kategori:
+- || From IDE || Dari IDE
+- || Local snapshots || Snapshot lokal
+- || Backup ready — {count} settings · theme included || Backup siap — {count} setelan · tema disertakan
+- || Backup ready — {count} settings · no theme || Backup siap — {count} setelan · tanpa tema
+- || Could not create the backup || Gagal membuat backup
+- || Restore failed: {message} || Gagal memulihkan: {message}
+- || Enter the bundle URL first || Masukkan URL bundle dulu
+- || Restore from URL failed: {message} || Gagal memulihkan dari URL: {message}
+- || Restore failed || Gagal memulihkan
+- || Restore done — {parts} || Pulihkan selesai — {parts}
+- || Local snapshot created || Snapshot lokal dibuat
+- || The snapshot cannot be read || Snapshot tidak bisa dibaca
+- || bundle version is NEWER || versi bundle LEBIH BARU
+- || older bundle version (migrated) || versi bundle lebih lama (dimigrasi)
+- || unknown version || versi tidak dikenal
+- || version matches || versi cocok
+
+# Settings: debug and MCP
+- || Reload the IDE for the new level to apply. || Muat ulang IDE agar level baru berlaku.
+- || Marker name, e.g. 'drag select editor' || Nama penanda, mis. 'drag select editor'
+- || Mark logs || Tandai log
+- || GAP summary || Ringkasan GAP
+- || Missing features || Fitur kurang
+- || Report || Laporan
+- || API: {total} calls · {failed} failed · {errors} errors · {slow} slow || API: {total} panggilan · {failed} gagal · {errors} error · {slow} lambat
+- || · {count} still running || · {count} masih berjalan
+- || · uptime {secs}s · journal restored: {count} lines || · uptime {secs}s · journal dipulihkan: {count} baris
+- || Missing tools: || Tool hilang:
+- || No GAP recorded since the server started. || Belum ada GAP tercatat sejak server menyala.
+- || Recent failures: || Gagal terakhir:
+- || Cannot run (missing tools): || Tidak bisa jalan (tool kurang):
+- || needs {list} || butuh {list}
+- || Failing when used: || Gagal saat dipakai:
+- || No feature is blocked or failing. || Tidak ada fitur yang terblokir atau gagal.
+- || grep, e.g. GAP|FAIL|ERROR || grep, mis. GAP|FAIL|ERROR
+- || Fetch log || Ambil log
+- || {file} — {count} lines || {file} — {count} baris
+- || ✓ Marker written to boot.log, ide.log, parameter.log || ✓ Penanda ditulis di boot.log, ide.log, parameter.log
+- || Could not write the marker || Gagal menulis penanda
+- || Failed: {message} || Gagal: {message}
+- || MCP — agents (Claude Code, etc.) control this IDE || MCP — agen (Claude Code, dll.) mengendalikan IDE ini
+- || Show MCP connection || Tampilkan koneksi MCP
+- || · UI bridge: connected || · UI bridge: terhubung
+- || · UI bridge: not connected || · UI bridge: belum terhubung
+- || Hide || Sembunyikan
+- || Show || Lihat
+- || Copied || Tersalin
+- || Copy Claude Code command || Salin perintah Claude Code
+- || Copy JSON (.mcp.json) || Salin JSON (.mcp.json)
+- || Android from a PC: run || Android dari PC: jalankan
+- || first. The token is full access (shell, files): do not share it. || dulu. Token adalah kunci akses penuh (shell, file): jangan dibagikan.
+
+# Remote sidebar
+- || Enter a GitHub / Git remote URL (e.g. https://github.com/user/repo.git or user/repo). || Masukkan URL GitHub / Git remote (mis. https://github.com/user/repo.git atau user/repo).
+- || Pulled from the Git remote. || Berhasil menarik dari Git remote.
+- || Enter the repo URL to clone. || Masukkan URL repo untuk di-clone.
+- || Clone done. || Clone selesai.
+- || Git {action} done. || Git {action} selesai.
+- || Removing the remote failed. || Gagal menghapus remote.
+- || Could not open the repo. || Gagal membuka repo.
+- || empty / uninitialized || kosong / belum diinisialisasi
+- || Pull a repo from GitHub/Remote straight into the active project || Tarik repo dari GitHub/Remote langsung ke proyek aktif
+- || Git is empty — no remote added yet. || Git kosong — belum ada remote terpasang.
+
+# Relative time, terminal and composer attributes
+- || {count}m ago || {count} mnt lalu
+- || {count}h ago || {count} jam lalu
+- || {count}d ago || {count} hari lalu
+- || Just now || Baru saja
+- || recently || baru-baru ini
+- || Auto Save on — files are saved as you type || Auto Save aktif — file disimpan otomatis saat mengetik
+- || Auto Save off — save with 💾 / Ctrl+S || Auto Save mati — simpan dengan 💾 / Ctrl+S
+- || Search files and commands || Cari file dan perintah
+- || New Terminal ({shell}) || Terminal Baru ({shell})
+- || Close terminal tab || Tutup tab terminal
+- || Maximize terminal panel || Maksimalkan panel terminal
+- || Restore terminal size || Kembalikan ukuran terminal
+- || Toggle Integrated Terminal (Ctrl+`) || Buka/Tutup Terminal Terintegrasi (Ctrl+`)
+- || Ask anything, @ to mention, + to attach, / for commands... || Tanya apa saja, @ untuk menyebut, + untuk melampirkan, / untuk perintah...
+- || Hermes — providers & gateway || Hermes — penyedia & gateway
+- || WELCOME TO MBBIDE — MOCHIBERRY BUNDLE IDE || SELAMAT DATANG DI MBBIDE — MOCHIBERRY BUNDLE IDE
+- || RECENT (FILES · FOLDERS · PROJECTS) || TERBARU (FILE · FOLDER · PROYEK)

@@ -367,6 +367,7 @@
       "glitter",
       "grid"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#330033",
       "--ink-soft": "#745274",

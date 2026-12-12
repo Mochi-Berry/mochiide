@@ -61,3 +61,11 @@ local.properties
 
 # user workspace projects (local data, not source)
 /projects/
+
+# local build output / runtime data (not source)
+/windows-x86_64/mochiide-windows-x86_64/
+/windows-x86_64/mochiide-windows-x86_64.zip
+/ide/mochi_modules/mochichromium/webview/bin/
+/ide/mochi_modules/mochichromium/webview/sdk/
+/photo*.jpeg
+/photo*.jpg

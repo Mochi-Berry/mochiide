@@ -366,6 +366,7 @@
       "grid",
       "neon"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#ecf2ff",
       "--ink-soft": "#a9a9be",

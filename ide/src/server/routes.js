@@ -4,6 +4,7 @@ import { exec } from "../../vendor/sevm/node_modules/mochinode/index.js";
 import { ensureGitSafeDirectory } from "./gitSafe.js";
 import { logIde, logBootClient, debugSummary, readLogTail, markLogs, LOG_FILES, gapJournal, featureReport, searchLogs, debugReport, noteClientUsage, noteFeature, RUN_ID } from "./debugLog.js";
 import { getEngineStatus, resolveMbjsPath, runMochiCode, runTerminalCommand } from "./mochiberryService.js";
+import { devtoolsStatus, devtoolsTargets, devtoolsCommand, devtoolsNetwork, devtoolsProfileStart, devtoolsProfileStop, devtoolsHeapSnapshot, devtoolsDisconnect } from "./devtoolsService.js";
 import {
   getPtyStatus,
   pollMbjsSession,
@@ -29,6 +30,9 @@ import {
   loadProject,
   recordRecent,
   renameFile,
+  movePath,
+  copyPath,
+  renamePath,
   updateFile
 } from "./workspaceService.js";
 import {
@@ -52,6 +56,17 @@ import {
 } from "./extensionService.js";
 import { DEFAULT_TEMPLATE_DIR, HVM_DEV_PORT, getRspackStatus, runRspackBuild, runRspackServe } from "./rspackService.js";
 import { OWNER_CONTEXT } from "./sessionContext.js";
+import {
+  applyImportBundle,
+  buildExportBundle,
+  BUNDLE_FILENAME,
+  deleteSnapshot,
+  fetchBundleFromUrl,
+  listSnapshots,
+  preferenceMeta,
+  readSnapshot,
+  saveSnapshot
+} from "./preferencesService.js";
 import { firewallHint, urlsForPort } from "./hotspot/netinfo.js";
 import { LOGO_FILES } from "./logoAssets.js";
 import { IDE_ROOT, WORKSPACE_ROOT } from "./paths.js";
@@ -417,6 +432,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     getWorkspace,
     getDiskWorkspaceRoot,
     updateFile,
+  workspaceFingerprint,
     createFile,
     createFolder,
     dropFilesToStorage,
@@ -668,7 +684,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   app.get("/healthz", (_req, res) => {
     res.json({
       ok: true,
-      stack: "HVM (Hono + VueJS + MochiBerry)",
+      stack: "HRVM (HonoJS + Rspack + VueJS + MochiBerry)",
       runtime: "mbjs"
     });
   });
@@ -819,6 +835,13 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     res.json(getWorkspace());
   });
 
+  /* Cheap tree fingerprint for live-reload polling (see workspaceFingerprint in the service).
+   * The client polls this every ~2.5s; a changed hash means files were added/removed/resized
+   * on disk (another hotspot device, git checkout, an external editor) and the Explorer reloads. */
+  app.get("/api/workspace/fingerprint", (_req, res) => {
+    res.json(workspaceFingerprint());
+  });
+
   app.put("/api/workspace/files", (req, res) => {
     const body = readJsonBody(req);
     if (!body.key || typeof body.content !== "string") {
@@ -870,6 +893,25 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
       return;
     }
     res.json(renamed);
+  });
+
+  app.put("/api/workspace/paths/move", (req, res) => {
+    const body = readJsonBody(req);
+    const result = movePath(body.from, body.toFolder);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  /* Explorer copy/paste (binary-safe, folders recursive) and inline rename (F2) */
+  app.put("/api/workspace/paths/copy", (req, res) => {
+    const body = readJsonBody(req);
+    const result = copyPath(body.from, body.toFolder);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.put("/api/workspace/paths/rename", (req, res) => {
+    const body = readJsonBody(req);
+    const result = renamePath(body.from, body.newName);
+    res.status(result.ok ? 200 : 400).json(result);
   });
 
   app.delete("/api/workspace/files/:key", (req, res) => {
@@ -1140,6 +1182,57 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
         }
       }
       res.json({ ok: true, diff });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  /* Timeline (VS Code Explorer › TIMELINE): the Git history of one file, following renames */
+  app.get("/api/scm/file-log", (req, res) => {
+    const limit = Math.min(Math.max(Number(req.query?.limit) || 50, 1), 200);
+    const filePath = String(req.query?.path || "").trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!filePath || filePath.includes("..")) {
+      res.status(400).json({ ok: false, commits: [], error: "path required" });
+      return;
+    }
+    const repoRoot = getActiveGitRoot();
+    try {
+      const out = exec(
+        `git -C ${gitQuote(repoRoot)} log --follow -n${limit} --pretty=format:%H%x01%h%x01%an%x01%at%x01%s -- ${gitQuote(filePath)}`,
+        { mergeStderr: true }
+      );
+      if (!out.ok) {
+        res.json({ ok: false, commits: [], error: String(out.stderr || out.stdout || "").trim() });
+        return;
+      }
+      const commits = String(out.stdout || "")
+        .split(/\r?\n/)
+        .filter((l) => l.includes("\u0001"))
+        .map((line) => {
+          const [hash, short, author, at, subject] = line.split("\u0001");
+          return { hash, short, author, at: Number(at) * 1000, subject };
+        });
+      res.json({ ok: true, commits });
+    } catch (err) {
+      res.status(500).json({ ok: false, commits: [], error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  /* Timeline › a commit: what that commit changed in the file */
+  app.get("/api/scm/commit-diff", (req, res) => {
+    const filePath = String(req.query?.path || "").trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    const hash = String(req.query?.hash || "").trim();
+    if (!/^[0-9a-f]{4,64}$/i.test(hash) || !filePath || filePath.includes("..")) {
+      res.status(400).json({ ok: false, error: "hash and path required" });
+      return;
+    }
+    const repoRoot = getActiveGitRoot();
+    try {
+      const out = exec(
+        `git -C ${gitQuote(repoRoot)} show --no-color --follow --format=commit%x20%H%nAuthor:%x20%an%nDate:%x20%ad%n%n%x20%x20%x20%x20%s%n ${hash} -- ${gitQuote(filePath)}`,
+        { mergeStderr: true }
+      );
+      res.json({ ok: Boolean(out.ok), diff: String(out.stdout || "").replace(/\r\n/g, "\n") });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
     }
@@ -2075,6 +2168,176 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   app.post("/api/debug/mark", (req, res) => {
     const body = readJsonBody(req);
     res.json({ ok: true, line: markLogs(body.label || "") });
+  });
+
+  /* ---- Chrome DevTools bridge (mochichromium) ----
+   * Exposes the engine-level inspections a pure in-page script cannot reach:
+   * Network waterfall (Network.* events), CPU profile (Profiler.*), and Heap
+   * snapshot (HeapProfiler.*). Attaches to a running Chromium/Edge/WebView2
+   * over the Chrome DevTools Protocol through the native C99 connector. Every
+   * route degrades to { ok:false, reason } when no browser is reachable, so the
+   * IDE keeps working. See mochi_modules/mochichromium + devtoolsService.js. */
+  app.get("/api/devtools/status", async (_req, res) => {
+    try { res.json(await devtoolsStatus()); }
+    catch (err) { res.json({ ok: false, error: String(err && err.message ? err.message : err) }); }
+  });
+
+  app.get("/api/devtools/targets", async (_req, res) => {
+    try { res.json(await devtoolsTargets()); }
+    catch (err) { res.json({ ok: false, error: String(err && err.message ? err.message : err) }); }
+  });
+
+  app.get("/api/devtools/network", async (req, res) => {
+    try {
+      const limit = Number(req.query?.limit || 120) || 120;
+      res.json(await devtoolsNetwork({ limit }));
+    } catch (err) { res.json({ ok: false, error: String(err && err.message ? err.message : err) }); }
+  });
+
+  app.post("/api/devtools/command", async (req, res) => {
+    try {
+      const body = readJsonBody(req);
+      const method = String(body.method || "");
+      if (!method) return res.status(400).json({ ok: false, error: "method is required" });
+      res.json(await devtoolsCommand(method, body.params));
+    } catch (err) { res.json({ ok: false, error: String(err && err.message ? err.message : err) }); }
+  });
+
+  app.post("/api/devtools/profile/start", async (_req, res) => {
+    try { res.json(await devtoolsProfileStart()); }
+    catch (err) { res.json({ ok: false, error: String(err && err.message ? err.message : err) }); }
+  });
+
+  app.post("/api/devtools/profile/stop", async (req, res) => {
+    try {
+      const body = readJsonBody(req);
+      res.json(await devtoolsProfileStop(body.token || ""));
+    } catch (err) { res.json({ ok: false, error: String(err && err.message ? err.message : err) }); }
+  });
+
+  app.post("/api/devtools/heap-snapshot", async (_req, res) => {
+    try { res.json(await devtoolsHeapSnapshot()); }
+    catch (err) { res.json({ ok: false, error: String(err && err.message ? err.message : err) }); }
+  });
+
+  app.post("/api/devtools/disconnect", async (_req, res) => {
+    try { res.json(devtoolsDisconnect()); }
+    catch (err) { res.json({ ok: false, error: String(err && err.message ? err.message : err) }); }
+  });
+
+  /* ---- Preferences backup / restore (hybrid: file + URL, version-gated with fallback) ----
+   * VS Code-style: one versioned bundle you can save to a file or share by URL, plus local
+   * timestamped snapshots. The browser collects/restores its own localStorage keys
+   * (services/preferencesBackup.js); the server owns workspace state + custom themes. */
+  app.get("/api/preferences/meta", (_req, res) => {
+    res.json({ ok: true, ...preferenceMeta, snapshots: listSnapshots().snapshots });
+  });
+
+  /* Build a bundle from the client's collected preferences (+ server workspace/themes). */
+  app.post("/api/preferences/export", (req, res) => {
+    const body = readJsonBody(req);
+    try {
+      const bundle = buildExportBundle({
+        client: body.preferences && typeof body.preferences === "object" ? body.preferences : {},
+        activeThemeId: String(body.activeThemeId || ""),
+        includeWorkspace: body.includeWorkspace !== false && isOwner,
+        includeTheme: body.includeTheme !== false && isOwner
+      });
+      let snapshot = null;
+      if (body.snapshot && isOwner) snapshot = saveSnapshot(bundle, String(body.snapshotLabel || "export"));
+      res.json({ ok: true, bundle, filename: BUNDLE_FILENAME, snapshot });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  /* Download the bundle as a file (the "file" half of the hybrid). */
+  app.post("/api/preferences/download", (req, res) => {
+    const body = readJsonBody(req);
+    try {
+      const bundle = buildExportBundle({
+        client: body.preferences && typeof body.preferences === "object" ? body.preferences : {},
+        activeThemeId: String(body.activeThemeId || ""),
+        includeWorkspace: body.includeWorkspace !== false && isOwner,
+        includeTheme: body.includeTheme !== false && isOwner
+      });
+      const text = JSON.stringify(bundle, null, 2);
+      res.set("Content-Type", "application/json; charset=utf-8");
+      res.set("Content-Disposition", `attachment; filename="${BUNDLE_FILENAME}"`);
+      res.end(text, "utf-8");
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  /* Restore from an uploaded bundle (paste or file read by the client). */
+  app.post("/api/preferences/import", (req, res) => {
+    const body = readJsonBody(req);
+    try {
+      const raw = body.bundle !== undefined ? body.bundle : body;
+      const result = applyImportBundle(raw, {
+        restoreWorkspace: body.restoreWorkspace !== false && isOwner,
+        restoreTheme: body.restoreTheme !== false && isOwner
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  /* Restore from a URL (the "internet" half of the hybrid). */
+  app.post("/api/preferences/import-url", (req, res) => {
+    const body = readJsonBody(req);
+    try {
+      const text = fetchBundleFromUrl(String(body.url || ""));
+      const result = applyImportBundle(text, {
+        restoreWorkspace: body.restoreWorkspace !== false && isOwner,
+        restoreTheme: body.restoreTheme !== false && isOwner
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  /* Local timestamped snapshots (kept last 20), restorable like VS Code local backups.
+   * Owner-only: snapshots live under the shared IDE_ROOT, guests must not touch them. */
+  app.get("/api/preferences/snapshots", (req, res) => {
+    if (!isOwner) return res.status(403).json({ ok: false, error: "Snapshots are available to the owner only." });
+    res.json(listSnapshots());
+  });
+
+  app.post("/api/preferences/snapshots", (req, res) => {
+    if (!isOwner) return res.status(403).json({ ok: false, error: "Snapshots are available to the owner only." });
+    const body = readJsonBody(req);
+    try {
+      const bundle = body.bundle !== undefined ? body.bundle : buildExportBundle({
+        client: body.preferences && typeof body.preferences === "object" ? body.preferences : {},
+        activeThemeId: String(body.activeThemeId || "")
+      });
+      res.json(saveSnapshot(bundle, String(body.label || "manual")));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  app.get("/api/preferences/snapshots/:name", (req, res) => {
+    if (!isOwner) return res.status(403).json({ ok: false, error: "Snapshots are available to the owner only." });
+    try {
+      const bundle = readSnapshot(decodeURIComponent(req.params.name));
+      res.json({ ok: true, bundle });
+    } catch (err) {
+      res.status(404).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  app.delete("/api/preferences/snapshots/:name", (req, res) => {
+    if (!isOwner) return res.status(403).json({ ok: false, error: "Snapshots are available to the owner only." });
+    try {
+      res.json(deleteSnapshot(decodeURIComponent(req.params.name)));
+    } catch (err) {
+      res.status(400).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
   });
 
   app.use("/api", (req, res) => {

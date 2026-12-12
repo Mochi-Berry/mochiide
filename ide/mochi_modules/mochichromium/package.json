@@ -1,0 +1,28 @@
+{
+  "name": "mochichromium_cdp",
+  "version": "0.1.0",
+  "description": "Chromium CDP connector for MochiBerry — a C99 shim + C++ ABI bridge that attaches to a running Chromium/Edge/WebView2 over the Chrome DevTools Protocol (CDP). Fills the MochiCode Inspector vs Chrome DevTools gap (DOM/CSS box-model, Network waterfall, CPU profiler, Heap snapshots, rendering) from native code.",
+  "main": "index.js",
+  "type": "module",
+  "mochi": {
+    "kind": "native-plugin",
+    "native": "mochichromium_cdp",
+    "abi": "mbjs_init_module",
+    "exports": ["connect", "send", "recv", "nextId", "close", "isOpen", "httpGet", "cxxAvailable", "cxxVersion", "wheelCanCoalesce", "wheelCoalesce", "wheelCoalesceResult", "wheelDefaultAction", "colorBlend", "colorContrast", "scrollGranularity"],
+    "core": ["src/mochichromium_base.c", "src/mochichromium_ws.c"],
+    "bindings": "src/mochichromium.c",
+    "cxxabi": ["src/mochichromium_cxxabi.cc"],
+    "role": "adapter+connector + embedder: C99 CDP shim + selective C++ bridge (attaches to a running browser) AND a standalone CEF WebView host (webview/, links libcef and renders in a native Win32 window)",
+    "webview": {
+      "engine": "cef",
+      "cefVersion": "94.4.11 (chromium-94.0.4606.81)",
+      "entry": "webview/src/webview_app.cc",
+      "build": "webview/build-webview.sh",
+      "output": "webview/bin/mochichromium_webview.exe",
+      "toolchain": "MinGW g++ (gendef/dlltool import lib from libcef.dll)",
+      "usage": "mochichromium_webview.exe [url]"
+    }
+  },
+  "keywords": ["mochiberry", "cdp", "chromium", "cef", "webview", "devtools", "inspector", "websocket"],
+  "license": "MIT"
+}

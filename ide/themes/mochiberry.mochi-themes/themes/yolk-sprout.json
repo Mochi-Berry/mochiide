@@ -367,6 +367,7 @@
       "polaroid",
       "spiral"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#4a5320",
       "--ink-soft": "#848963",

@@ -365,6 +365,7 @@
     "decor": [
       "bubbles"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#4b3122",
       "--ink-soft": "#857267",

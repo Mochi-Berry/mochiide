@@ -363,6 +363,7 @@
     "style": "flat",
     "mascot": "sid",
     "decor": [],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#ffffff",
       "--ink-soft": "#b1b1b1",

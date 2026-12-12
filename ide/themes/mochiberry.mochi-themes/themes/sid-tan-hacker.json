@@ -366,6 +366,7 @@
       "scanline",
       "grid"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#c6ffd9",
       "--ink-soft": "#88b397",

@@ -366,6 +366,7 @@
       "glitch",
       "neon"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#f2fff2",
       "--ink-soft": "#a9b2a9",

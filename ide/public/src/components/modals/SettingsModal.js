@@ -8,18 +8,36 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
   const extraKeys = require("services/mobileExtraKeys");
   const { flags: featureFlags, setFlag } = require("services/featureFlags");
   const ideTrace = require("services/ideTrace");
+  const { apiClient } = require("services/apiClient");
+  const prefBackup = require("services/preferencesBackup");
 
   const TRACE_LEVELS = [
-    { value: "off", label: "🚫 Mati" },
+    { value: "off", label: "🚫 Off" },
     { value: "normal", label: "📝 Normal" },
-    { value: "verbose", label: "🔬 Verbose (semua gerakan)" }
+    { value: "verbose", label: "🔬 Verbose (every movement)" }
   ];
-  const { defineComponent, ref, onBeforeUnmount } = window.Vue;
+  const { defineComponent, ref, computed, onBeforeUnmount } = window.Vue;
+
+  /* VS Code Settings editor: table of contents + search keywords per section */
+  const SETTINGS_TOC = [
+    { id: "theme", label: "Color Theme", keys: "color theme studio import export zip vsix json gallery" },
+    { id: "language", label: "Language", keys: "language locale display system auto translate" },
+    { id: "panel", label: "Workbench", keys: "workbench panel style layout vscode flat y2k scrapbook" },
+    { id: "font", label: "Editor", keys: "editor font size text zoom" },
+    { id: "mascot", label: "Mascot", keys: "mascot polaroid expression mood" },
+    { id: "keys", label: "Extra Keys", keys: "mobile extra keys esc fn ctrl alt shift arrows keyboard phone tablet" },
+    { id: "exthost", label: "Extensions", keys: "extension host developer activate restart" },
+    { id: "debug", label: "Debug", keys: "debug trace log gaps ide parameter boot report" },
+    { id: "mcp", label: "MCP", keys: "mcp agent claude code token bridge" },
+    { id: "backup", label: "Backup & Restore", keys: "settings backup restore export import url snapshot preferences" }
+  ];
+  /* option labels without their leading emoji, for native <select> options */
+  const plainLabel = (t) => String(t || "").replace(/^[^\p{L}\p{N}(]+/u, "").trim() || String(t || "");
 
   const EXTRA_KEYS_OPTIONS = [
-    { value: "auto", label: "📱 Auto (HP & tablet)" },
-    { value: "always", label: "⌨️ Selalu tampil" },
-    { value: "off", label: "🚫 Mati" }
+    { value: "auto", label: "📱 Auto (phone & tablet)" },
+    { value: "always", label: "⌨️ Always shown" },
+    { value: "off", label: "🚫 Off" }
   ];
 
   module.exports = defineComponent({
@@ -50,6 +68,20 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
     ],
     setup(_props, { emit }) {
       const zipInputRef = ref(null);
+      const settingsQuery = ref("");
+      const tocActive = ref("theme");
+      function showSection(id) {
+        const q = settingsQuery.value.trim().toLowerCase();
+        if (!q) return true;
+        const t = SETTINGS_TOC.find((x) => x.id === id);
+        return Boolean(t) && (t.label.toLowerCase() + " " + t.keys).includes(q);
+      }
+      const visibleSectionCount = computed(() => SETTINGS_TOC.filter((t) => showSection(t.id)).length);
+      function scrollToSection(id) {
+        tocActive.value = id;
+        const el = document.querySelector('.vs-settings-modal [data-setting="' + id + '"]');
+        if (el) el.scrollIntoView({ block: "start", behavior: "smooth" });
+      }
       const extraKeysMode = ref(extraKeys.getMode());
       const stopWatchingMode = extraKeys.onModeChange((m) => { extraKeysMode.value = m; });
       onBeforeUnmount(stopWatchingMode);
@@ -94,9 +126,9 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
         try {
           const res = await fetch("/api/debug/mark", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label }) });
           const j = await res.json();
-          markStatus.value = j && j.ok ? "✓ Penanda ditulis di boot.log, ide.log, parameter.log" : "Gagal menulis penanda";
+          markStatus.value = j && j.ok ? "✓ Marker written to boot.log, ide.log, parameter.log" : "Could not write the marker";
         } catch (err) {
-          markStatus.value = `Gagal: ${err && err.message ? err.message : err}`;
+          markStatus.value = `Failed: ${err && err.message ? err.message : err}`;
         }
       }
       /* ---- MCP: agents (Claude Code ...) drive the IDE ---- */
@@ -166,7 +198,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           const res = await fetch("/api/debug/report");
           debugReport.value = await res.text();
         } catch (err) {
-          debugReport.value = `Gagal: ${err && err.message ? err.message : err}`;
+          debugReport.value = `Failed: ${err && err.message ? err.message : err}`;
         } finally {
           reportBusy.value = false;
         }
@@ -195,7 +227,226 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
         if (event.target) event.target.value = "";
       }
 
+      /* ---- Backup / Restore preferences (hybrid: file + URL, version-gated) ---- */
+      const backupBusy = ref(false);
+      const backupMsg = ref("");
+      const backupError = ref("");
+      const backupReport = ref(null);
+      const includeSecrets = ref(false);
+      const backupUrl = ref("");
+      const snapshots = ref([]);
+      const snapshotsLoaded = ref(false);
+      const prefFileRef = ref(null);
+
+      function backupThemeId() {
+        return (_props.activeTheme && _props.activeTheme.id) || "";
+      }
+
+      function activeThemePayload() {
+        const prefs = prefBackup.collect({ includeSecrets: includeSecrets.value });
+        return {
+          preferences: prefs,
+          activeThemeId: backupThemeId(),
+          includeWorkspace: true,
+          includeTheme: true
+        };
+      }
+
+      function downloadBundle(bundle) {
+        const text = JSON.stringify(bundle, null, 2);
+        const blob = new Blob([text], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "mbbide-preferences.json";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      async function exportBackup() {
+        backupBusy.value = true;
+        backupError.value = "";
+        backupMsg.value = "";
+        try {
+          const res = await apiClient.exportPreferences(activeThemePayload());
+          if (res && res.ok && res.bundle) {
+            downloadBundle(res.bundle);
+            const cats = prefBackup.summarize(res.bundle.preferences);
+            backupMsg.value = res.bundle.theme
+              ? `Backup ready — ${Object.keys(res.bundle.preferences || {}).length} settings · theme included`
+              : `Backup ready — ${Object.keys(res.bundle.preferences || {}).length} settings · no theme`;
+            backupReport.value = { mode: "export", categories: cats, ideVersion: res.bundle.ideVersion };
+          } else {
+            backupError.value = (res && res.error) || "Could not create the backup";
+          }
+        } catch (err) {
+          backupError.value = String(err && err.message ? err.message : err);
+        } finally {
+          backupBusy.value = false;
+        }
+      }
+
+      function triggerPrefImport() {
+        prefFileRef.value?.click();
+      }
+
+      function onPrefFileSelected(event) {
+        const file = event.target?.files?.[0];
+        if (file) restoreFromFile(file);
+        if (event.target) event.target.value = "";
+      }
+
+      async function restoreFromFile(file) {
+        backupBusy.value = true;
+        backupError.value = "";
+        backupMsg.value = "";
+        backupReport.value = null;
+        try {
+          const text = await file.text();
+          const bundle = JSON.parse(text);
+          const res = await apiClient.importPreferences({ bundle });
+          handleImportResult(res);
+        } catch (err) {
+          backupError.value = `Restore failed: ${err && err.message ? err.message : err}`;
+        } finally {
+          backupBusy.value = false;
+        }
+      }
+
+      async function restoreFromUrl() {
+        const url = backupUrl.value.trim();
+        if (!url) {
+          backupError.value = "Enter the bundle URL first";
+          return;
+        }
+        backupBusy.value = true;
+        backupError.value = "";
+        backupMsg.value = "";
+        backupReport.value = null;
+        try {
+          const res = await apiClient.importPreferencesFromUrl(url);
+          handleImportResult(res);
+        } catch (err) {
+          backupError.value = `Restore from URL failed: ${err && err.message ? err.message : err}`;
+        } finally {
+          backupBusy.value = false;
+        }
+      }
+
+      /* Apply the server's result: write client prefs, refresh live keys, show the report. */
+      function handleImportResult(res) {
+        if (!res || !res.ok) {
+          backupError.value = (res && res.error) || "Restore failed";
+          return;
+        }
+        const report = prefBackup.apply(res.preferences || {});
+        refreshLiveKeys(report);
+        backupReport.value = {
+          mode: "import",
+          gate: res.gate,
+          notes: res.notes || [],
+          applied: report.applied,
+          fallback: report.fallback,
+          skipped: report.skipped,
+          themeInstalled: res.appliedThemeId || "",
+          workspaceMerged: Boolean(res.workspaceApplied)
+        };
+        const parts = [`${report.applied.length} settings applied`];
+        if (report.fallback.length) parts.push(`${report.fallback.length} fell back to defaults`);
+        if (report.skipped.length) parts.push(`${report.skipped.length} skipped (other version)`);
+        backupMsg.value = `Restore done — ${parts.join(", ")}`;
+        loadSnapshots();
+      }
+
+      /* Re-apply the settings that can update without a reload (theme, panel, lang, flags). */
+      function refreshLiveKeys(report) {
+        const applied = new Set(prefBackup.liveKeys(report));
+        const raw = (k) => window.localStorage.getItem(k);
+        if (applied.has("mbbide_panel_style")) emit("set-panel-style", raw("mbbide_panel_style") || "auto");
+        if (applied.has("mbbide_theme_id") && _props.activeTheme) emit("apply-theme", _props.activeTheme);
+        if (applied.has("mbbide.lang") && window.__MBB_I18N) {
+          const lang = raw("mbbide.lang") || "auto";
+          window.__MBB_I18N.setLanguage(lang);
+        }
+        ["extensionHost", "editorMenuButton", "autoSave"].forEach((f) => {
+          if (applied.has(`mbbide.feature.${f}`)) setFlag(f, raw(`mbbide.feature.${f}`) === "1");
+        });
+        if (applied.has("mbbide.trace") && ideTrace.setLevel) ideTrace.setLevel(raw("mbbide.trace") || "normal");
+        if (applied.has("mbbide.extraKeys")) {
+          const mode = raw("mbbide.extraKeys");
+          if (mode) extraKeys.setMode(mode);
+        }
+      }
+
+      async function loadSnapshots() {
+        try {
+          const res = await apiClient.listPreferenceSnapshots();
+          snapshots.value = (res && res.snapshots) || [];
+          snapshotsLoaded.value = true;
+        } catch {
+          snapshots.value = [];
+          snapshotsLoaded.value = true;
+        }
+      }
+
+      async function createSnapshot() {
+        backupBusy.value = true;
+        backupError.value = "";
+        try {
+          await apiClient.savePreferenceSnapshot({ ...activeThemePayload(), label: "manual" });
+          backupMsg.value = "Local snapshot created";
+          loadSnapshots();
+        } catch (err) {
+          backupError.value = String(err && err.message ? err.message : err);
+        } finally {
+          backupBusy.value = false;
+        }
+      }
+
+      async function restoreSnapshot(name) {
+        backupBusy.value = true;
+        backupError.value = "";
+        try {
+          const res = await apiClient.readPreferenceSnapshot(name);
+          if (res && res.ok && res.bundle) {
+            const imported = await apiClient.importPreferences({ bundle: res.bundle });
+            handleImportResult(imported);
+          } else {
+            backupError.value = (res && res.error) || "The snapshot cannot be read";
+          }
+        } catch (err) {
+          backupError.value = String(err && err.message ? err.message : err);
+        } finally {
+          backupBusy.value = false;
+        }
+      }
+
+      async function removeSnapshot(name) {
+        try {
+          await apiClient.deletePreferenceSnapshot(name);
+          loadSnapshots();
+        } catch { /* ignore */ }
+      }
+
+      function gateLabel(gate) {
+        if (gate === "newer") return "bundle version is NEWER";
+        if (gate === "older") return "older bundle version (migrated)";
+        if (gate === "unknown") return "unknown version";
+        return "version matches";
+      }
+
+      loadSnapshots();
+
       return {
+        SETTINGS_TOC,
+        settingsQuery,
+        tocActive,
+        showSection,
+        visibleSectionCount,
+        scrollToSection,
+        plainLabel,
         FONT_SIZE_OPTIONS,
         MASCOT_MOOD_OPTIONS,
         EXTRA_KEYS_OPTIONS,
@@ -239,11 +490,28 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
         copyMcp,
         zipInputRef,
         triggerZipImport,
-        onZipSelected
+        onZipSelected,
+        backupBusy,
+        backupMsg,
+        backupError,
+        backupReport,
+        includeSecrets,
+        backupUrl,
+        snapshots,
+        snapshotsLoaded,
+        prefFileRef,
+        exportBackup,
+        triggerPrefImport,
+        onPrefFileSelected,
+        restoreFromUrl,
+        createSnapshot,
+        restoreSnapshot,
+        removeSnapshot,
+        gateLabel
       };
     },
     template: `
-      <BaseModal :open="open" title="⚙️ Settings & Theme Studio (.zip)" @close="$emit('close')">
+      <BaseModal :open="open" title="⚙️ Settings & Theme Studio (.zip)" modal-class="vs-settings-modal" @close="$emit('close')">
         <input
           ref="zipInputRef"
           type="file"
@@ -251,8 +519,34 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           style="display:none"
           @change="onZipSelected"
         />
+        <input
+          ref="prefFileRef"
+          type="file"
+          accept=".json,application/json"
+          style="display:none"
+          @change="onPrefFileSelected"
+        />
 
-        <div class="setup-section">
+        <div class="vs-settings-head">
+          <label class="vs-settings-search">
+            <span class="ico-emoji" aria-hidden="true">🔍</span><i class="ico-code codicon codicon-search" aria-hidden="true"></i>
+            <input v-model="settingsQuery" type="text" class="vs-settings-search-input" placeholder="Search settings" aria-label="Search settings" />
+          </label>
+          <span class="vs-settings-count" v-if="settingsQuery">{{ visibleSectionCount }} found</span>
+        </div>
+        <nav class="vs-settings-toc" aria-label="Settings table of contents">
+          <button
+            v-for="t in SETTINGS_TOC"
+            v-show="showSection(t.id)"
+            :key="t.id"
+            type="button"
+            class="vs-toc-item"
+            :class="{ active: tocActive === t.id }"
+            @click="scrollToSection(t.id)"
+          >{{ t.label }}</button>
+        </nav>
+
+        <div class="setup-section" data-setting="theme" v-show="showSection('theme')">
           <span class="setup-label">🎨 Color Theme — Theme Studio <span data-i18n-skip>({{ availableThemes.length }})</span></span>
           <ThemeGallery
             :themes="availableThemes"
@@ -281,9 +575,13 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           <div v-if="extMessage" class="search-status-banner" style="margin-top:6px">{{ extMessage }}</div>
         </div>
 
-        <div class="setup-section">
+        <div class="setup-section" data-setting="language" v-show="showSection('language')">
           <span class="setup-label">Language — follows the system with Auto</span>
-          <div class="chip-row">
+          <select class="vs-setting-select" :value="langChoice" aria-label="Language" @change="pickLanguage($event.target.value)">
+            <option value="auto">Auto (system language)</option>
+            <option v-for="p in langPacks" :key="p.id" :value="p.id" data-i18n-skip>{{ p.nativeName }}</option>
+          </select>
+          <div class="chip-row choice-row">
             <button
               type="button"
               class="choice-chip"
@@ -307,9 +605,14 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           </p>
         </div>
 
-        <div class="setup-section">
+        <div class="setup-section" data-setting="panel" v-show="showSection('panel')">
           <span class="setup-label">Workbench Panel Style (layout look, not the colors)</span>
-          <div class="chip-row">
+          <select class="vs-setting-select" :value="panelStyleOverride" aria-label="Workbench Panel Style" @change="$emit('set-panel-style', $event.target.value)">
+            <option value="auto">Auto (Follow Theme)</option>
+            <option value="vscode-100">100% VS Code Flat Panels</option>
+            <option value="y2k-pastel">Y2K Pastel Scrapbook</option>
+          </select>
+          <div class="chip-row choice-row">
             <button
               type="button"
               class="choice-chip"
@@ -331,9 +634,12 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           </div>
         </div>
 
-        <div class="setup-section">
+        <div class="setup-section" data-setting="font" v-show="showSection('font')">
           <span class="setup-label">Editor Font Size</span>
-          <div class="chip-row">
+          <select class="vs-setting-select" :value="fontSize" aria-label="Editor Font Size" @change="$emit('update:fontSize', $event.target.value)">
+            <option v-for="opt in FONT_SIZE_OPTIONS" :key="opt.value" :value="opt.value">{{ plainLabel(opt.label) }}</option>
+          </select>
+          <div class="chip-row choice-row">
             <button
               v-for="opt in FONT_SIZE_OPTIONS"
               :key="opt.value"
@@ -345,9 +651,12 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           </div>
         </div>
 
-        <div class="setup-section">
+        <div class="setup-section" data-setting="mascot" v-show="showSection('mascot')">
           <span class="setup-label">Polaroid Mascot Expression Style</span>
-          <div class="chip-row">
+          <select class="vs-setting-select" :value="mascotMood" aria-label="Mascot Expression Style" @change="$emit('update:mascotMood', $event.target.value)">
+            <option v-for="opt in MASCOT_MOOD_OPTIONS" :key="opt.value" :value="opt.value">{{ plainLabel(opt.label) }}</option>
+          </select>
+          <div class="chip-row choice-row">
             <button
               v-for="opt in MASCOT_MOOD_OPTIONS"
               :key="opt.value"
@@ -359,9 +668,12 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           </div>
         </div>
 
-        <div class="setup-section">
+        <div class="setup-section" data-setting="keys" v-show="showSection('keys')">
           <span class="setup-label">Mobile Extra Keys (ESC · FN F1–F12 · CTRL · ALT · SHIFT · ⇥ · arrows)</span>
-          <div class="chip-row">
+          <select class="vs-setting-select" :value="extraKeysMode" aria-label="Mobile Extra Keys" @change="setExtraKeysMode($event.target.value)">
+            <option v-for="opt in EXTRA_KEYS_OPTIONS" :key="opt.value" :value="opt.value">{{ plainLabel(opt.label) }}</option>
+          </select>
+          <div class="chip-row choice-row">
             <button
               v-for="opt in EXTRA_KEYS_OPTIONS"
               :key="opt.value"
@@ -373,27 +685,34 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           </div>
         </div>
 
-        <div class="setup-section">
+        <div class="setup-section" data-setting="exthost" v-show="showSection('exthost')">
           <span class="setup-label">Extension Host (developer) — EXTENSION HOST tab, ▶ Activate / ↻ Restart on extension pages</span>
-          <div class="chip-row">
+          <label class="vs-setting-check">
+            <input type="checkbox" :checked="featureFlags.extensionHost" @change="setFlag('extensionHost', $event.target.checked)" />
+            <span>Enable the Extension Host (EXTENSION HOST tab, Activate / Restart on extension pages)</span>
+          </label>
+          <div class="chip-row choice-row">
             <button
               type="button"
               class="choice-chip"
               :class="{ selected: featureFlags.extensionHost }"
               @click="setFlag('extensionHost', true)"
-            >✅ Aktif</button>
+            >✅ On</button>
             <button
               type="button"
               class="choice-chip"
               :class="{ selected: !featureFlags.extensionHost }"
               @click="setFlag('extensionHost', false)"
-            >🚫 Mati</button>
+            >🚫 Off</button>
           </div>
         </div>
 
-        <div class="setup-section">
+        <div class="setup-section" data-setting="debug" v-show="showSection('debug')">
           <span class="setup-label">Debug — gaps.log · ide.log · parameter.log · boot.log (.ide/logs)</span>
-          <div class="chip-row">
+          <select class="vs-setting-select" :value="traceLevel" aria-label="Debug trace level" @change="pickTraceLevel($event.target.value)">
+            <option v-for="opt in TRACE_LEVELS" :key="opt.value" :value="opt.value">{{ plainLabel(opt.label) }}</option>
+          </select>
+          <div class="chip-row choice-row">
             <button
               v-for="opt in TRACE_LEVELS"
               :key="opt.value"
@@ -441,19 +760,19 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           <div v-if="featureReport" class="mbb-debug-summary">
             <div v-if="featureReport.ok === false">{{ featureReport.error }}</div>
             <template v-else>
-              <div v-if="featureReport.features.blocked.length">Tidak bisa jalan (tool kurang):</div>
+              <div v-if="featureReport.features.blocked.length" data-i18n-allow>Cannot run (missing tools):</div>
               <ul v-if="featureReport.features.blocked.length">
                 <li v-for="f in featureReport.features.blocked" :key="f.feature">
-                  <code>{{ f.feature }}</code> butuh {{ (f.needs || []).join(", ") }}<small v-if="f.why"> — {{ f.why }}</small>
+                  <code>{{ f.feature }}</code> needs {{ (f.needs || []).join(", ") }}<small v-if="f.why"> — {{ f.why }}</small>
                 </li>
               </ul>
-              <div v-if="featureReport.features.failing.length">Gagal saat dipakai:</div>
+              <div v-if="featureReport.features.failing.length" data-i18n-allow>Failing when used:</div>
               <ul v-if="featureReport.features.failing.length">
                 <li v-for="f in featureReport.features.failing.slice(0, 15)" :key="f.feature">
                   <code>{{ f.feature }}</code> ×{{ f.fail }}<small v-if="f.extra && f.extra.error"> — {{ f.extra.error }}</small>
                 </li>
               </ul>
-              <div v-if="!featureReport.features.blocked.length && !featureReport.features.failing.length">Tidak ada fitur yang terblokir atau gagal.</div>
+              <div v-if="!featureReport.features.blocked.length && !featureReport.features.failing.length" data-i18n-allow>No feature is blocked or failing.</div>
             </template>
           </div>
           <div class="mbb-debug-row">
@@ -482,7 +801,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           </div>
         </div>
 
-        <div class="setup-section">
+        <div class="setup-section" data-setting="mcp" v-show="showSection('mcp')">
           <span class="setup-label">MCP — agen (Claude Code, dll.) mengendalikan IDE ini</span>
           <div class="mbb-debug-row">
             <button type="button" class="tool-pill pill-view" @click="loadMcpInfo">🤖 Tampilkan koneksi MCP</button>
@@ -490,18 +809,82 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           <div v-if="mcpInfo" class="mbb-debug-summary">
             <div v-if="mcpInfo.ok === false">{{ mcpInfo.error }}</div>
             <template v-else>
-              <div>Endpoint: <code>{{ mcpInfo.url }}</code> · UI bridge: {{ mcpInfo.uiConnected ? "terhubung" : "belum" }}</div>
+              <div>Endpoint: <code>{{ mcpInfo.url }}</code> · UI bridge: {{ mcpInfo.uiConnected ? "connected" : "not connected" }}</div>
               <div>Tools: {{ mcpInfo.tools.join(", ") }}</div>
               <div>
                 Token: <code>{{ mcpShowToken ? mcpInfo.token : "••••••••" + mcpInfo.token.slice(-4) }}</code>
-                <button type="button" class="choice-chip" @click="mcpShowToken = !mcpShowToken">{{ mcpShowToken ? "Sembunyikan" : "Lihat" }}</button>
+                <button type="button" class="choice-chip" @click="mcpShowToken = !mcpShowToken">{{ mcpShowToken ? "Hide" : "Show" }}</button>
               </div>
               <div class="mbb-debug-row">
-                <button type="button" class="tool-pill pill-go" @click="copyMcp('cli')">📋 {{ mcpCopied === "cli" ? "Tersalin" : "Salin perintah Claude Code" }}</button>
-                <button type="button" class="tool-pill pill-view" @click="copyMcp('json')">📋 {{ mcpCopied === "json" ? "Tersalin" : "Salin JSON (.mcp.json)" }}</button>
+                <button type="button" class="tool-pill pill-go" @click="copyMcp('cli')">📋 {{ mcpCopied === "cli" ? "Copied" : "Copy Claude Code command" }}</button>
+                <button type="button" class="tool-pill pill-view" @click="copyMcp('json')">📋 {{ mcpCopied === "json" ? "Copied" : "Copy JSON (.mcp.json)" }}</button>
               </div>
               <p class="mbb-debug-note">Android dari PC: jalankan <code>adb forward tcp:3001 tcp:3001</code> dulu. Token adalah kunci akses penuh (shell, file): jangan dibagikan.</p>
             </template>
+          </div>
+        </div>
+
+        <div class="setup-section" data-setting="backup" v-show="showSection('backup')">
+          <span class="setup-label">💾 Settings Backup &amp; Restore — file or URL (hybrid)</span>
+          <p class="mbb-debug-note">
+            One bundle with theme, panels, layout, language, features, agents &amp; workspace state. Save it to a file or share it by URL. A bundle from another version is still restored as far as possible (unknown keys are skipped, invalid values fall back to defaults).
+          </p>
+          <div class="chip-row">
+            <button type="button" class="tool-pill pill-new" :disabled="backupBusy" @click="exportBackup">
+              ⬇️ Export to File
+            </button>
+            <button type="button" class="tool-pill pill-load" :disabled="backupBusy" @click="triggerPrefImport">
+              📁 Restore from File
+            </button>
+            <button type="button" class="tool-pill pill-view" :disabled="backupBusy" @click="createSnapshot">
+              🕓 Local Snapshot
+            </button>
+            <label class="hs-check" style="margin-left:6px">
+              <input v-model="includeSecrets" type="checkbox" /> Include agent API keys (secret)
+            </label>
+          </div>
+          <div class="mbb-debug-row" style="margin-top:6px">
+            <input v-model="backupUrl" type="text" class="pastel-input" placeholder="https://…/mbbide-preferences.json" />
+            <button type="button" class="tool-pill pill-go" :disabled="backupBusy" @click="restoreFromUrl">🌐 Restore from URL</button>
+          </div>
+          <p v-if="backupMsg" class="mbb-debug-note">{{ backupMsg }}</p>
+          <p v-if="backupError" class="search-error-banner">{{ backupError }}</p>
+          <div v-if="backupReport" class="mbb-debug-summary">
+            <div v-if="backupReport.mode === 'import'">
+              <div>
+                <span>Version status:</span> <code>{{ gateLabel(backupReport.gate) }}</code>
+                <template v-if="backupReport.themeInstalled"> · theme <code>{{ backupReport.themeInstalled }}</code> installed</template>
+                <template v-if="backupReport.workspaceMerged"> · workspace merged</template>
+              </div>
+              <div v-if="backupReport.fallback && backupReport.fallback.length">
+                <span>Fell back to defaults:</span>
+                <code v-for="f in backupReport.fallback" :key="f.key">{{ f.key }}</code>
+              </div>
+              <div v-if="backupReport.skipped && backupReport.skipped.length">
+                <span>Skipped (keys of another version):</span>
+                <code v-for="s in backupReport.skipped" :key="s">{{ s }}</code>
+              </div>
+              <ul v-if="backupReport.notes && backupReport.notes.length">
+                <li v-for="(n, i) in backupReport.notes" :key="i">{{ n }}</li>
+              </ul>
+            </div>
+            <div v-else>
+              <div>
+                <span>Categories:</span>
+                <code v-for="(count, cat) in backupReport.categories" :key="cat">{{ cat }} × {{ count }}</code>
+              </div>
+              <div v-if="backupReport.ideVersion">From IDE <code>{{ backupReport.ideVersion }}</code></div>
+            </div>
+          </div>
+          <div v-if="snapshotsLoaded && snapshots.length" class="mbb-debug-summary">
+            <div><span>Local snapshots</span> (.ide/preferences/backups, last 20):</div>
+            <ul>
+              <li v-for="s in snapshots" :key="s.name">
+                <button type="button" class="choice-chip" @click="restoreSnapshot(s.name)">♻️ {{ s.name }}</button>
+                <small v-if="s.ideVersion"> · IDE {{ s.ideVersion }}</small>
+                <button type="button" class="choice-chip" title="Delete" @click="removeSnapshot(s.name)">🗑️</button>
+              </li>
+            </ul>
           </div>
         </div>
 

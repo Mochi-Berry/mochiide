@@ -1,4 +1,4 @@
-# HVM — Vue 3 built with Rspack
+# HRVM — Vue 3 built with Rspack
 
 > **Update (2026-12):** Rspack and rsbuild now run on MochiBerry. `mochi_modules/node` is a
 > Node layer (builtins, CommonJS, `node` CLI), and `mochi_modules/napi` loads Node-API addons
@@ -7,12 +7,12 @@
 > Node.js only where mochinapi is missing (Windows). The test is `tests/rsbuild-mochiberry/run.sh`,
 > run in CI for every OS. What follows is the earlier measurement, without the Node layer.
 
-HVM is the Rspack build path for MochiBerry apps: a Vue 3 project whose output
+HRVM is the Rspack build path for MochiBerry apps: a Vue 3 project whose output
 is **plain ESM** (`dist/main.js` + `dist/main.css`) that mbjs-host loads with no
 bundler runtime. SHVM is the static subset of the same idea: a prebuilt bundle
 and no bundler in the project at all.
 
-Both templates are offered in **New Project** (`🌱 HVM (Rspack + Vue 3)` and
+Both templates are offered in **New Project** (`🌱 HRVM (Rspack + Vue 3)` and
 `📦 SHVM (static bundle)`), and the created project is written to disk so
 `npm install && npm run build` works immediately.
 
@@ -66,7 +66,7 @@ GET  /api/build/rspack/status?projectDir=...
 ```
 
 Every response carries `mode: "node-hosted"` or `mode: "unavailable"` — there is
-no silent fallback. The same service powers the **🧱 HVM · Rspack** card in the
+no silent fallback. The same service powers the **🧱 HRVM · Rspack** card in the
 Remote Explorer sidebar (build, dev-server, dist size, mbjs/Node status).
 
 `serve` deliberately does **not** spawn the dev server. Measured: `mochinode`'s
@@ -82,11 +82,11 @@ Template: `ide/templates/hvm-vue-rspack/`
 (`rspack.config.js`, `package.json`, `src/main.js`, `src/App.vue`,
 `index.html`, `berry.json`).
 
-## 3. Numbers — Rspack on the HVM sample
+## 3. Numbers — Rspack on the HRVM sample
 
 Recorded by `scripts/bench-rspack.mjs` → `docs/hvm-bench.json`.
 The sample is the **identical** `src/App.vue` + `src/main.js` shipped in the
-HVM template, compiled to plain ESM in `dist/`.
+HRVM template, compiled to plain ESM in `dist/`.
 Build time = 3 cold runs, median. Dev RSS = peak working set sampled every
 200 ms over 6 s after the server answered.
 
@@ -148,15 +148,15 @@ template with `&` look broken. Compilation is proven in the browser instead.
 - all five templates compile through `Vue.compile` on the served bytes
   (HvmBuildModal 2707 B, RemoteSidebar 8209 B, QrCodeModal 1078 B, …), zero console errors;
 - Remote Explorer renders the Hotspot card (`enabled`, base port, device rows
-  with `:9001…:9004`, per-row QR button, firewall hint) and the 🧱 HVM card next
+  with `:9001…:9004`, per-row QR button, firewall hint) and the 🧱 HRVM card next
   to the untouched SSH/WSL/Dev Containers/Local Host providers;
 - the join-QR window renders a real 153×153 SVG (QR encoder runs, no fallback text);
-- New Project lists all five kits including `🌱 HVM (Rspack + Vue 3)` and
+- New Project lists all five kits including `🌱 HRVM (Rspack + Vue 3)` and
   `📦 SHVM (static bundle)`;
 - creating a project with each kit **through the UI** wrote
   `rspack.config.js`, `package.json`, `index.html`, `berry.json`, `README.md`,
-  `src/main.js`, `src/App.vue` (HVM) and `src/`, `dist/main.js` (SHVM) to disk;
-- the HVM window reads `mode: node-hosted`, `mbjs: cannot run Rspack`,
+  `src/main.js`, `src/App.vue` (HRVM) and `src/`, `dist/main.js` (SHVM) to disk;
+- the HRVM window reads `mode: node-hosted`, `mbjs: cannot run Rspack`,
   the Node path, the template dir, `dist 64.3 KB · 2 files`, and the dev-server
   command with its URL — i.e. the button drives the real endpoint.
 

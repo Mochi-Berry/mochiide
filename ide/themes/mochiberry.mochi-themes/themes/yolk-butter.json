@@ -366,6 +366,7 @@
       "paper",
       "polaroid"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#5a4d33",
       "--ink-soft": "#8f8672",

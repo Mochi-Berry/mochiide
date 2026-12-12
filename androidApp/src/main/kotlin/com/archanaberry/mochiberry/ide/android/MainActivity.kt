@@ -418,6 +418,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        web.resumeTimers() // in case a future WebView ever paused timers; the agent keeps running
         if (waitingForPermission && pausedSinceAsk) startWhenReady()
     }
 
@@ -514,7 +515,9 @@ class MainActivity : Activity() {
         when {
             fullscreen -> setFullscreen(false)
             web.canGoBack() -> web.goBack()
-            else -> super.onBackPressed()
+            // Move to the background instead of finishing, so the WebView (and the agent
+            // running in it) is not destroyed; the foreground service keeps the server alive.
+            else -> moveTaskToBack(true)
         }
     }
 

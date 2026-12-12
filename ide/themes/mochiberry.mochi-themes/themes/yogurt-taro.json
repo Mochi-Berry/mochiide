@@ -366,6 +366,7 @@
       "polaroid",
       "bubbles"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#4a2f5c",
       "--ink-soft": "#847290",

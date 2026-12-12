@@ -366,6 +366,7 @@
       "stars",
       "glitter"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#3f2a5e",
       "--ink-soft": "#7b6c92",

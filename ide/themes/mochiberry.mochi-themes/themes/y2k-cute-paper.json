@@ -367,6 +367,7 @@
       "grid",
       "spiral"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#3f3d55",
       "--ink-soft": "#7c7b8a",

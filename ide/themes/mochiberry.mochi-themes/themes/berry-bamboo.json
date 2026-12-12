@@ -365,6 +365,7 @@
     "decor": [
       "leaves"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#3b4520",
       "--ink-soft": "#7a8065",

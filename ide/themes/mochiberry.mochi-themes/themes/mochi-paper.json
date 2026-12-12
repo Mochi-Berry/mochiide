@@ -366,6 +366,7 @@
       "paper",
       "spiral"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#4e4250",
       "--ink-soft": "#877e87",

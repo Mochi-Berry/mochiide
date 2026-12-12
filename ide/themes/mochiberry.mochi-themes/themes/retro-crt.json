@@ -366,6 +366,7 @@
       "scanline",
       "crt"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#b8ffd6",
       "--ink-soft": "#82b698",

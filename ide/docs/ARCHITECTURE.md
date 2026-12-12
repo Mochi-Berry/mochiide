@@ -7,57 +7,55 @@ filesystem access, project metadata, and MochiBerry engine execution. The
 frontend never receives arbitrary filesystem handles; it works through the
 workspace API and relative file keys.
 
-HVM stands for **Hono + VueJS + MochiBerry**:
+HRVM stands for **HonoJS + Rspack + VueJS + MochiBerry**:
 
-- Hono provides routing and Fetch-style request/response handling.
+- HonoJS provides routing and Fetch-style request/response handling.
+- Rspack bundles the Vue 3 SFC frontend (`src/`) into plain ESM/CSS for `dist/`.
 - Vue 3 provides the SFC frontend (`src/`) and the legacy browser UI (`public/`).
 - MochiBerry (`mbjs`) is the script runtime and the embedded host used by the
   legacy UI and hotspot mode.
 
 ## Process Topology
 
-### Primary UI server (Node)
+### Embedded UI server (mbjs) — default
 
 ```text
-npm run dev / npm start
+npm start / npm run dev
         |
-        +-- Node 20+ process
+        +-- node scripts/mbjs.js mbjs -m src/server.js
               |
-              +-- Hono app (server/app.js)
-              |     +-- /api/engine/*
-              |     +-- /api/workspace/*
-              |     `-- static dist/ SPA fallback
-              |
-              +-- @hono/node-server
-              `-- services
-                    +-- workspaceService.js  (fs, path)
-                    `-- mochiberryService.js (child process)
-```
-
-`server/index.js` binds `HOST:PORT` (default `127.0.0.1:3001`) and serves the
-built `dist/` directory. In development, Rspack serves the SPA on `:5173` and
-proxies `/api` and `/healthz` to `:3001`.
-
-### Embedded UI server (mbjs)
-
-```text
-npm run start:mbjs
-        |
-        +-- mbjs.exe -m src/server.js
+              +-- mbjs (resolved by scripts/mbjs.js: repo prefix,
+              |     E:/bcf/mochiberry, or $MBBIDE_MBJS / PATH)
               |
               +-- Hono adapter (src/server/honoServer.js)
               |     +-- Fetch primitives (Headers/Request/Response)
               |     +-- SEVM net bridge (mochinode_net.dll)
               |     `-- Hono app.fetch
               |
-              +-- legacy UI from public/
+              +-- UI from public/
               `-- optional hotspot lobby/device servers
 ```
 
-The embedded path exists for MochiBerry-native hosting and the hotspot remote
-workspace. It is not the same process as the Node UI server. Both expose similar
-workspace APIs, but each keeps its own in-memory project metadata. The disk is
-the shared source of truth.
+`src/server.js` binds `:8080` (`ADMIN_PORT` / `MBBIDE_PORT`) and serves the
+`public/` workbench. npm scripts never start a Node.js server: `npm start`,
+`npm run dev` and `npm run flush` all resolve the mbjs binary via `scripts/mbjs.js`
+and run on MochiBerry. The launcher itself runs under the host's npm/Node
+because npm requires it; it is a resolver/spawner only.
+
+The optional SFC frontend (`src/`) builds with Rspack (`npm run build:web`,
+`npm run dev:web`). Rspack is a NAPI addon and runs on the host Node.js on
+Windows; on POSIX prefixes that ship `mochi_modules/napi` + `mochi_modules/node`
+it runs on MochiBerry instead.
+
+### Legacy Node UI server
+
+`server/` is the original Hono app on `@hono/node-server`. No npm script starts
+it any more; it is kept for reference. It cannot run under MochiBerry on
+Windows: the Node layer has no async `child_process.spawn`, and its
+`setReadHandler`-based socket reads never fire, so requests would hang.
+
+Both servers expose similar workspace APIs, but keep separate in-memory project
+metadata. The disk is the shared source of truth.
 
 ## Frontends
 
@@ -191,12 +189,17 @@ node tests/hotspot-isolation.mjs
 
 ## Build and Hosting
 
-- `npm run build` — production SFC bundle into `dist/`.
-- `npm start` — Node UI server serving `dist/` on `:3001`.
-- `npm run dev` — Node UI server plus Rspack hot-reload on `:5173`.
-- `npm run start:mbjs` — embedded legacy UI on `:8080`.
+- `npm start` / `start:mbjs` / `start:mochiberry` — the mbjs server on `:8080`
+  serving the `public/` workbench (all three are aliases).
+- `npm run dev` — the same server, entered through `scripts/dev.js`.
+- `npm run build` — starts the server too (kept from the older layout); the
+  production SFC bundle is `npm run build:web`.
+- `npm run dev:web` — Rspack dev server on `:5173` (SFC frontend only).
+- `npm run flush [-- 8090]` / `flush:all` — drop the in-memory frontend cache on
+  MochiBerry, using the native `mochinode_net` HTTP client.
 
-Rspack is a Node-API addon and cannot execute inside mbjs. Any Vue SFC build must
+Rspack is a Node-API addon: it cannot execute inside mbjs on Windows, where no
+`mochi_modules/napi` build exists yet. Any Vue SFC build must
 happen on Node (desktop, CI, container, or an aarch64 Alpine userland as described
 in `BACKEND-ALPINE-AARCH64.md`).
 
@@ -215,4 +218,4 @@ in `BACKEND-ALPINE-AARCH64.md`).
 - `EXPLORER.md` — explorer behavior and API details.
 - `SHORTCUTS.md` — keyboard map.
 - `BACKEND-ALPINE-AARCH64.md` — Android/Alpine deployment plan.
-- `HVM-RSPACK.md` — Rspack/mbjs compatibility measurements.
+- `HRVM-RSPACK.md` — Rspack/mbjs compatibility measurements.

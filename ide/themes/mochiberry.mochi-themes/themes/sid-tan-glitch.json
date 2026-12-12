@@ -366,6 +366,7 @@
       "glitch",
       "scanline"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#eef6ff",
       "--ink-soft": "#a8adb6",

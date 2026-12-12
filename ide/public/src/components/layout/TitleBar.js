@@ -23,7 +23,8 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
       "toggle-panel",
       "toggle-right-panel",
       "toggle-status-bar",
-      "reset-layout"
+      "reset-layout",
+      "open-palette"
     ],
     setup(_props, { emit }) {
       const customizeOpen = ref(false);
@@ -36,7 +37,7 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
       // Auto Save switch + Save / Save As (VS Code File menu, also Ctrl+S / Ctrl+Shift+S)
       const featureFlags = _require("services/featureFlags").flags;
       const saveAsTitle = _require("services/fileSave").hasAndroidSaveAs()
-        ? "Save As… — pilih lokasi di Files (DocumentsUI)"
+        ? "Save As… — pick a location in Files (DocumentsUI)"
         : "Save As… — simpan salinan file ke lokasi lain";
 
       function toggleExtraKeys() {
@@ -96,7 +97,7 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
     template: `
       <header class="mbb-titlebar">
         <div class="title-text">
-          · · ✧ ☆ WELCOME TO MBBIDE — MOCHIBERRY BUNDLE IDE ★ ☆ ✧ · ·
+          <span class="title-deco" aria-hidden="true">· · ✧ ☆ </span>WELCOME TO MBBIDE — MOCHIBERRY BUNDLE IDE<span class="title-deco" aria-hidden="true"> ★ ☆ ✧ · ·</span>
         </div>
         <div ref="wrapRef" class="titlebar-layout-controls" role="toolbar" aria-label="Layout Controls">
           <button
@@ -114,7 +115,7 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
             v-if="!featureFlags.autoSave && unsavedCount"
             type="button"
             class="layout-btn save-btn"
-            :title="'Save (Ctrl+S) — ' + unsavedCount + ' file belum disimpan'"
+            :title="'Save (Ctrl+S) — ' + unsavedCount + ' unsaved file(s)'"
             @pointerdown.prevent
             @mousedown.prevent
             @click="$emit('save')"
@@ -134,7 +135,7 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
             class="autosave-switch"
             :class="{ on: featureFlags.autoSave }"
             :aria-checked="featureFlags.autoSave ? 'true' : 'false'"
-            :title="featureFlags.autoSave ? 'Auto Save aktif — file disimpan otomatis saat mengetik' : 'Auto Save mati — simpan dengan 💾 / Ctrl+S'"
+            :title="featureFlags.autoSave ? 'Auto Save on — files are saved as you type' : 'Auto Save off — save with 💾 / Ctrl+S'"
             @pointerdown.prevent
             @mousedown.prevent
             @click="$emit('toggle-auto-save')"
@@ -229,6 +230,12 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
         <span class="titlebar-controls-divider" aria-hidden="true"></span>
 
         <div class="win-controls">
+          <button type="button" class="win-btn search" title="Search files &amp; commands (F1 / Ctrl+P)" aria-label="Search files and commands" @click="$emit('open-palette')">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="2"/>
+              <path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </button>
           <button type="button" class="win-btn" title="Minimize" @click="$emit('minimize')">_</button>
           <button type="button" class="win-btn" title="Maximize" @click="$emit('maximize')">□</button>
           <button type="button" class="win-btn close" title="Reset View" @click="$emit('reset')">×</button>

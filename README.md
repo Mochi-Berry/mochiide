@@ -4,7 +4,25 @@
   <img src="./assets/logos/mochiide-logo-1.png" alt="MochiBerry BundleIDE Logo" width="160" />
 </p>
 
-**MochiBerry BundleIDE (MBBIDE)** is a Pure **EVM Stack** IDE (**ExpressJS + VueJS 3 + MochiBerry `mbjs`**) built with zero Node/npm build runtime required on startup. It features a **Y2K Pastel Scrapbook** UI alongside a **100% VS Code Flat Panel** toggle, VS Code Extension Host compatibility, media viewer & custom video player, workspace search across code & media/files, and **Hotspot Remote Workspace** multi-device hosting.
+**MochiBerry BundleIDE (MBBIDE)** is a Pure **HRVM Stack** IDE (**HonoJS + Rspack + VueJS 3 + MochiBerry `mbjs`**) built with zero Node/npm build runtime required on startup. It features a **Y2K Pastel Scrapbook** UI alongside a **100% VS Code Flat Panel** toggle, VS Code Extension Host compatibility, media viewer & custom video player, workspace search across code & media/files, and **Hotspot Remote Workspace** multi-device hosting.
+
+> **Stack rename:** the project previously described itself as the **EVVM** stack
+> (ExpressJS + Vite + VueJS + MochiBerry). ExpressJS and Vite are gone — the HTTP
+> layer is now **Hono** and the bundler is now **Rspack** — so the stack is **HRVM**.
+
+---
+
+## HRVM Stack
+
+| Letter | Technology | Role in MBBIDE |
+| :--- | :--- | :--- |
+| **H** | **HonoJS** (`hono`, `@hono/node-server`) | HTTP/API layer. Served by MochiBerry (`src/server.js`) for the embedded UI, and by the optional SFC dev/API server. |
+| **R** | **Rspack** (`@rspack/core`, `rspack-vue-loader`) | Bundler for the Vue 3 SFC frontend (`src/` → `dist/`) and for generated HRVM starter projects. |
+| **V** | **VueJS 3** (`vue`, `@vue/compiler-sfc`) | Component-based frontend, both the SFC app and the `public/` workbench. |
+| **M** | **MochiBerry** (`mbjs` / `mbjsc`) | Script execution runtime and embedded host; the system JavaScript runtime (no Node.js). |
+
+Measured Rspack-on-MochiBerry notes and numbers: [`ide/docs/HRVM-RSPACK.md`](ide/docs/HRVM-RSPACK.md)
+(benchmark JSON: [`ide/docs/hvm-bench.json`](ide/docs/hvm-bench.json)).
 
 ---
 
@@ -25,7 +43,7 @@ All 6 official MochiBerry BundleIDE logos are automatically synced from `Windows
 
 ## Key Features
 
-- **Pure EVM Runtime**: Powered directly by `E:/bcf/mochiberry/build_manual/mbjs.exe -m src/server.js` using SEVM `express` + `mochinode` + `mochiproc.dll` (ConPTY).
+- **Pure HRVM Runtime**: Powered directly by `mbjs -m src/server.js` using the SEVM `hono` adapter + `mochinode` + `mochiproc.dll` (ConPTY) — no ExpressJS, no Node.js server.
 - **Dual Workbench Themes**: Switch between **Y2K Pastel Scrapbook** (spiral spine, polaroid mascots, custom paper-sheet tab drag ghost) and **100% VS Code Flat Panels**, plus `.vsix` / `.zip` Theme Studio in Settings.
 - **Real Extension Host**: Install `.vsix` / `.zip` packages from disk or Open VSX Marketplace with custom scrollable version picker, `vscode` + Node compatibility shims, and full Markdown + HTML preview.
 - **Search Across All Files & Media**: Filter by `All`, `Code`, `Files`, `Media`, `Symbols`, and `Exts` (including live disk scanning for `.png`, `.jpg`, `.svg`, `.mp3`, `.mp4`, docs, and code).
@@ -37,7 +55,7 @@ All 6 official MochiBerry BundleIDE logos are automatically synced from `Windows
 
 ## MochiBerry Builds, Alpine Rootfs & CI
 
-Prebuilt runtime prefixes live in `linux-aarch64/` (musl, for Alpine/Android proot) and `windows-x86_64/`; each holds `usr/{bin,lib,lib64,include,share}` plus a repacked `mochiberry-<os>-<arch>.tar.gz`. `mbjs` + `mbjsc` come from [`libmochiberry`](https://github.com/Mochi-Berry/libmochiberry), `cmochi` from [`cmochicode`](https://github.com/Mochi-Berry/cmochicode), pinned in `ide/mochiberry/PINS`; `ide/mochiberry/build.sh` builds all three, `ide/mochiberry/install-node-layer.sh` adds the Node-compatible layer (`usr/bin/node` = MochiBerry's Node, `lib/mochiberry/{node,napi,mochinode_net}`). The Node layer (no Node.js anywhere) is what lets `rsbuild build` / `rsbuild dev` run on MochiBerry — see `ide/tests/rsbuild-mochiberry/run.sh`.
+Prebuilt runtime prefixes live in `linux-aarch64/` (musl, for Alpine/Android proot) and `windows-x86_64/`; each holds `usr/{bin,lib,lib64,include,share}` plus a repacked `mochiberry-<os>-<arch>.tar.gz`. `mbjs` + `mbjsc` come from [`libmochiberry`](https://github.com/Mochi-Berry/libmochiberry), `cmochi` from [`cmochicode`](https://github.com/Mochi-Berry/cmochicode), pinned in `ide/mochiberry/PINS`; `ide/mochiberry/build.sh` builds all three, `ide/mochiberry/install-node-layer.sh` adds the Node-compatible layer (`usr/bin/node` = MochiBerry's Node, `lib/mochiberry/{node,napi,mochinode_net}`). The Node layer (no Node.js anywhere) is what lets `rspack build` / `rspack dev` run on MochiBerry — see `ide/tests/rsbuild-mochiberry/run.sh`.
 
 The Alpine mini-rootfs (`mini-linux/`) has **no Node.js**: MochiBerry is the system JavaScript runtime (`mbjs`/`node` on `PATH`, `/usr/lib/mochiberry` baked in). Build it with `node mini-linux/build-rootfs.mjs --arch aarch64 --mochiberry <prefix> --out alpine-minirootfs-aarch64.tar.gz` (Docker-free; verified with `--minimal`).
 
@@ -49,11 +67,35 @@ CI (`.github/workflows/mochiberry.yml`) builds the matrix linux-x86_64-musl, lin
 cd E:\mochiide\ide
 npm start
 # or:
-E:/bcf/mochiberry/build_manual/mbjs.exe -m src/server.js
+mbjs -m src/server.js
 ```
 
 Open in browser:
 
 - **Owner IDE**: `http://127.0.0.1:8080`
-- **Hotspot Enabled at Boot**: set `MBBIDE_HOTSPOT=1` before running `mbjs.exe -m src/server.js` (or enable from Remote Explorer inside the UI).
+- **Hotspot Enabled at Boot**: set `MBBIDE_HOTSPOT=1` before running `mbjs -m src/server.js` (or enable from Remote Explorer inside the UI).
 - **Hotspot Isolation Test**: `node ide/tests/hotspot-isolation.mjs`
+
+## Documentation
+
+| Document | Contents |
+| :--- | :--- |
+| [`ide/README.md`](ide/README.md) | IDE frontend + UI server: features, setup, workspace API, config |
+| [`HOSTS.md`](HOSTS.md) | Kotlin Multiplatform native hosts (Windows/Linux/macOS/Android/iOS) |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release history (current: `0.0.4_alpha`) |
+| [`ide/docs/ARCHITECTURE.md`](ide/docs/ARCHITECTURE.md) | Process topology, workspace data model, HRVM build path |
+| [`ide/docs/HRVM-RSPACK.md`](ide/docs/HRVM-RSPACK.md) | Measured Rspack-on-MochiBerry compatibility |
+| [`ide/docs/MCP.md`](ide/docs/MCP.md) | MCP server + MochiCode Inspector (agent control) |
+| [`ide/docs/EXPLORER.md`](ide/docs/EXPLORER.md) | Explorer & folder workflow |
+| [`ide/docs/SHORTCUTS.md`](ide/docs/SHORTCUTS.md) | Keyboard map |
+| [`ide/TODO.md`](ide/TODO.md) | Roadmap and task list |
+
+## Version
+
+`0.0.4_alpha` — kept in sync across `gradle.properties` (`mochi.version`),
+`ide/src/version.js` and `ide/package.json`. The running server reports it at
+`/api/version`.
+
+## License
+
+MIT

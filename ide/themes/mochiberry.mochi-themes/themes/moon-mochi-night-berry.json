@@ -367,6 +367,7 @@
       "neon",
       "polaroid"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#ffe6f6",
       "--ink-soft": "#bda2b9",

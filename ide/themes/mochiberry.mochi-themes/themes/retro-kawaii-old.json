@@ -365,6 +365,7 @@
     "decor": [
       "bevel"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#3a1f25",
       "--ink-soft": "#786365",

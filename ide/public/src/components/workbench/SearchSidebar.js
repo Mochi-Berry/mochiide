@@ -2,6 +2,7 @@ window.__MBB.define("components/workbench/SearchSidebar", (require, _exports, mo
   const { computed, defineComponent, onMounted, reactive, ref, watch } = window.Vue;
   const { DEFAULT_EXTENSIONS } = require("data/extensionsCatalog");
   const { apiClient } = require("services/apiClient");
+  const { vsFileIcon } = require("constants/ideDefaults");
 
   function globToRegex(globText) {
     const raw = String(globText || "")
@@ -430,6 +431,7 @@ window.__MBB.define("components/workbench/SearchSidebar", (require, _exports, mo
       }
 
       return {
+        vsIcon: (p) => vsFileIcon(p),
         query,
         replaceText,
         showReplace,
@@ -464,14 +466,14 @@ window.__MBB.define("components/workbench/SearchSidebar", (require, _exports, mo
       };
     },
     template: `
-      <aside class="sidebar-page" :class="{ 'open-drawer': isDrawerOpen }">
+      <aside class="sidebar-page search-view" :class="{ 'open-drawer': isDrawerOpen }">
         <div class="explorer-header">
-          <span>CODE &amp; FILE SEARCH</span>
+          <span class="explorer-title">SEARCH</span>
           <div class="explorer-mini-actions">
-            <button type="button" class="mini-icon-btn" title="Refresh" @click="statusMsg = ''; refreshDiskSearch()">↻</button>
-            <button type="button" class="mini-icon-btn" title="Collapse Results" @click="collapseAll">⊟</button>
-            <button type="button" class="mini-icon-btn" title="Expand Results" @click="expandAll">⊞</button>
-            <button type="button" class="mini-icon-btn" title="Clear Search" @click="clearSearch">✕</button>
+            <button type="button" class="mini-icon-btn" title="Refresh" aria-label="Refresh" @click="statusMsg = ''; refreshDiskSearch()"><span class="ico-emoji" aria-hidden="true">↻</span><i class="ico-code codicon codicon-refresh" aria-hidden="true"></i></button>
+            <button type="button" class="mini-icon-btn" title="Collapse All" aria-label="Collapse All" @click="collapseAll"><span class="ico-emoji" aria-hidden="true">⊟</span><i class="ico-code codicon codicon-collapse-all" aria-hidden="true"></i></button>
+            <button type="button" class="mini-icon-btn" title="Expand All" aria-label="Expand All" @click="expandAll"><span class="ico-emoji" aria-hidden="true">⊞</span><i class="ico-code codicon codicon-expand-all" aria-hidden="true"></i></button>
+            <button type="button" class="mini-icon-btn" title="Clear Search Results" aria-label="Clear Search Results" @click="clearSearch"><span class="ico-emoji" aria-hidden="true">✕</span><i class="ico-code codicon codicon-clear-all" aria-hidden="true"></i></button>
           </div>
         </div>
 
@@ -479,70 +481,76 @@ window.__MBB.define("components/workbench/SearchSidebar", (require, _exports, mo
           <div class="search-input-row">
             <button
               type="button"
-              class="mini-icon-btn"
-              :title="showReplace ? 'Hide Replace' : 'Show Replace'"
+              class="mini-icon-btn search-replace-toggle"
+              :title="showReplace ? 'Hide Replace' : 'Toggle Replace'"
+              :aria-label="showReplace ? 'Hide Replace' : 'Toggle Replace'"
               @click="showReplace = !showReplace"
-            >{{ showReplace ? '▾' : '▸' }}</button>
+            ><span class="ico-emoji" aria-hidden="true">{{ showReplace ? '▾' : '▸' }}</span><i class="ico-code codicon" :class="showReplace ? 'codicon-chevron-down' : 'codicon-chevron-right'" aria-hidden="true"></i></button>
             <input
               v-model="query"
               type="text"
               class="search-input"
-              placeholder="Search code, files, symbols, extensions..."
+              placeholder="Search"
             />
             <div class="search-flags">
               <button
                 type="button"
                 class="flag-btn"
                 :class="{ active: matchCase }"
-                title="Match Case (Aa)"
+                title="Match Case (Alt+C)"
+                aria-label="Match Case"
                 @click="matchCase = !matchCase"
-              >Aa</button>
+              ><span class="ico-emoji" aria-hidden="true">Aa</span><i class="ico-code codicon codicon-case-sensitive" aria-hidden="true"></i></button>
               <button
                 type="button"
                 class="flag-btn"
                 :class="{ active: wholeWord }"
-                title="Match Whole Word (ab)"
+                title="Match Whole Word (Alt+W)"
+                aria-label="Match Whole Word"
                 @click="wholeWord = !wholeWord"
-              >ab</button>
+              ><span class="ico-emoji" aria-hidden="true">ab</span><i class="ico-code codicon codicon-whole-word" aria-hidden="true"></i></button>
               <button
                 type="button"
                 class="flag-btn"
                 :class="{ active: useRegex }"
-                title="Use Regular Expression (.*)"
+                title="Use Regular Expression (Alt+R)"
+                aria-label="Use Regular Expression"
                 @click="useRegex = !useRegex"
-              >.*</button>
+              ><span class="ico-emoji" aria-hidden="true">.*</span><i class="ico-code codicon codicon-regex" aria-hidden="true"></i></button>
             </div>
           </div>
 
           <div v-if="showReplace" class="search-input-row">
-            <span class="replace-spacer">↳</span>
+            <span class="replace-spacer" aria-hidden="true"></span>
             <input
               v-model="replaceText"
               type="text"
               class="search-input"
-              placeholder="Replace..."
+              placeholder="Replace"
             />
             <div class="search-flags">
               <button
                 type="button"
                 class="flag-btn"
                 :class="{ active: preserveCase }"
-                title="Preserve Case (AB)"
+                title="Preserve Case (Alt+P)"
+                aria-label="Preserve Case"
                 @click="preserveCase = !preserveCase"
-              >AB</button>
+              ><span class="ico-emoji" aria-hidden="true">AB</span><i class="ico-code codicon codicon-preserve-case" aria-hidden="true"></i></button>
               <button
                 type="button"
                 class="flag-btn replace-all-btn"
-                title="Replace All"
+                title="Replace All (Ctrl+Alt+Enter)"
+                aria-label="Replace All"
                 :disabled="!totalCodeMatches"
                 @click="replaceAllMatches"
-              >All</button>
+              ><span class="ico-emoji" aria-hidden="true">All</span><i class="ico-code codicon codicon-replace-all" aria-hidden="true"></i></button>
             </div>
           </div>
 
           <div class="search-glob-toggle">
-            <button type="button" class="tiny-link-btn" @click="showFilters = !showFilters">
-              {{ showFilters ? '▾ Filters &amp; Scope' : '▸ Filters &amp; Scope' }}
+            <button type="button" class="tiny-link-btn search-details-toggle" :class="{ active: showFilters }" title="Toggle Search Details" aria-label="Toggle Search Details" @click="showFilters = !showFilters">
+              <span class="ico-emoji" aria-hidden="true">{{ showFilters ? '▾' : '▸' }} Filters &amp; Scope</span><i class="ico-code codicon codicon-ellipsis" aria-hidden="true"></i>
             </button>
             <label class="tiny-check">
               <input v-model="openEditorsOnly" type="checkbox" />
@@ -652,7 +660,7 @@ window.__MBB.define("components/workbench/SearchSidebar", (require, _exports, mo
             <div class="search-section-title">CODE MATCHES ({{ totalCodeMatches }})</div>
             <div v-for="group in codeFileGroups" :key="group.key" class="search-file-group">
               <button type="button" class="search-file-header" @click="toggleGroup(group.key)">
-                <span>{{ collapsedFiles[group.key] ? '▸' : '▾' }} {{ group.path }}</span>
+                <span class="search-file-head-left"><span class="ico-emoji" aria-hidden="true">{{ collapsedFiles[group.key] ? '▸' : '▾' }}</span><i class="ico-code codicon" :class="collapsedFiles[group.key] ? 'codicon-chevron-right' : 'codicon-chevron-down'" aria-hidden="true"></i><i class="ico-code codicon search-file-icon" :class="'codicon-' + vsIcon(group.path).icon" :style="vsIcon(group.path).color ? { color: vsIcon(group.path).color } : null" aria-hidden="true"></i><span class="search-file-name">{{ String(group.path).split('/').pop() }}</span><span class="search-file-dir">{{ String(group.path).includes('/') ? String(group.path).slice(0, String(group.path).lastIndexOf('/')) : '' }}</span></span>
                 <span class="folder-count">{{ group.matches.length }}</span>
               </button>
               <div v-show="!collapsedFiles[group.key]" class="search-match-list">
@@ -671,9 +679,10 @@ window.__MBB.define("components/workbench/SearchSidebar", (require, _exports, mo
                     v-if="showReplace"
                     type="button"
                     class="mini-icon-btn"
-                    title="Replace this match"
+                    title="Replace"
+                    aria-label="Replace"
                     @click="replaceSingleMatch(m)"
-                  >↳</button>
+                  ><span class="ico-emoji" aria-hidden="true">↳</span><i class="ico-code codicon codicon-replace" aria-hidden="true"></i></button>
                 </div>
               </div>
             </div>

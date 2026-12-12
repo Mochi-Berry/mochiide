@@ -365,6 +365,7 @@
     "decor": [
       "stars"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#c9c3d2",
       "--ink-soft": "#958f9d",

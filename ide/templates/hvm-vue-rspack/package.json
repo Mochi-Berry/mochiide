@@ -20,7 +20,7 @@
     "rspack-vue-loader": "^17.7.2"
   },
   "hvm": {
-    "stack": "HVM (Rspack + Vue 3 + MochiBerry)",
+    "stack": "HRVM (Rspack + Vue 3 + MochiBerry)",
     "bundler": "rspack",
     "host": "mbjs-host consumes dist/main.js (plain ESM, no bundler runtime)"
   }

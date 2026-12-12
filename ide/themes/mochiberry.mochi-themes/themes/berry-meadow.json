@@ -366,6 +366,7 @@
       "leaves",
       "sakura"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#2b4420",
       "--ink-soft": "#6f8067",

@@ -27,6 +27,11 @@ fun main(args: Array<String>) {
     val opts = args.toList()
     fun opt(name: String) = opts.indexOf(name).takeIf { it >= 0 }?.let { opts.getOrNull(it + 1) }
     if ("--version" in opts || "-v" in opts) { println("Mochi IDE v$VERSION"); return }
+    if ("--stop" in opts) {
+        val port = opt("--port")?.toIntOrNull() ?: 8080
+        println(if (stopServerOnPort(port)) "Mochi IDE on port $port stopped." else "No Mochi IDE server is listening on port $port.")
+        return
+    }
 
     val home = File(System.getProperty("user.home"))
     val projects = File(opt("--projects") ?: System.getenv("MBBIDE_PROJECTS_ROOT") ?: File(home, "MochiProjects").path)
@@ -66,8 +71,29 @@ fun main(args: Array<String>) {
     }
 }
 
-class App(val frontend: Frontend, val workspace: Workspace, val terminal: Terminal) {
-    private val engineStatus = linkedMapOf<String, Any?>(
+fun stopServerOnPort(port: Int): Boolean {
+    val isWindows = System.getProperty("os.name").lowercase().startsWith("windows")
+    return if (isWindows) {
+        val listening = runCatching {
+            ProcessBuilder("netstat", "-ano", "-p", "TCP").redirectErrorStream(true).start()
+                .inputStream.bufferedReader().use { it.readText() }
+                .lines().filter { Regex(":$port\\s").containsMatchIn(it) && it.contains("LISTENING", true) }
+                .mapNotNull { line -> line.trim().split(Regex("\\s+")).lastOrNull()?.takeIf { it.toIntOrNull() != null } }
+                .distinct()
+        }.getOrDefault(emptyList())
+        listening.any { pid ->
+            runCatching { ProcessBuilder("taskkill", "/PID", pid, "/F").start().waitFor() == 0 }.getOrDefault(false)
+        }
+    } else {
+        val pid = runCatching {
+            ProcessBuilder("lsof", "-t", "-i", ":$port").redirectErrorStream(true).start()
+                .inputStream.bufferedReader().use { it.readText() }.trim().lineSequence().firstOrNull()
+        }.getOrNull()
+        pid != null && runCatching { ProcessBuilder("kill", pid).start().waitFor() == 0 }.getOrDefault(false)
+    }
+}
+
+class App(val frontend: Frontend, val workspace: Workspace, val terminal: Terminal) {    private val engineStatus = linkedMapOf<String, Any?>(
         "available" to false, "version" to "Mochi IDE v$VERSION (Kotlin server)", "binaryPath" to "",
         "error" to "mbjs is not bundled in the single-binary server"
     )

@@ -90,6 +90,8 @@ class IdeService : Service() {
 
     private var server: Process? = null
     private var booting = false
+    /** Set only when the user explicitly asks to stop (notification "Stop" / stop action). */
+    private var stopRequested = false
     private var wakeLock: PowerManager.WakeLock? = null
     private val logLines = ArrayDeque<String>()
     private val bootLog by lazy { File(filesDir, "boot.log") }
@@ -112,7 +114,12 @@ class IdeService : Service() {
     }
 
     override fun onDestroy() {
-        server?.destroy()
+        // Only tear the IDE server down when the user asked for it. If the system destroys the
+        // service for any other reason, the proot/mbjs server keeps running so the IDE stays up.
+        if (stopRequested) {
+            server?.destroy()
+            server = null
+        }
         releaseWakeLock()
         super.onDestroy()
     }
@@ -224,6 +231,7 @@ class IdeService : Service() {
     }
 
     private fun stopEverything() {
+        stopRequested = true
         server?.destroy()
         server = null
         releaseWakeLock()

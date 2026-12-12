@@ -83,7 +83,7 @@ window.__MBB.define("components/modals/HvmBuildModal", (require, _exports, modul
       return { status, busy, result, note, build, serve, load, formatBytes, devCommand, devUrl, copyCommand };
     },
     template: `
-      <BaseModal :open="open" title="🧱 HVM · Rspack build" @close="$emit('close')">
+      <BaseModal :open="open" title="🧱 HRVM · Rspack build" @close="$emit('close')">
         <div class="hvm-build">
           <div class="meta-kv-row">
             <span>Mode</span>

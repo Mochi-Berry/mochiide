@@ -158,3 +158,102 @@
 - || Volume || Volume
 - || Seek audio timeline || Geser linimasa audio
 - || Seek video timeline || Geser linimasa video
+# Status bar, launcher, modals — remaining visible text
+- || Checking MochiBerry... || Memeriksa MochiBerry...
+- || MochiBerry server offline || Server MochiBerry offline
+- || Server Offline || Server Offline
+- || Start mbjs || Jalankan mbjs
+- || Running! || Berjalan!
+- || Check terminal! || Cek terminal!
+- || Hello from MochiBerry (mbjs)! || Halo dari MochiBerry (mbjs)!
+- || Welcome to MochiBerry BundleIDE || Selamat datang di MochiBerry BundleIDE
+- || MochiBerry BundleIDE — No Open Editor Tabs || MochiBerry BundleIDE — Tidak Ada Tab Editor Terbuka
+- || No editor open. || Tidak ada editor terbuka.
+- || No file open. || Tidak ada file terbuka.
+- || Untitled || Tanpa Judul
+- || Just now || Baru saja
+- || Main Hub || Hub Utama
+- || Pick project! || Pilih proyek!
+- || Opened! || Dibuka!
+- || Reopened! || Dibuka kembali!
+- || Cloned! || Ter-clone!
+- || Clone complete. || Clone selesai.
+- || Clone failed || Clone gagal
+- || Folder path is required. || Path folder wajib diisi.
+- || Folder path required || Path folder wajib
+- || Failed to open folder || Gagal membuka folder
+- || Folder opened but returned no files. || Folder terbuka tetapi tidak ada file.
+- || Clone returned an empty workspace. || Clone menghasilkan workspace kosong.
+- || Failed to read file. || Gagal membaca file.
+- || New File! || File Baru!
+- || New Folder! || Folder Baru!
+- || Renamed! || Diubah nama!
+- || Duplicated! || Diduplikasi!
+- || Copied! || Disalin!
+- || Cut! || Dipotong!
+- || Pasted! || Ditempel!
+- || Removed! || Dihapus!
+- || Ready! || Siap!
+- || Hello! || Halo!
+- || Chill... || Santai...
+- || Folder || Folder
+- || Zero Template (Empty) || Template Nol (Kosong)
+- || Scan to connect || Pindai untuk terhubung
+- || Scan to join the workspace || Pindai untuk bergabung ke workspace
+- || Mobile extra keys || Tombol tambahan seluler
+- || Ollama (local) || Ollama (lokal)
+- || LM Studio (local) || LM Studio (lokal)
+- || Custom || Kustom
+- || My endpoint || Endpoint saya
+- || No reachable address yet — connect this machine to Wi-Fi or turn the hotspot on. || Belum ada alamat yang bisa dijangkau — sambungkan mesin ini ke Wi-Fi atau nyalakan hotspot.
+- || QR encoder failed to load (public/vendor/qrcode.js). Copy the address instead. || Encoder QR gagal dimuat (public/vendor/qrcode.js). Salin alamatnya saja.
+- || Could not start the hotspot workspace. || Tidak bisa memulai workspace hotspot.
+- || Could not allocate a device port. || Tidak bisa mengalokasikan port perangkat.
+# Runtime messages / misc — remaining visible text
+- || Checking... || Memeriksa...
+- || Unknown error || Galat tidak dikenal
+- || Deleted! || Dihapus!
+- || Run finished with no output. || Run selesai tanpa keluaran.
+- || Run failed. || Run gagal.
+- || Copy Selection || Salin Pilihan
+- || Copy Last Line || Salin Baris Terakhir
+- || Restore Panel Size || Pulihkan Ukuran Panel
+- || Maximize Panel || Maksimalkan Panel
+- || Kawaii! || Kawaii!
+- || Error || Galat
+- || Save As… || Simpan Sebagai…
+- || Sample || Contoh
+# Vue SPA (dist) — visible text
+- || Workspace Toolbar || Bilah Alat Workspace
+- || Explorer &amp; Mascots || Explorer &amp; Maskot
+- || Timeline History || Riwayat Linimasa
+- || MochiBerry Run Output || Keluaran Run MochiBerry
+- || Open Folder on Disk || Buka Folder di Disk
+- || Parent folder || Folder induk
+- || No subfolders here. Use “Open This Folder” to pick this directory. || Tidak ada subfolder di sini. Pakai “Buka Folder Ini” untuk memilih direktori ini.
+- || Recent remote workspaces || Workspace remote terbaru
+- || The current workspace is not a git repository. Clone a repo or initialize one first. || Workspace saat ini bukan repositori git. Clone repo atau inisialisasi dulu.
+- || Current branch || Branch saat ini
+- || Up to date with upstream || Sudah terbaru dengan upstream
+- || Recent commits || Commit terbaru
+- || Open an existing folder from disk and edit its real files in the explorer. || Buka folder yang ada di disk dan edit file aslinya di explorer.
+- || Type a file name… || Ketik nama file…
+- || ↑ ↓ to navigate · Enter to open · Esc to close || ↑ ↓ untuk navigasi · Enter untuk buka · Esc untuk tutup
+- || No matching files. || Tidak ada file yang cocok.
+- || Refresh Explorer || Segarkan Explorer
+- || No files yet. Create a file or open a folder. || Belum ada file. Buat file atau buka folder.
+- || Refresh git status || Segarkan status git
+- || Open Git Remote / Workspace || Buka Git Remote / Workspace
+- || Reading git status… || Membaca status git…
+- || This folder is not a git repository. || Folder ini bukan repositori git.
+- || Initialize Repository || Inisialisasi Repositori
+- || Staged Changes || Perubahan Ter-stage
+- || Changes || Perubahan
+- || No changes || Tidak ada perubahan
+- || Select a change to see the diff || Pilih perubahan untuk melihat diff
+- || Rename || Ganti nama
+- || Delete cache: flush the build and reload the IDE || Hapus cache: segarkan build dan muat ulang IDE
+- || Delete cache || Hapus cache
+- || via the Hono server. || lewat server Hono.
+- || Language — Auto follows the system || Bahasa — Auto mengikuti sistem
+- || MBBIDE Pastel Settings || Pengaturan Pastel MBBIDE

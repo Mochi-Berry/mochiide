@@ -366,6 +366,7 @@
       "polaroid",
       "washi"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#5c3226",
       "--ink-soft": "#90736a",

@@ -367,6 +367,7 @@
       "polaroid",
       "mascot-big"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#2d4a24",
       "--ink-soft": "#70846a",

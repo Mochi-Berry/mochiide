@@ -278,10 +278,26 @@
         "mochiCategory": "y2k"
       },
       {
+        "id": "mochi.y2k-scrapbook-default-emoji-only",
+        "label": "Y2K Scrapbook (Default) (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-default-emoji-only.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
         "id": "mochi.y2k-pastel-scrapbook",
         "label": "Y2K Pastel Scrapbook",
         "uiTheme": "vs",
         "path": "./themes/y2k-pastel-scrapbook.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-pastel-scrapbook-emoji-only",
+        "label": "Y2K Pastel Scrapbook (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-pastel-scrapbook-emoji-only.json",
         "panelStyle": "y2k-pastel",
         "mochiCategory": "y2k"
       },
@@ -294,10 +310,26 @@
         "mochiCategory": "y2k"
       },
       {
+        "id": "mochi.y2k-sticker-book-emoji-only",
+        "label": "Y2K Sticker Book (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-sticker-book-emoji-only.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
         "id": "mochi.y2k-washi-tape",
         "label": "Y2K Washi Tape",
         "uiTheme": "vs",
         "path": "./themes/y2k-washi-tape.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-washi-tape-emoji-only",
+        "label": "Y2K Washi Tape (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-washi-tape-emoji-only.json",
         "panelStyle": "y2k-pastel",
         "mochiCategory": "y2k"
       },
@@ -310,10 +342,26 @@
         "mochiCategory": "y2k"
       },
       {
+        "id": "mochi.y2k-polkadot-emoji-only",
+        "label": "Y2K Polkadot (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-polkadot-emoji-only.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
         "id": "mochi.y2k-glitter",
         "label": "Y2K Glitter",
         "uiTheme": "vs",
         "path": "./themes/y2k-glitter.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-glitter-emoji-only",
+        "label": "Y2K Glitter (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-glitter-emoji-only.json",
         "panelStyle": "y2k-pastel",
         "mochiCategory": "y2k"
       },
@@ -326,10 +374,26 @@
         "mochiCategory": "y2k"
       },
       {
+        "id": "mochi.y2k-diary-emoji-only",
+        "label": "Y2K Diary (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-diary-emoji-only.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
         "id": "mochi.y2k-photo-album",
         "label": "Y2K Photo Album",
         "uiTheme": "vs",
         "path": "./themes/y2k-photo-album.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-photo-album-emoji-only",
+        "label": "Y2K Photo Album (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-photo-album-emoji-only.json",
         "panelStyle": "y2k-pastel",
         "mochiCategory": "y2k"
       },
@@ -342,10 +406,26 @@
         "mochiCategory": "y2k"
       },
       {
+        "id": "mochi.y2k-cute-paper-emoji-only",
+        "label": "Y2K Cute Paper (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-cute-paper-emoji-only.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
         "id": "mochi.y2k-scrapbook-pink",
         "label": "Y2K Scrapbook Pink",
         "uiTheme": "vs",
         "path": "./themes/y2k-scrapbook-pink.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-scrapbook-pink-emoji-only",
+        "label": "Y2K Scrapbook Pink (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-pink-emoji-only.json",
         "panelStyle": "y2k-pastel",
         "mochiCategory": "y2k"
       },
@@ -358,10 +438,26 @@
         "mochiCategory": "y2k"
       },
       {
+        "id": "mochi.y2k-scrapbook-blue-emoji-only",
+        "label": "Y2K Scrapbook Blue (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-blue-emoji-only.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
         "id": "mochi.y2k-scrapbook-lilac",
         "label": "Y2K Scrapbook Lilac",
         "uiTheme": "vs",
         "path": "./themes/y2k-scrapbook-lilac.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-scrapbook-lilac-emoji-only",
+        "label": "Y2K Scrapbook Lilac (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-lilac-emoji-only.json",
         "panelStyle": "y2k-pastel",
         "mochiCategory": "y2k"
       },

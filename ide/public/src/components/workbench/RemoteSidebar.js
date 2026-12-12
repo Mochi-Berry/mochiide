@@ -1,5 +1,5 @@
 window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, module) => {
-  const { defineComponent, onBeforeUnmount, onMounted, ref } = window.Vue;
+  const { defineComponent, onBeforeUnmount, onMounted, ref, watch } = window.Vue;
   const { apiClient } = require("services/apiClient");
   const QrCodeModal = require("components/modals/QrCodeModal");
   const HvmBuildModal = require("components/modals/HvmBuildModal");
@@ -20,6 +20,10 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
       const sshUser = ref("");
       const sshPort = ref("22");
       const statusNote = ref("");
+      // every result line of the Remote view also goes to the notifications (bell)
+      watch(statusNote, (v) => {
+        if (v) { try { require("services/notifications").notify({ message: v, source: "Remote Explorer" }); } catch { /* no notifications */ } }
+      });
 
       /* Hotspot Remote Workspace */
       const hotspot = ref({ ok: false, enabled: false, basePort: 9000, urls: [], addresses: null, devices: [], firewallHint: "" });
@@ -52,7 +56,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
         const url = gitPullUrl.value.trim();
         const hasRemotes = Array.isArray(info.value?.git?.remotes) && info.value.git.remotes.length > 0;
         if (!url && !hasRemotes) {
-          statusNote.value = "Masukkan URL GitHub / Git Remote (mis. https://github.com/user/repo.git atau user/repo).";
+          statusNote.value = "Enter a GitHub / Git remote URL (e.g. https://github.com/user/repo.git or user/repo).";
           return;
         }
         gitBusy.value = true;
@@ -65,14 +69,14 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
             branch: gitPullBranch.value.trim()
           });
           if (res && res.ok === false) {
-            statusNote.value = res.error || "Git pull gagal.";
+            statusNote.value = res.error || "Git pull failed.";
             return;
           }
-          statusNote.value = (res && res.output) || "Berhasil tarik dari Git remote.";
+          statusNote.value = (res && res.output) || "Pulled from the Git remote.";
           window.dispatchEvent(new CustomEvent("mbbide:workspace-reload", { detail: { workspace: res?.workspace || null, freshOpen: false } }));
           await loadInfo();
         } catch (err) {
-          statusNote.value = String(err && err.message ? err.message : "Git pull gagal.");
+          statusNote.value = String(err && err.message ? err.message : "Git pull failed.");
         } finally {
           gitBusy.value = false;
         }
@@ -81,7 +85,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
       async function cloneGitRemoteWorkspace() {
         const url = gitPullUrl.value.trim();
         if (!url) {
-          statusNote.value = "Masukkan URL repo untuk di-clone.";
+          statusNote.value = "Enter the repo URL to clone.";
           return;
         }
         gitBusy.value = true;
@@ -92,14 +96,14 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
             branch: gitPullBranch.value.trim()
           });
           if (res && res.ok === false) {
-            statusNote.value = res.error || "Git clone gagal.";
+            statusNote.value = res.error || "Git clone failed.";
             return;
           }
-          statusNote.value = (res && res.cloneInfo) || "Clone selesai.";
+          statusNote.value = (res && res.cloneInfo) || "Clone done.";
           window.dispatchEvent(new CustomEvent("mbbide:workspace-reload", { detail: { workspace: res?.workspace || null, freshOpen: true } }));
           await loadInfo();
         } catch (err) {
-          statusNote.value = String(err && err.message ? err.message : "Git clone gagal.");
+          statusNote.value = String(err && err.message ? err.message : "Git clone failed.");
         } finally {
           gitBusy.value = false;
         }
@@ -115,10 +119,10 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
             branch: gitPullBranch.value.trim()
           });
           if (res && res.ok === false) {
-            statusNote.value = res.error || `Git ${action} gagal.`;
+            statusNote.value = res.error || `Git ${action} failed.`;
             return;
           }
-          statusNote.value = (res && res.output) || `Git ${action} selesai.`;
+          statusNote.value = (res && res.output) || `Git ${action} done.`;
           if (action === "pull") {
             window.dispatchEvent(new CustomEvent("mbbide:workspace-reload", { detail: { workspace: res?.workspace || null, freshOpen: false } }));
           } else {
@@ -126,7 +130,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
           }
           await loadInfo();
         } catch (err) {
-          statusNote.value = String(err && err.message ? err.message : `Git ${action} gagal.`);
+          statusNote.value = String(err && err.message ? err.message : `Git ${action} failed.`);
         } finally {
           gitBusy.value = false;
         }
@@ -137,11 +141,11 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
         statusNote.value = "";
         try {
           await apiClient.manageScmRemote({ action: "remove", name });
-          statusNote.value = `Remote "${name}" dihapus.`;
+          statusNote.value = `Remote "${name}" removed.`;
           window.dispatchEvent(new CustomEvent("mbbide:scm-refresh"));
           await loadInfo();
         } catch (err) {
-          statusNote.value = String(err && err.message ? err.message : "Hapus remote gagal.");
+          statusNote.value = String(err && err.message ? err.message : "Removing the remote failed.");
         } finally {
           gitBusy.value = false;
         }
@@ -159,7 +163,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
             await loadInfo();
           }
         } catch (err) {
-          statusNote.value = String(err && err.message ? err.message : "Gagal membuka repo.");
+          statusNote.value = String(err && err.message ? err.message : "Could not open the repo.");
         } finally {
           gitBusy.value = false;
         }
@@ -340,23 +344,23 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
       };
     },
     template: `
-      <aside class="sidebar-page" :class="{ 'open-drawer': isDrawerOpen }">
+      <aside class="sidebar-page remote-view" :class="{ 'open-drawer': isDrawerOpen }">
         <div class="explorer-header">
-          <span>REMOTE EXPLORER</span>
+          <span class="explorer-title">REMOTE EXPLORER</span>
           <div class="explorer-mini-actions">
-            <button type="button" class="mini-icon-btn" title="Refresh Remote Providers" @click="loadInfo">↻</button>
+            <button type="button" class="mini-icon-btn" title="Refresh" aria-label="Refresh" @click="loadInfo"><span class="ico-emoji" aria-hidden="true">↻</span><i class="ico-code codicon codicon-refresh" aria-hidden="true"></i></button>
           </div>
         </div>
 
         <div class="sidebar-scroll">
-          <select v-model="targetFilter" class="search-subinput">
-            <option>All Providers</option>
-            <option>Git &amp; GitHub</option>
-            <option>Hotspot Workspace</option>
-            <option>Dev Containers</option>
-            <option>SSH</option>
-            <option>WSL Targets</option>
-            <option>Local Host</option>
+          <select v-model="targetFilter" class="search-subinput remote-target-select" aria-label="Remote target type">
+            <option value="All Providers">All Providers</option>
+            <option value="Git &amp; GitHub">Git &amp; GitHub</option>
+            <option value="Hotspot Workspace">Hotspot Workspace</option>
+            <option value="Dev Containers">Dev Containers</option>
+            <option value="SSH">SSH</option>
+            <option value="WSL Targets">WSL Targets</option>
+            <option value="Local Host">Local Host</option>
           </select>
 
           <div
@@ -364,13 +368,14 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
             class="launcher-card"
           >
             <div class="scm-branch-row">
-              <div class="launcher-title">🐙 Git &amp; GitHub Remote</div>
+              <div class="launcher-title"><span class="ico-emoji" aria-hidden="true">🐙</span><i class="ico-code codicon codicon-github" aria-hidden="true"></i> <span>Git &amp; GitHub Remote</span></div>
               <button
                 type="button"
                 class="mini-icon-btn"
-                title="Open Git · Remote Workspace Modal"
+                title="Clone Repository"
+                aria-label="Clone Repository"
                 @click="$emit('open-modal', 'gitClone')"
-              >⇄</button>
+              ><span class="ico-emoji" aria-hidden="true">⇄</span><i class="ico-code codicon codicon-repo-clone" aria-hidden="true"></i></button>
             </div>
 
             <div class="meta-kv-row">
@@ -379,7 +384,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
             </div>
             <div class="meta-kv-row">
               <span>Git Status</span>
-              <strong>{{ info.git && info.git.initialized ? ('🌿 ' + (info.git.branch || 'main')) : 'kosong / uninitialized' }}</strong>
+              <strong>{{ info.git && info.git.initialized ? ('🌿 ' + (info.git.branch || 'main')) : 'empty / uninitialized' }}</strong>
             </div>
 
             <div class="search-filters-area" style="margin-top:6px">
@@ -402,39 +407,39 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
                   type="button"
                   class="launcher-btn blue"
                   :disabled="gitBusy"
-                  title="Tarik repo dari GitHub/Remote langsung ke project aktif"
+                  title="Pull a repo from GitHub/Remote straight into the active project"
                   @click="pullGitRemoteIntoProject"
-                ><span>{{ gitBusy ? '⏳ Pulling…' : '↓ Pull ke Project' }}</span></button>
+                ><span>{{ gitBusy ? '⏳ Pulling…' : '↓ Pull into Project' }}</span></button>
                 <button
                   type="button"
                   class="launcher-btn"
                   :disabled="gitBusy || !gitPullUrl.trim()"
-                  title="Clone ke folder repo baru & buka"
+                  title="Clone into a new repo folder and open it"
                   @click="cloneGitRemoteWorkspace"
-                ><span>🔗 Clone Baru</span></button>
+                ><span>🔗 Clone New</span></button>
               </div>
             </div>
 
             <div v-if="info.git && info.git.initialized" style="margin-top:6px">
               <div class="search-input-row" style="gap:4px;margin-bottom:4px">
-                <button type="button" class="mini-icon-btn" :disabled="gitBusy" @click="syncGitAction('fetch')">⇓ Fetch</button>
-                <button type="button" class="mini-icon-btn" :disabled="gitBusy" @click="syncGitAction('pull')">↓ Pull</button>
-                <button type="button" class="mini-icon-btn" :disabled="gitBusy" @click="syncGitAction('push')">↑ Push</button>
+                <button type="button" class="mini-icon-btn" :disabled="gitBusy" @click="syncGitAction('fetch')"><span class="ico-emoji" aria-hidden="true">⇓</span><i class="ico-code codicon codicon-repo-fetch" aria-hidden="true"></i> Fetch</button>
+                <button type="button" class="mini-icon-btn" :disabled="gitBusy" @click="syncGitAction('pull')"><span class="ico-emoji" aria-hidden="true">↓</span><i class="ico-code codicon codicon-repo-pull" aria-hidden="true"></i> Pull</button>
+                <button type="button" class="mini-icon-btn" :disabled="gitBusy" @click="syncGitAction('push')"><span class="ico-emoji" aria-hidden="true">↑</span><i class="ico-code codicon codicon-repo-push" aria-hidden="true"></i> Push</button>
               </div>
               <div v-if="info.git.remotes && info.git.remotes.length">
                 <div v-for="r in info.git.remotes" :key="r.name" class="scm-remote-item">
                   <span class="scm-remote-name">{{ r.name }}</span>
                   <span class="scm-remote-url" :title="r.fetchUrl || r.url">{{ r.fetchUrl || r.url }}</span>
-                  <button type="button" class="scm-ghost-btn danger" title="Remove remote" @click="removeGitRemote(r.name)">✕</button>
+                  <button type="button" class="scm-ghost-btn danger vs-action" title="Remove Remote" aria-label="Remove Remote" @click="removeGitRemote(r.name)"><span class="ico-emoji" aria-hidden="true">✕</span><i class="ico-code codicon codicon-trash" aria-hidden="true"></i></button>
                 </div>
               </div>
-              <p v-else class="launcher-desc" style="margin:2px 0 0">Git kosong — belum ada remote terpasang.</p>
+              <p v-else class="launcher-desc" style="margin:2px 0 0">Git is empty — no remote added yet.</p>
             </div>
 
             <div v-if="info.remoteRepos && info.remoteRepos.length" style="margin-top:8px">
               <div class="search-section-title" style="margin-bottom:4px">CLONED REPOS ({{ info.remoteRepos.length }})</div>
               <div v-for="repo in info.remoteRepos" :key="repo.path" class="scm-remote-item">
-                <span class="scm-remote-name">{{ repo.hasGit ? '🌿' : '📁' }}</span>
+                <span class="scm-remote-name"><span class="ico-emoji" aria-hidden="true">{{ repo.hasGit ? '🌿' : '📁' }}</span><i class="ico-code codicon" :class="repo.hasGit ? 'codicon-repo' : 'codicon-folder'" aria-hidden="true"></i></span>
                 <span class="scm-remote-url" :title="repo.path">{{ repo.name }}</span>
                 <button type="button" class="mini-icon-btn" :disabled="gitBusy" @click="openClonedRepo(repo)">Open</button>
               </div>
@@ -446,13 +451,14 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
             class="launcher-card"
           >
             <div class="scm-branch-row">
-              <div class="launcher-title">📶 Hotspot Remote Workspace</div>
+              <div class="launcher-title"><span class="ico-emoji" aria-hidden="true">📶</span><i class="ico-code codicon codicon-broadcast" aria-hidden="true"></i> <span>Hotspot Remote Workspace</span></div>
               <button
                 type="button"
                 class="mini-icon-btn"
                 title="Show join QR"
+                aria-label="Show join QR"
                 @click="openLobbyQr"
-              >▦</button>
+              ><span class="ico-emoji" aria-hidden="true">▦</span><i class="ico-code codicon codicon-device-mobile" aria-hidden="true"></i></button>
             </div>
 
             <div class="meta-kv-row">
@@ -487,7 +493,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
                 <span class="search-hit-path">{{ d.label || d.deviceId }}</span>
                 <span class="search-hit-meta">{{ d.address || 'localhost' }}</span>
                 <span class="folder-count">{{ d.running ? 'live' : 'idle' }}</span>
-                <button type="button" class="mini-icon-btn" title="Show QR" @click="openDeviceQr(d)">▦</button>
+                <button type="button" class="mini-icon-btn" title="Show QR" aria-label="Show QR" @click="openDeviceQr(d)"><span class="ico-emoji" aria-hidden="true">▦</span><i class="ico-code codicon codicon-device-mobile" aria-hidden="true"></i></button>
               </div>
             </template>
             <p v-else class="launcher-desc">
@@ -499,8 +505,8 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
 
           <div v-if="targetFilter === 'All Providers' || targetFilter === 'Hotspot Workspace'" class="launcher-card">
             <div class="scm-branch-row">
-              <div class="launcher-title">🧱 HVM · Rspack</div>
-              <button type="button" class="mini-icon-btn" title="Build with Rspack" @click="buildOpen = true">⚙</button>
+              <div class="launcher-title"><span class="ico-emoji" aria-hidden="true">🧱</span><i class="ico-code codicon codicon-package" aria-hidden="true"></i> <span>HRVM · Rspack</span></div>
+              <button type="button" class="mini-icon-btn" title="Build with Rspack" aria-label="Build with Rspack" @click="buildOpen = true"><span class="ico-emoji" aria-hidden="true">⚙</span><i class="ico-code codicon codicon-gear" aria-hidden="true"></i></button>
             </div>
             <p class="launcher-desc">
               Rspack runs on Node (its core is a Node-API addon mbjs cannot load); mbjs-host loads the built
@@ -509,7 +515,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
           </div>
 
           <div v-if="targetFilter === 'All Providers' || targetFilter === 'Dev Containers'" class="launcher-card">
-            <div class="launcher-title">🐳 Dev Containers</div>
+            <div class="launcher-title"><span class="ico-emoji" aria-hidden="true">🐳</span><i class="ico-code codicon codicon-vm" aria-hidden="true"></i> <span>Dev Containers</span></div>
             <template v-if="info.docker && info.docker.available && info.docker.containers.length">
               <div v-for="c in info.docker.containers" :key="c.name" class="scm-change-row">
                 <span>📦</span>
@@ -524,13 +530,14 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
 
           <div v-if="targetFilter === 'All Providers' || targetFilter === 'SSH'" class="launcher-card">
             <div class="scm-branch-row">
-              <div class="launcher-title">🌐 SSH Targets</div>
+              <div class="launcher-title"><span class="ico-emoji" aria-hidden="true">🌐</span><i class="ico-code codicon codicon-remote" aria-hidden="true"></i> <span>SSH Targets</span></div>
               <button
                 type="button"
                 class="mini-icon-btn"
                 title="Add SSH Host to ~/.ssh/config"
+                aria-label="Add New SSH Host"
                 @click="showAddSsh = !showAddSsh"
-              >{{ showAddSsh ? '✕' : '+' }}</button>
+              ><span class="ico-emoji" aria-hidden="true">{{ showAddSsh ? '✕' : '+' }}</span><i class="ico-code codicon" :class="showAddSsh ? 'codicon-close' : 'codicon-add'" aria-hidden="true"></i></button>
             </div>
 
             <div v-if="showAddSsh" class="search-filters-area">
@@ -554,7 +561,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
                 title="Click to copy ssh command"
                 @click="copySshCommand(node)"
               >
-                <span>🖥️</span>
+                <span class="ico-emoji" aria-hidden="true">🖥️</span><i class="ico-code codicon codicon-remote" aria-hidden="true"></i>
                 <span class="search-hit-path">{{ node.alias }}</span>
                 <span class="search-hit-meta">{{ node.user ? node.user + '@' + node.hostName : node.hostName }}</span>
               </button>
@@ -565,7 +572,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
           </div>
 
           <div v-if="targetFilter === 'All Providers' || targetFilter === 'WSL Targets'" class="launcher-card">
-            <div class="launcher-title">🐧 WSL Targets</div>
+            <div class="launcher-title"><span class="ico-emoji" aria-hidden="true">🐧</span><i class="ico-code codicon codicon-terminal-linux" aria-hidden="true"></i> <span>WSL Targets</span></div>
             <template v-if="info.wsl && info.wsl.available && info.wsl.distros.length">
               <div v-for="distro in info.wsl.distros" :key="distro" class="scm-change-row">
                 <span>🐧</span>
@@ -579,7 +586,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
           </div>
 
           <div v-if="targetFilter === 'All Providers' || targetFilter === 'Local Host'" class="launcher-card">
-            <div class="launcher-title">🖥️ Local Host</div>
+            <div class="launcher-title"><span class="ico-emoji" aria-hidden="true">🖥️</span><i class="ico-code codicon codicon-vm-active" aria-hidden="true"></i> <span>Local Host</span></div>
             <div class="meta-kv-row">
               <span>Endpoint</span>
               <strong>{{ info.host }}</strong>

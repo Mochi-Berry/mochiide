@@ -119,3 +119,19 @@
 - || Device slot || Slot perangkat
 - || No devices yet — a phone that scans the join QR gets its own port and its own workspace. || Belum ada perangkat — HP yang memindai QR bergabung mendapat port dan workspace sendiri.
 - || Lobby || Lobi
+# SCM panel / remote — remaining visible text
+- || Working tree clean — no pending SCM changes. || Pohon kerja bersih — tidak ada perubahan SCM tertunda.
+- || Staged || Ter-stage
+- || Staged. || Di-stage.
+- || Unstaged. || Batal di-stage.
+- || Changes discarded. || Perubahan dibuang.
+- || Binary files || File biner
+- || Initialized Git repository. || Repositori Git diinisialisasi.
+- || Enter a commit message first. || Masukkan pesan commit dulu.
+- || Changes committed! || Perubahan di-commit!
+- || Pulled repository! || Repositori ditarik!
+- || Cannot delete the current branch. || Tidak bisa menghapus branch saat ini.
+- || Repository URL is required. || URL repositori wajib diisi.
+- || Repository URL is required to pull into current project. || URL repositori wajib untuk menarik ke proyek aktif.
+- || Remote name and URL are required. || Nama remote dan URL wajib diisi.
+- || Host alias and HostName are required. || Alias host dan HostName wajib diisi.

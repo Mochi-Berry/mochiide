@@ -1,0 +1,204 @@
+# key || English || Indonesian    ("-" key = derived from the English text)
+# Bottom panel (PROBLEMS · MOCHI · IDE · DEBUG CONSOLE · TERMINAL · PORTS …), Run and Debug, Search,
+# Remote Explorer, notifications (bell), status bar overflow list, command palette commands.
+
+# Panel view tabs + overflow
+- || PROBLEMS || MASALAH
+- || DEBUG CONSOLE || KONSOL DEBUG
+- || PORTS || PORT
+- || QUERY RESULTS || HASIL KUERI
+- || COMMENTS || KOMENTAR
+- || Panel views || Tampilan panel
+- || Views || Tampilan
+- || Scroll Left || Gulir ke Kiri
+- || Scroll Right || Gulir ke Kanan
+
+# Panel views
+- || Filter (e.g. text, **/*.ts, !**/node_modules/**) || Filter (mis. teks, **/*.ts, !**/node_modules/**)
+- || Filter problems || Filter masalah
+- || No problems have been detected in the workspace. || Tidak ada masalah yang terdeteksi di workspace.
+- || mbjs runner · std console (read-only) || runner mbjs · konsol std (hanya-baca)
+- || Filter Mochi output || Filter output Mochi
+- || Copy All || Salin Semua
+- || Clear Output || Bersihkan Output
+- || No runs yet. Run a file (▶ Run / F5) and its console output appears here. || Belum ada run. Jalankan file (▶ Run / F5) dan output konsolnya muncul di sini.
+- || IDE log channel || Kanal log IDE
+- || IDE (UI trace · agent · MCP) || IDE (trace UI · agent · MCP)
+- || Gaps & Errors || Gap & Error
+- || Filter (grep, e.g. GAP|FAIL|mcp) || Filter (grep, mis. GAP|FAIL|mcp)
+- || Filter IDE log || Filter log IDE
+- || No log lines (yet). || Belum ada baris log.
+- || log unavailable || log tidak tersedia
+- || Evaluate an expression with mbjs. || Evaluasi ekspresi dengan mbjs.
+- || Evaluating… || Mengevaluasi…
+- || Evaluate expression (mbjs) || Evaluasi ekspresi (mbjs)
+- || Debug console input || Input konsol debug
+- || {count} port(s) || {count} port
+- || Forwarded Address || Alamat Diteruskan
+- || Running Process || Proses Berjalan
+- || Origin || Asal
+- || MochiBerry IDE server (mbjs) || Server IDE MochiBerry (mbjs)
+- || Auto Forwarded || Diteruskan Otomatis
+- || Hotspot device port || Port perangkat hotspot
+- || No query results. Results from database / SQL extensions appear here. || Tidak ada hasil kueri. Hasil dari ekstensi database / SQL muncul di sini.
+- || No comments have been added to this workspace yet. || Belum ada komentar di workspace ini.
+
+# Run and Debug
+- || Running… || Menjalankan…
+- || Run the active file with mbjs ({mode} · {target}). Console output goes to the MOCHI panel below. || Jalankan file aktif dengan mbjs ({mode} · {target}). Output konsol masuk ke panel MOCHI di bawah.
+- || Change runtime (Mochi Setup) || Ganti runtime (Mochi Setup)
+- || LAUNCH PROFILE || PROFIL PELUNCURAN
+- || LAST RUN || RUN TERAKHIR
+- || passed || lulus
+- || failed || gagal
+- || No run yet. || Belum ada run.
+- || VARIABLES || VARIABEL
+- || Not paused. Variables show while a debug session is paused. || Tidak dijeda. Variabel tampil saat sesi debug dijeda.
+- || BREAKPOINTS || BREAKPOINT
+- || Uncaught Exceptions || Exception Tidak Tertangkap
+- || No breakpoints. || Tidak ada breakpoint.
+- || Open Settings || Buka Pengaturan
+
+# Search
+- || SEARCH || CARI
+- || Replace || Ganti
+- || Toggle Replace || Alihkan Ganti
+- || Hide Replace || Sembunyikan Ganti
+- || Match Case (Alt+C) || Cocokkan Huruf Besar/Kecil (Alt+C)
+- || Match Case || Cocokkan Huruf Besar/Kecil
+- || Match Whole Word (Alt+W) || Cocokkan Seluruh Kata (Alt+W)
+- || Match Whole Word || Cocokkan Seluruh Kata
+- || Use Regular Expression (Alt+R) || Gunakan Ekspresi Reguler (Alt+R)
+- || Use Regular Expression || Gunakan Ekspresi Reguler
+- || Preserve Case (Alt+P) || Pertahankan Huruf Besar/Kecil (Alt+P)
+- || Preserve Case || Pertahankan Huruf Besar/Kecil
+- || Replace All (Ctrl+Alt+Enter) || Ganti Semua (Ctrl+Alt+Enter)
+- || Replace All || Ganti Semua
+- || Toggle Search Details || Alihkan Detail Pencarian
+- || Filters & Scope || Filter & Cakupan
+- || Collapse All || Ciutkan Semua
+- || Expand All || Bentangkan Semua
+- || Clear Search Results || Hapus Hasil Pencarian
+- || to list all. || untuk menampilkan semua.
+
+# Source Control welcome
+- || The folder currently open doesn't have a Git repository. You can initialize a repository which will enable source control features powered by Git. || Folder yang sedang dibuka belum memiliki repositori Git. Kamu bisa menginisialisasi repositori untuk mengaktifkan fitur kontrol sumber yang didukung Git.
+- || You can also clone a repository from a URL, or pull a GitHub repository into this folder. || Kamu juga bisa meng-clone repositori dari URL, atau menarik repositori GitHub ke folder ini.
+- || Clone Repository || Clone Repositori
+- || Commit All || Commit Semua
+
+# Remote Explorer
+- || Remote target type || Jenis target remote
+- || Git & GitHub Remote || Remote Git & GitHub
+- || Pull into Project || Pull ke Proyek
+- || Pulling… || Menarik…
+- || Clone New || Clone Baru
+- || Clone into a new repo folder and open it || Clone ke folder repo baru lalu buka
+- || Git pull failed. || Git pull gagal.
+- || Git clone failed. || Git clone gagal.
+- || Git {action} failed. || Git {action} gagal.
+- || Git {action} done. || Git {action} selesai.
+- || Remote "{name}" removed. || Remote "{name}" dihapus.
+- || Pulled from the Git remote. || Ditarik dari remote Git.
+- || Clone done. || Clone selesai.
+- || Enter the repo URL to clone. || Masukkan URL repo untuk di-clone.
+- || Opened {name} || Dibuka: {name}
+- || Copied: {cmd} || Disalin: {cmd}
+- || Hotspot workspace on :{port} || Workspace hotspot di :{port}
+- || Enable on :{port} || Aktifkan di :{port}
+- || off || mati
+- || idle || menganggur
+- || live || aktif
+- || No running containers registered. || Tidak ada container berjalan yang terdaftar.
+- || No WSL distributions installed. || Tidak ada distribusi WSL terpasang.
+- || PTY Bridge || Jembatan PTY
+- || Show join QR || Tampilkan QR gabung
+- || Show QR || Tampilkan QR
+- || Build with Rspack || Build dengan Rspack
+- || Add New SSH Host || Tambah Host SSH Baru
+- || Remove Remote || Hapus Remote
+
+# Extensions / Mochi Setup / Settings
+- || EXTENSIONS ({platform}) || EKSTENSI ({platform})
+- || Installed ({count}) || Terpasang ({count})
+- || 1. ENGINE EXECUTION MODE (Replaces mbjs CLI flags) || 1. MODE EKSEKUSI ENGINE (Menggantikan flag CLI mbjs)
+- || 2. TARGET PLATFORM & RENDERER || 2. PLATFORM TARGET & RENDERER
+- || 3. MOCHI MODULES (Replaces CLI installs — Click to toggle) || 3. MODUL MOCHI (Menggantikan instalasi CLI — klik untuk mengaktifkan/menonaktifkan)
+- || Extra Keys || Tombol Ekstra
+- || Backup & Restore || Cadangkan & Pulihkan
+- || Enable the Extension Host (EXTENSION HOST tab, Activate / Restart on extension pages) || Aktifkan Extension Host (tab EXTENSION HOST, Aktifkan / Mulai Ulang di halaman ekstensi)
+- || Cannot run (missing tools): || Tidak bisa jalan (tool kurang):
+- || Failing when used: || Gagal saat dipakai:
+- || No feature is blocked or failing. || Tidak ada fitur yang terblokir atau gagal.
+- || Save As failed 😿 || Gagal Simpan Sebagai 😿
+
+# Status bar overflow list + bell
+- || More status items || Item status lainnya
+- || Status bar items || Item status bar
+- || Go to Line/Column || Ke Baris/Kolom
+- || Select Encoding || Pilih Encoding
+- || Select Language Mode || Pilih Mode Bahasa
+- || Live sync || Sinkron langsung
+- || ready || siap
+- || {count} · shown || {count} · tampil
+- || {count} · hidden || {count} · tersembunyi
+- || Do Not Disturb || Jangan Ganggu
+- || {count} New Notifications || {count} Notifikasi Baru
+- || No Notifications || Tidak Ada Notifikasi
+
+# Notifications center
+- || NOTIFICATIONS || NOTIFIKASI
+- || NO NEW NOTIFICATIONS || TIDAK ADA NOTIFIKASI BARU
+- || Notifications || Notifikasi
+- || Clear All Notifications || Hapus Semua Notifikasi
+- || Toggle Do Not Disturb Mode || Alihkan Mode Jangan Ganggu
+- || Turn Off Do Not Disturb || Matikan Jangan Ganggu
+- || Hide Notifications || Sembunyikan Notifikasi
+- || Clear Notification || Hapus Notifikasi
+- || Run finished: {file} || Run selesai: {file}
+- || Run failed: {file} || Run gagal: {file}
+- || Show Output || Tampilkan Output
+- || Failed to save '{path}' || Gagal menyimpan '{path}'
+- || A new Mochi IDE build is available. || Build Mochi IDE baru tersedia.
+- || Reload || Muat Ulang
+
+# Command palette commands
+- || File: New File || File: File Baru
+- || File: New Folder || File: Folder Baru
+- || File: Save || File: Simpan
+- || File: Save As... || File: Simpan Sebagai...
+- || File: Save All || File: Simpan Semua
+- || View: Close Editor || Tampilan: Tutup Editor
+- || View: Close All Editors || Tampilan: Tutup Semua Editor
+- || View: Open Next Editor || Tampilan: Buka Editor Berikutnya
+- || View: Open Previous Editor || Tampilan: Buka Editor Sebelumnya
+- || View: Split Editor Right || Tampilan: Pisah Editor ke Kanan
+- || View: Split Editor Down || Tampilan: Pisah Editor ke Bawah
+- || View: Toggle Explorer || Tampilan: Alihkan Explorer
+- || View: Toggle Terminal || Tampilan: Alihkan Terminal
+- || View: Toggle Agent Panel || Tampilan: Alihkan Panel Agen
+- || View: Toggle Status Bar || Tampilan: Alihkan Status Bar
+- || View: Reset Layout || Tampilan: Atur Ulang Tata Letak
+- || View: Zoom In || Tampilan: Perbesar
+- || View: Zoom Out || Tampilan: Perkecil
+- || View: Reset Zoom || Tampilan: Atur Ulang Zoom
+- || Preferences: Color Theme || Preferensi: Tema Warna
+- || Preferences: Open Settings || Preferensi: Buka Pengaturan
+- || Preferences: Toggle Auto Save || Preferensi: Alihkan Simpan Otomatis
+- || Explorer: New File || Explorer: File Baru
+- || Explorer: New Project || Explorer: Proyek Baru
+- || Explorer: Load Project || Explorer: Muat Proyek
+- || Git: Clone Repository || Git: Clone Repositori
+- || Run: Show Run Output || Jalankan: Tampilkan Output Run
+- || Run: Run Project || Jalankan: Jalankan Proyek
+- || Run: Run Sample Snippet || Jalankan: Jalankan Cuplikan Contoh
+- || Edit: Undo || Edit: Urungkan
+- || Edit: Redo || Edit: Ulangi
+- || Edit: Copy || Edit: Salin
+- || Edit: Cut || Edit: Potong
+- || Edit: Paste || Edit: Tempel
+- || Edit: Select All || Edit: Pilih Semua
+- || Editor: Focus Editor || Editor: Fokuskan Editor
+- || History: Open Recent Activity || Riwayat: Buka Aktivitas Terbaru
+- || Mochi: Setup || Mochi: Atur
+- || Web: Search the Internet || Web: Cari di Internet

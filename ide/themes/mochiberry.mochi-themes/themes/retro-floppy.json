@@ -365,6 +365,7 @@
     "decor": [
       "paper"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#14244a",
       "--ink-soft": "#5d6880",

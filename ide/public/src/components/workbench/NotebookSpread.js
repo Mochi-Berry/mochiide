@@ -54,6 +54,8 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
       selectedPaths: { type: Array, default: () => [] },
       focusedPath: { type: String, default: "" },
       activeFile: { type: Object, default: null },
+      cursorLine: { type: Number, default: 1 },
+      explorerClipboard: { type: Object, default: null },
       breadcrumbSegments: { type: Array, required: true },
       editorFontSize: { type: String, default: "13.5px" },
       isDrawerOpen: { type: Boolean, default: false },
@@ -123,6 +125,19 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
       "file-context",
       "folder-context",
       "explorer-context",
+      "refresh-explorer",
+      "collapse-all",
+      "create-entry",
+      "move-entries",
+      "rename-entry",
+      "clipboard-entries",
+      "paste-entries",
+      "clear-clipboard",
+      "explorer-undo",
+      "explorer-redo",
+      "open-to-side",
+      "open-diff-doc",
+      "restore-content",
       "tab-context",
       "editor-context",
       "load-media"
@@ -456,6 +471,9 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
           :selected-paths="selectedPaths"
           :focused-path="focusedPath"
           :is-drawer-open="isDrawerOpen"
+          :active-file="activeFile"
+          :cursor-line="cursorLine"
+          :clipboard="explorerClipboard"
           @select-file="$emit('select-file', $event)"
           @toggle-folder="$emit('toggle-folder', $event)"
           @open-modal="$emit('open-modal', $event)"
@@ -469,6 +487,20 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
           @file-context="$emit('file-context', $event)"
           @folder-context="$emit('folder-context', $event)"
           @explorer-context="$emit('explorer-context', $event)"
+          @refresh-explorer="$emit('refresh-explorer')"
+          @collapse-all="$emit('collapse-all')"
+          @create-entry="$emit('create-entry', $event)"
+          @move-entries="$emit('move-entries', $event)"
+          @rename-entry="$emit('rename-entry', $event)"
+          @clipboard-entries="$emit('clipboard-entries', $event)"
+          @paste-entries="$emit('paste-entries', $event)"
+          @clear-clipboard="$emit('clear-clipboard')"
+          @explorer-undo="$emit('explorer-undo')"
+          @explorer-redo="$emit('explorer-redo')"
+          @open-to-side="$emit('open-to-side', $event)"
+          @open-diff="$emit('open-diff-doc', $event)"
+          @restore-content="$emit('restore-content', $event)"
+          @jump-result="$emit('jump-result', $event)"
         />
         <SearchSidebar
           v-else-if="activeSidebarView === 'search'"
@@ -587,6 +619,8 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
 
             <EditorBreadcrumbs
               :segments="breadcrumbSegments"
+              :files="files"
+              :active-file-key="activeFileKey"
               :exec-mode="setupState.execMode"
               :target-os="setupState.targetOs"
               :file-icon="activeFileIcon"
@@ -597,6 +631,7 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
               :media-fit-mode="mediaFitMode"
               :media-resolution="mediaResolution"
               @open-setup="$emit('open-modal', 'mochiSetup')"
+              @select-file="$emit('select-file', $event)"
               @media-zoom-out="mediaZoomOut"
               @media-zoom-in="mediaZoomIn"
               @media-zoom-reset="mediaZoomReset"
@@ -678,6 +713,7 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
             v-else
             :group="egGroup(gid)"
             :files="files"
+            :project-name="projectName"
             :focused="egFocused === gid"
             :can-split-right="egCanSplitRight(gid)"
             :can-split-down="egCanSplitDown()"
@@ -694,6 +730,7 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
             @split-right="editorGroups.splitRight(gid)"
             @split-down="editorGroups.splitDown(gid)"
             @close-group="editorGroups.closeGroup(gid)"
+            @open-file="editorGroups.openInGroup(gid, $event); editorGroups.focusGroup(gid)"
             @update-file-content="$emit('update-file-content', $event)"
             @load-media="$emit('load-media', $event)"
             @refresh-scm="$emit('refresh-scm')"

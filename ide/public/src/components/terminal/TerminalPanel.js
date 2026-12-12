@@ -1,27 +1,70 @@
 window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, module) => {
   const { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } = window.Vue;
   const { ptySinks } = _require("composables/useTerminal");
+  const PanelViews = _require("components/terminal/PanelViews");
+  /* VS Code bottom panel views; TERMINAL is this component's own view */
+  const PANEL_TABS = [
+    { id: "problems", label: "PROBLEMS", icon: "⚠️", codicon: "warning" },
+    { id: "mochi", label: "MOCHI", icon: "🍡", codicon: "output" },
+    { id: "ide", label: "IDE", icon: "🧭", codicon: "debug-console" },
+    { id: "debug", label: "DEBUG CONSOLE", icon: "🐞", codicon: "debug" },
+    { id: "terminal", label: "TERMINAL", icon: "💻", codicon: "terminal" },
+    { id: "ports", label: "PORTS", icon: "🔌", codicon: "plug" },
+    { id: "query", label: "QUERY RESULTS", icon: "🗃️", codicon: "database" },
+    { id: "comments", label: "COMMENTS", icon: "💬", codicon: "comment-discussion" }
+  ];
   const { SELECT_HOLD_MS, HOLD_MOVE_TOLERANCE, cancelHoldMenu } = _require("services/touchTiming");
 
   /* Terminal rendering follows VSCode: one xterm.js instance per terminal tab,
    * fed with the raw ConPTY byte stream. xterm handles alternate screen,
    * scroll regions, 256/true colour, bracketed paste and mouse reporting, so
    * full-screen TUIs (opencode, vim, htop...) and clicks inside them work. */
-  function xtermTheme() {
-    const dark = document.body.classList.contains("theme-vscode-100");
-    if (dark) {
-      return {
-        background: "#181818", foreground: "#cccccc", cursor: "#aeafad",
-        selectionBackground: "#264f78"
-      };
+  /* xterm colors follow the active theme: the background is the terminal panel's own surface
+   * (one color from frame to text area), the ANSI palette is the theme's terminal.ansi* when it
+   * has one, otherwise VS Code's default dark or light palette by the surface brightness. */
+  const ANSI_DARK = {
+    black: "#000000", red: "#cd3131", green: "#0dbc79", yellow: "#e5e510", blue: "#2472c8", magenta: "#bc3fbc", cyan: "#11a8cd", white: "#e5e5e5",
+    brightBlack: "#666666", brightRed: "#f14c4c", brightGreen: "#23d18b", brightYellow: "#f5f543", brightBlue: "#3b8eea", brightMagenta: "#d670d6", brightCyan: "#29b8db", brightWhite: "#e5e5e5"
+  };
+  const ANSI_LIGHT = {
+    black: "#2d1e38", red: "#cf222e", green: "#1a7f37", yellow: "#9a6700", blue: "#0969da", magenta: "#8250df", cyan: "#1b7c83", white: "#6e7781",
+    brightBlack: "#57606a", brightRed: "#a40e26", brightGreen: "#116329", brightYellow: "#7d4e00", brightBlue: "#218bff", brightMagenta: "#a475f9", brightCyan: "#3192aa", brightWhite: "#8c959f"
+  };
+  function parseRgb(s) {
+    const m = /rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)(?:[ ,/]+([\d.]+))?/.exec(s || "");
+    if (m) return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
+    const h = /^#([0-9a-f]{3,8})$/i.exec(String(s || "").trim());
+    if (!h) return null;
+    let x = h[1];
+    if (x.length <= 4) x = x.split("").map((ch) => ch + ch).join("");
+    return { r: parseInt(x.slice(0, 2), 16), g: parseInt(x.slice(2, 4), 16), b: parseInt(x.slice(4, 6), 16), a: x.length >= 8 ? parseInt(x.slice(6, 8), 16) / 255 : 1 };
+  }
+  /** the first opaque background from el upwards */
+  function surfaceOf(el) {
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+      const c = parseRgb(getComputedStyle(e).backgroundColor);
+      if (c && c.a > 0.5) return c;
     }
+    return { r: 255, g: 253, b: 254, a: 1 };
+  }
+  function xtermTheme(el) {
+    const css = getComputedStyle(document.documentElement);
+    const v = (name) => css.getPropertyValue(name).trim();
+    const panel = (el && el.closest(".terminal-panel")) || document.querySelector(".terminal-panel");
+    const bg = surfaceOf(panel || document.body);
+    const hex = "#" + [bg.r, bg.g, bg.b].map((n) => Math.round(n).toString(16).padStart(2, "0")).join("");
+    const dark = (0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b) / 255 < 0.5;
+    const base = dark ? ANSI_DARK : ANSI_LIGHT;
+    const ansi = {};
+    for (const k of Object.keys(base)) ansi[k] = v("--theme-term-ansi-" + k.toLowerCase()) || base[k];
+    const fg = v("--theme-terminal-fg") || (panel ? getComputedStyle(panel).color : "") || (dark ? "#cccccc" : "#2d1e38");
     return {
-      background: "#fffdfe", foreground: "#2d1e38", cursor: "#ff5ca8", cursorAccent: "#ffffff",
-      selectionBackground: "rgba(255, 92, 168, 0.28)",
-      black: "#2d1e38", red: "#cf222e", green: "#1a7f37", yellow: "#9a6700",
-      blue: "#0969da", magenta: "#8250df", cyan: "#1b7c83", white: "#6e7781",
-      brightBlack: "#57606a", brightRed: "#a40e26", brightGreen: "#116329", brightYellow: "#7d4e00",
-      brightBlue: "#218bff", brightMagenta: "#a475f9", brightCyan: "#3192aa", brightWhite: "#8c959f"
+      ...ansi,
+      background: hex,
+      foreground: fg,
+      cursor: v("--theme-term-cursor") || (dark ? "#aeafad" : "#ff5ca8"),
+      cursorAccent: hex,
+      selectionBackground: v("--theme-term-selection") || (dark ? "rgba(38, 79, 120, 0.85)" : "rgba(255, 92, 168, 0.28)")
     };
   }
 
@@ -35,8 +78,11 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
       shellProfiles: { type: Array, default: () => [] },
       activeTerminalId: { type: String, default: null },
       activeTerminal: { type: Object, default: null },
-      projectName: { type: String, default: "mochiberry-app" }
+      projectName: { type: String, default: "mochiberry-app" },
+      lastRunResult: { type: Object, default: null },
+      setupState: { type: Object, default: () => ({}) }
     },
+    components: { PanelViews },
     emits: [
       "resize",
       "close-panel",
@@ -57,6 +103,120 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
     ],
     setup(props, { emit }) {
       const panelRef = ref(null);
+      const panelTab = ref(PANEL_TABS.some((t) => t.id === localStorage.getItem("mbbide_panel_tab")) ? localStorage.getItem("mbbide_panel_tab") : "terminal");
+      function selectPanelTab(id) {
+        panelTab.value = id;
+        try { localStorage.setItem("mbbide_panel_tab", id); } catch (_e) { /* private mode */ }
+        // xterm measures its box: refit once the terminal view is visible again
+        if (id === "terminal") nextTick(() => window.dispatchEvent(new Event("resize")));
+        viewsMenuOpen.value = false;
+        nextTick(() => {
+          relayoutTabs();
+          const el = tabsRef.value && tabsRef.value.querySelector(".panel-tab.active");
+          if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+        });
+      }
+
+      /* panel view tabs that do not fit: < > arrows; really narrow: only the active view + a
+       * "…" menu with every view (VS Code's overflow) */
+      const headerRef = ref(null);
+      const tabsWrapRef = ref(null);
+      const tabsRef = ref(null);
+      const tabsMode = ref("fit");
+      const tabsCanLeft = ref(false);
+      const tabsCanRight = ref(false);
+      const viewsMenuOpen = ref(false);
+      const viewsMenuStyle = ref({});
+      const NARROW_TABS_PX = 150;
+      let tabsBusy = false;
+      let tabsRo = null;
+      let tabsLastW = -1;
+      function updateTabArrows() {
+        const t = tabsRef.value;
+        if (!t) return;
+        tabsCanLeft.value = t.scrollLeft > 2;
+        tabsCanRight.value = t.scrollLeft + t.clientWidth < t.scrollWidth - 2;
+      }
+      async function relayoutTabs() {
+        if (tabsBusy) return;
+        tabsBusy = true;
+        try {
+          tabsMode.value = "fit";
+          await nextTick();
+          const t = tabsRef.value;
+          const wrap = tabsWrapRef.value;
+          if (!t || !wrap) return;
+          if (t.scrollWidth <= t.clientWidth + 1) tabsMode.value = "fit";
+          else tabsMode.value = wrap.clientWidth >= NARROW_TABS_PX ? "scroll" : "menu";
+          if (tabsMode.value === "fit") viewsMenuOpen.value = false;
+          await nextTick();
+          updateTabArrows();
+          const tr = tabsRef.value;
+          const el = tr && tr.querySelector(".panel-tab.active");
+          if (tabsMode.value === "scroll" && el) {
+            if (el.offsetLeft < tr.scrollLeft || el.offsetLeft + el.offsetWidth > tr.scrollLeft + tr.clientWidth) tr.scrollLeft = Math.max(0, el.offsetLeft - 24);
+            updateTabArrows();
+          }
+        } finally {
+          tabsBusy = false;
+        }
+      }
+      function scrollTabs(dir) {
+        const t = tabsRef.value;
+        if (!t) return;
+        t.scrollBy({ left: dir * Math.max(60, t.clientWidth * 0.7), behavior: "smooth" });
+        window.setTimeout(updateTabArrows, 350);
+      }
+      function toggleViewsMenu(e) {
+        viewsMenuOpen.value = !viewsMenuOpen.value;
+        if (!viewsMenuOpen.value) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        const width = Math.min(240, window.innerWidth - 8);
+        const left = Math.max(4, Math.min(r.left, window.innerWidth - width - 4));
+        const below = window.innerHeight - r.bottom;
+        viewsMenuStyle.value = below > 220
+          ? { left: left + "px", top: r.bottom + 2 + "px", width: width + "px" }
+          : { left: left + "px", bottom: window.innerHeight - r.top + 2 + "px", width: width + "px" };
+      }
+      function onViewsMenuDown(e) {
+        if (!viewsMenuOpen.value) return;
+        const t = e.target;
+        if (t && t.closest && (t.closest(".panel-views-menu") || t.closest(".panel-tabs-more"))) return;
+        viewsMenuOpen.value = false;
+      }
+      function attachTabsObserver() {
+        if (tabsRo) tabsRo.disconnect();
+        tabsLastW = -1;
+        if (typeof ResizeObserver !== "function" || !headerRef.value) return;
+        // the header width AND its neighbours (terminal tabs, actions, Mode button) decide the room
+        // for the view tabs; the view tabs' own box is left out so a mode change cannot loop
+        const others = () => [headerRef.value, ...headerRef.value.querySelectorAll(".terminal-tabs-area > :not(.panel-tabs-wrap), .terminal-header > :not(.terminal-tabs-area)")];
+        tabsRo = new ResizeObserver(() => {
+          const w = others().map((el) => Math.round(el.getBoundingClientRect().width)).join(",");
+          if (w === tabsLastW) return;
+          tabsLastW = w;
+          scheduleRelayout();
+        });
+        for (const el of others()) tabsRo.observe(el);
+      }
+      let relayoutTimer = 0;
+      function scheduleRelayout(ms = 60) {
+        window.clearTimeout(relayoutTimer);
+        relayoutTimer = window.setTimeout(relayoutTabs, ms);
+      }
+      const onPanelView = (e) => { const id = e && e.detail; if (PANEL_TABS.some((t) => t.id === id)) selectPanelTab(id); };
+      window.addEventListener("mbbide:panel-view", onPanelView);
+      window.addEventListener("pointerdown", onViewsMenuDown, true);
+      let offLang = null;
+      try { if (window.__MBB_I18N) offLang = window.__MBB_I18N.onChange(() => window.setTimeout(relayoutTabs, 50)); } catch (_e) { /* no i18n */ }
+      onBeforeUnmount(() => {
+        window.removeEventListener("mbbide:panel-view", onPanelView);
+        window.removeEventListener("pointerdown", onViewsMenuDown, true);
+        if (tabsRo) tabsRo.disconnect();
+        if (offLang) offLang();
+      });
+      watch(() => [props.open, props.terminals.length, panelTab.value], () => nextTick(() => { attachTabsObserver(); relayoutTabs(); }));
+      onMounted(() => nextTick(() => { attachTabsObserver(); relayoutTabs(); }));
       const logRef = ref(null);
       const inputRef = ref(null);
       const ptyLogRef = ref(null);
@@ -101,7 +261,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
           scrollback: 5000,
           allowProposedApi: true,
           macOptionIsMeta: true,
-          theme: xtermTheme(),
+          theme: xtermTheme(el),
           // Same hint VSCode passes so xterm applies ConPTY reflow heuristics.
           windowsPty: { backend: "conpty", buildNumber: 19045 }
         });
@@ -184,10 +344,25 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
         const screen = () => el.querySelector(".xterm-screen") || el;
         const onScrollbar = (target) => !!(target && target.closest && target.closest(".scrollbar, .slider"));
 
+        /* The IDE fallback zoom sets CSS zoom on <body>, which scales getBoundingClientRect()
+         * (visual px) but NOT xterm's internal cell metrics or CSS left/top (layout px). Every
+         * coordinate crossing that boundary must be converted, or touches land off-target
+         * (measured: col 5 -> col 8 @1.5x, col 4 @0.75x, col 11 @2x) and the pill/handles
+         * overshoot by the zoom factor. */
+        function zoomFactor() {
+          let z = 1;
+          try { z = parseFloat(window.getComputedStyle(document.body).zoom); } catch (_e) { /* no CSS zoom */ }
+          return z > 0 ? z : 1;
+        }
+
         function fire(type, t, extra = {}) {
+          const z = zoomFactor();
           const init = {
             bubbles: true, cancelable: true, view: window,
-            clientX: t.clientX, clientY: t.clientY, screenX: t.screenX, screenY: t.screenY,
+            // xterm converts these with its layout (unscaled) cell width, so hand it
+            // layout-space coords even though the touch reports visual-space ones.
+            clientX: t.clientX / z, clientY: t.clientY / z,
+            screenX: t.screenX, screenY: t.screenY,
             button: 0, buttons: type === "mouseup" ? 0 : 1, detail: 1, ...extra
           };
           // xterm attaches mousedown to the screen and mousemove/up to document.
@@ -287,7 +462,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
               '<button type="button" data-act="copy">📋 Salin</button>' +
               '<button type="button" data-act="paste">📥 Tempel</button>' +
               '<button type="button" data-act="all">⬚ Semua</button>' +
-              '<button type="button" data-act="close" aria-label="Tutup">✕</button>';
+              '<button type="button" data-act="close" aria-label="Close">✕</button>';
             pill.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the keyboard
             pill.addEventListener("touchstart", (e) => e.stopPropagation(), { passive: true });
             pill.addEventListener("click", (e) => {
@@ -311,8 +486,11 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
           // Like Termux: the menu floats ABOVE the selected block, never on it or on the
           // needles (they hang below the first / last line). No room above -> below the lower
           // needle. Falls back to the finger position without a selection.
-          let cx = x - r.left;
-          let top = y - r.top - h - 18;
+          // Rects are visual px but style.left/top are layout px (scaled by body zoom), so
+          // convert the visual positions into layout units or the pill drifts off-target.
+          const z = zoomFactor();
+          let cx = (x - r.left) / z;
+          let top = (y - r.top) / z - h - 18;
           const pos = term.hasSelection() && term.getSelectionPosition();
           if (pos) {
             const sr = screen().getBoundingClientRect();
@@ -321,8 +499,8 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
             const vy = term.buffer.active.viewportY;
             const firstRow = Math.max(0, pos.start.y - vy);
             const lastRow = Math.min(term.rows - 1, pos.end.y - vy - (pos.end.x === 0 && pos.end.y > pos.start.y ? 1 : 0));
-            const offX = sr.left - r.left;
-            const offY = sr.top - r.top;
+            const offX = (sr.left - r.left) / z;
+            const offY = (sr.top - r.top) / z;
             const x0 = pos.start.y === pos.end.y ? pos.start.x : 0;
             const x1 = pos.start.y === pos.end.y ? pos.end.x : term.cols;
             cx = offX + ((x0 + x1) / 2) * cw;
@@ -330,10 +508,10 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
             const needle = 24; // needle height under the last line
             const below = offY + (lastRow + 1) * ch + needle + GAP;
             if (above >= 2) top = above;
-            else if (below + h <= r.height - 2) top = below;
+            else if (below + h <= r.height / z - 2) top = below;
             else top = 2; // tall selection: stay at the top edge, clear of the lower needle
           }
-          const left = Math.min(Math.max(4, cx - w / 2), Math.max(4, r.width - w - 4));
+          const left = Math.min(Math.max(4, cx - w / 2), Math.max(4, r.width / z - w - 4));
           pill.style.left = left + "px";
           pill.style.top = Math.max(2, top) + "px";
         }
@@ -418,9 +596,11 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
           const er = el.getBoundingClientRect();
           const cw = sr.width / Math.max(1, term.cols);
           const ch = sr.height / Math.max(1, term.rows);
+          const z = zoomFactor();
           h.style.display = "block";
-          h.style.left = (sr.left - er.left + col * cw) + "px";
-          h.style.top = (sr.top - er.top + (vrow + 1) * ch) + "px";
+          // sr/er are visual px; style.left/top are layout px under body zoom.
+          h.style.left = ((sr.left - er.left) / z + col * cw / z) + "px";
+          h.style.top = ((sr.top - er.top) / z + (vrow + 1) * ch / z) + "px";
         }
         function positionHandles() {
           const pos = fingerSel && term.hasSelection() ? term.getSelectionPosition() : null;
@@ -1005,7 +1185,16 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
         });
       });
 
+      // theme switch: repaint every terminal with the new colors (no reload)
+      const onThemeApplied = () => requestAnimationFrame(() => {
+        for (const entry of xterms.values()) {
+          try { entry.term.options.theme = xtermTheme(entry.el || null); } catch { /* disposed */ }
+        }
+      });
+      window.addEventListener("mbb-theme-applied", onThemeApplied);
+
       onBeforeUnmount(() => {
+        window.removeEventListener("mbb-theme-applied", onThemeApplied);
         for (const id of Array.from(xterms.keys())) disposeXterm(id);
         document.removeEventListener("mousedown", handleOutsideMenus);
         if (resizeObserver) resizeObserver.disconnect();
@@ -1033,6 +1222,21 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
       );
 
       return {
+        PANEL_TABS,
+        panelTab,
+        selectPanelTab,
+        headerRef,
+        tabsWrapRef,
+        tabsRef,
+        tabsMode,
+        scheduleRelayout,
+        tabsCanLeft,
+        tabsCanRight,
+        updateTabArrows,
+        scrollTabs,
+        viewsMenuOpen,
+        viewsMenuStyle,
+        toggleViewsMenu,
         panelRef,
         logRef,
         inputRef,
@@ -1093,11 +1297,47 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
         ></div>
 
         <div class="terminal-panel-inner">
-          <div class="terminal-header">
+          <div ref="headerRef" class="terminal-header" @pointerleave="scheduleRelayout(120)">
             <div class="terminal-tabs-area">
-              <span class="terminal-heading">TERMINAL</span>
+              <div ref="tabsWrapRef" class="panel-tabs-wrap" :class="'pt-mode-' + tabsMode">
+              <button v-if="tabsMode === 'scroll'" type="button" class="panel-tabs-nav" :disabled="!tabsCanLeft" title="Scroll Left" aria-label="Scroll Left" @click="scrollTabs(-1)"><span class="ico-emoji" aria-hidden="true">‹</span><i class="ico-code codicon codicon-chevron-left" aria-hidden="true"></i></button>
+              <div ref="tabsRef" class="panel-tabs" role="tablist" aria-label="Panel views" @scroll.passive="updateTabArrows">
+                <button
+                  v-for="pt in PANEL_TABS"
+                  :key="pt.id"
+                  type="button"
+                  role="tab"
+                  class="panel-tab"
+                  :class="{ active: panelTab === pt.id, 'is-terminal': pt.id === 'terminal' }"
+                  :aria-selected="panelTab === pt.id ? 'true' : 'false'"
+                  :title="pt.label"
+                  @click="selectPanelTab(pt.id)"
+                ><span class="panel-tab-emoji" aria-hidden="true">{{ pt.icon }}</span><span class="panel-tab-label">{{ pt.label }}</span><span v-if="pt.id === 'problems'" class="panel-tab-badge">0</span></button>
+              </div>
+              <button v-if="tabsMode === 'scroll'" type="button" class="panel-tabs-nav" :disabled="!tabsCanRight" title="Scroll Right" aria-label="Scroll Right" @click="scrollTabs(1)"><span class="ico-emoji" aria-hidden="true">›</span><i class="ico-code codicon codicon-chevron-right" aria-hidden="true"></i></button>
+              <button v-if="tabsMode === 'menu'" type="button" class="panel-tabs-nav panel-tabs-more" :class="{ open: viewsMenuOpen }" title="Views" aria-label="Views" :aria-expanded="viewsMenuOpen ? 'true' : 'false'" @click="toggleViewsMenu"><span class="ico-emoji" aria-hidden="true">…</span><i class="ico-code codicon codicon-ellipsis" aria-hidden="true"></i></button>
+              </div>
+              <teleport to="body">
+                <div v-if="viewsMenuOpen" class="panel-views-menu pastel-popup-menu" :style="viewsMenuStyle" role="menu" aria-label="Views">
+                  <button
+                    v-for="pt in PANEL_TABS"
+                    :key="'menu:' + pt.id"
+                    type="button"
+                    role="menuitemradio"
+                    class="panel-views-row"
+                    :class="{ active: panelTab === pt.id }"
+                    :aria-checked="panelTab === pt.id ? 'true' : 'false'"
+                    @click="selectPanelTab(pt.id)"
+                  >
+                    <span class="panel-views-check" aria-hidden="true"><span class="ico-emoji">{{ panelTab === pt.id ? '✓' : '' }}</span><i v-if="panelTab === pt.id" class="ico-code codicon codicon-check"></i></span>
+                    <span class="panel-views-ico" aria-hidden="true"><span class="ico-emoji">{{ pt.icon }}</span><i class="ico-code codicon" :class="'codicon-' + pt.codicon"></i></span>
+                    <span class="panel-views-label">{{ pt.label }}</span>
+                    <span v-if="pt.id === 'problems'" class="panel-tab-badge">0</span>
+                  </button>
+                </div>
+              </teleport>
 
-              <div class="terminal-tabs" role="tablist">
+              <div v-show="panelTab === 'terminal'" class="terminal-tabs" role="tablist">
                 <div
                   v-for="tab in terminals"
                   :key="tab.id"
@@ -1117,7 +1357,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
                 </div>
               </div>
 
-              <div ref="addMenuRef" class="term-menu-wrap">
+              <div v-show="panelTab === 'terminal'" ref="addMenuRef" class="term-menu-wrap">
                 <div class="term-plus-split">
                   <button
                     type="button"
@@ -1170,7 +1410,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
             </div>
 
             <div class="terminal-actions">
-              <div v-if="activeTerminal" ref="modeMenuRef" class="term-menu-wrap">
+              <div v-if="activeTerminal" v-show="panelTab === 'terminal'" ref="modeMenuRef" class="term-menu-wrap">
                 <button
                   type="button"
                   class="mini-icon-btn"
@@ -1212,6 +1452,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
                 </div>
               </div>
               <button
+                v-show="panelTab === 'terminal'"
                 type="button"
                 class="mini-icon-btn"
                 title="Clear terminal output"
@@ -1232,8 +1473,17 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
             </div>
           </div>
 
+          <PanelViews
+            v-if="panelTab !== 'terminal'"
+            class="terminal-body panel-views-body"
+            :view="panelTab"
+            :last-run-result="lastRunResult"
+            :setup-state="setupState"
+          />
+
           <div
             v-if="isPtyTab(activeTerminal) && useXterm"
+            v-show="panelTab === 'terminal'"
             class="terminal-body xterm-wrap"
             :class="{ focused: ptyFocused }"
           >
@@ -1248,6 +1498,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
 
           <div
             v-else-if="isPtyTab(activeTerminal)"
+            v-show="panelTab === 'terminal'"
             ref="ptyLogRef"
             class="terminal-body pty-viewport"
             :class="{ focused: ptyFocused }"
@@ -1286,6 +1537,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
 
           <div
             v-else-if="activeTerminal"
+            v-show="panelTab === 'terminal'"
             ref="logRef"
             class="terminal-body"
             @click="focusInput"

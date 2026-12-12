@@ -371,6 +371,7 @@
       "city",
       "glitter"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#4a3358",
       "--ink-soft": "#84748d",

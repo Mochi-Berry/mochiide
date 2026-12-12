@@ -4,7 +4,7 @@
  * themes of installed extensions (.vsix from Open VSX / disk), imported themes (.ide/themes),
  * plus popular VS Code Marketplace themes to install from Open VSX in one tap.
  */
-window.__MBB.define("components/settings/ThemeGallery", (require, exports) => {
+window.__MBB.define("components/settings/ThemeGallery", (require, exports, module) => {
   const { defineComponent, ref, computed } = window.Vue;
 
   /* the order of the Mochi groups (ids from the theme package's mochi.category) */
@@ -42,7 +42,7 @@ window.__MBB.define("components/settings/ThemeGallery", (require, exports) => {
     { label: "Palenight Theme", search: "palenight" }
   ];
 
-  exports.default = defineComponent({
+  module.exports = defineComponent({
     name: "ThemeGallery",
     props: {
       themes: { type: Array, default: () => [] },

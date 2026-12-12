@@ -1,0 +1,20 @@
+{
+  "name": "mochibake",
+  "version": "0.1.0",
+  "description": "WebView2 host for MochiBerry — a minimal Chromium WebView that bundles NO browser engine. It drives the OS-installed Edge WebView2 runtime and links the WebView2 loader statically, so the exe is ~2.9MB with no WebView2Loader.dll to ship (contrast: the CEF embedder bundles a ~160MB libcef.dll).",
+  "main": "index.js",
+  "type": "module",
+  "mochi": {
+    "kind": "native-app",
+    "engine": "webview2",
+    "entry": "src/mochibake.cc",
+    "build": "build-mochibake.sh",
+    "output": "bin/mochibake.exe",
+    "toolchain": "MinGW g++ + gcc (static WebView2LoaderStatic.lib; MSVC runtime shims in src/msvc_shim.c + src/msvc_alias.s)",
+    "noBundledEngine": true,
+    "runtimeRequirement": "Microsoft WebView2 Runtime (Edge, preinstalled on Win11 / most Win10)",
+    "usage": "mochibake.exe [url] [--remote-debugging-port=PORT]"
+  },
+  "keywords": ["mochiberry", "webview2", "edge", "chromium", "embed", "no-dll"],
+  "license": "MIT"
+}

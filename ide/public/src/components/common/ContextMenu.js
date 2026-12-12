@@ -149,7 +149,7 @@ window.__MBB.define("components/common/ContextMenu", (_require, _exports, module
             @click="handleSelect(item)"
           >
             <span class="popup-item-left">
-              <span v-if="item.icon">{{ item.icon }}</span>
+              <span v-if="item.icon" class="popup-ctx-icon" aria-hidden="true">{{ item.icon }}</span>
               <span>{{ item.label }}</span>
             </span>
             <span v-if="item.shortcut" class="popup-shortcut">{{ item.shortcut }}</span>

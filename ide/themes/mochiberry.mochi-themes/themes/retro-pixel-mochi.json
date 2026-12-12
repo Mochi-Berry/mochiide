@@ -366,6 +366,7 @@
       "pixel",
       "grid"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#24182e",
       "--ink-soft": "#6a6271",

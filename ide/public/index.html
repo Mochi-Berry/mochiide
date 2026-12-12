@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
     <title>MochiBerry BundleIDE (MBBIDE)</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/vendor/codicons/codicon-inline.css" />
+    <link rel="stylesheet" href="/vendor/codicons/vsicons-inline.css" />
     <link rel="stylesheet" href="/vendor/xterm.css" />
     <link rel="stylesheet" href="/styles/tokens.css" />
     <link rel="stylesheet" href="/styles/workbench.css" />
@@ -25,6 +27,10 @@
     <script src="/src/constants/ideDefaults.js"></script>
     <script src="/src/data/extensionsCatalog.js"></script>
     <script src="/src/services/apiClient.js"></script>
+    <script src="/src/services/notifications.js"></script>
+    <script src="/src/services/outlineSymbols.js"></script>
+    <script src="/src/services/localHistory.js"></script>
+    <script src="/src/services/lineDiff.js"></script>
     <script src="/src/services/ideTrace.js"></script>
     <script src="/src/services/featureFlags.js"></script>
     <script src="/src/services/touchTiming.js"></script>
@@ -49,6 +55,7 @@
     <script src="/src/components/layout/TitleBar.js"></script>
     <script src="/src/components/layout/ActionToolbar.js"></script>
     <script src="/src/components/layout/ActivityBar.js"></script>
+    <script src="/src/components/layout/NotificationCenter.js"></script>
     <script src="/src/components/layout/StatusBar.js"></script>
     <script src="/src/components/workbench/MascotPolaroids.js"></script>
     <script src="/src/components/workbench/SpiralSpine.js"></script>
@@ -57,6 +64,8 @@
     <script src="/src/components/workbench/CodeEditor.js"></script>
     <script src="/src/components/workbench/MediaViewer.js"></script>
     <script src="/src/components/workbench/ExtensionDetailView.js"></script>
+    <script src="/src/components/workbench/ExplorerOutline.js"></script>
+    <script src="/src/components/workbench/ExplorerTimeline.js"></script>
     <script src="/src/components/workbench/ExplorerSidebar.js"></script>
     <script src="/src/components/workbench/SearchSidebar.js"></script>
     <script src="/src/components/workbench/ScmSidebar.js"></script>
@@ -69,6 +78,7 @@
     <script src="/src/components/workbench/EmptyEditorWelcome.js"></script>
     <script src="/src/components/workbench/EditorGroupPane.js"></script>
     <script src="/src/components/workbench/NotebookSpread.js"></script>
+    <script src="/src/components/terminal/PanelViews.js"></script>
     <script src="/src/components/terminal/TerminalPanel.js"></script>
     <script src="/src/components/modals/BaseModal.js"></script>
     <script src="/src/components/modals/MochiSetupModal.js"></script>
@@ -84,6 +94,7 @@
     <script src="/src/components/modals/SettingsModal.js"></script>
     <script src="/src/components/modals/RunOutputModal.js"></script>
     <script src="/src/components/modals/MbjsLaunchModal.js"></script>
+    <script src="/src/components/modals/CommandPalette.js"></script>
     <script src="/src/components/modals/QrCodeModal.js"></script>
     <script src="/src/components/modals/HvmBuildModal.js"></script>
     <script src="/src/App.js"></script>

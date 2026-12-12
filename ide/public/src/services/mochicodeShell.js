@@ -29,6 +29,28 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
     return null;
   }
 
+  /* Fetch an IDE route and normalize the JSON envelope. Used by the
+   * mochi.devtools.* native commands (Network / CPU / Heap over CDP). */
+  async function api(path, body, method) {
+    const m = (method || (body !== undefined ? "POST" : "GET")).toUpperCase();
+    const res = await fetch(String(path), {
+      method: m,
+      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    });
+    const raw = await res.text();
+    try { return { status: res.status, body: JSON.parse(raw) }; } catch { return { status: res.status, body: raw.slice(0, 4000) }; }
+  }
+
+  /* Same, but return the route's payload directly (the devtools routes answer
+   * { ok, ... }) and throw on a non-2xx, so callers get the data, not the envelope. */
+  async function apiData(path, body, method) {
+    const r = await api(path, body, method);
+    const payload = r.body && typeof r.body === "object" ? r.body : { ok: false, error: String(r.body) };
+    if (r.status >= 400 && payload.ok === undefined) payload.ok = false;
+    return payload;
+  }
+
   function formatOutputValue(val) {
     if (val === undefined) return "";
     if (val === null) return "null";
@@ -42,6 +64,122 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
     }
   }
 
+  /* ---------- visual inspector overlay (userland box-model highlight) ----------
+   * Draws DevTools-style nested margin/border/padding/content rectangles over the
+   * live page, so mochi.dom()/mochi.box()/mochi.pick() can show layout without
+   * opening browser DevTools (critical on Android/tablet where there is no F12).
+   * The overlay is fixed, pointer-events:none, and never touches the real DOM. */
+
+  const OVERLAY_ID = "mochi-inspect-overlay";
+  const BOX_COLORS = {
+    margin:  "rgba(246,178,107,.45)",  // orange
+    border:  "rgba(200,180,80,.55)",   // olive/gold
+    padding: "rgba(147,196,125,.45)",  // green
+    content: "rgba(111,168,220,.45)"   // blue
+  };
+
+  function overlayHost() {
+    let host = document.getElementById(OVERLAY_ID);
+    if (!host) {
+      host = document.createElement("div");
+      host.id = OVERLAY_ID;
+      host.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
+      document.documentElement.appendChild(host);
+    }
+    return host;
+  }
+
+  function num(v) { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; }
+
+  /** Compute one box-model layer rect of an element, in viewport coords. */
+  function layerRect(el, layer) {
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    if (layer === "margin") {
+      const ml = num(cs.marginLeft), mr = num(cs.marginRight), mt = num(cs.marginTop), mb = num(cs.marginBottom);
+      return { left: r.left - ml, top: r.top - mt, width: r.width + ml + mr, height: r.height + mt + mb };
+    }
+    if (layer === "padding") {
+      const bl = num(cs.borderLeftWidth), br = num(cs.borderRightWidth), bt = num(cs.borderTopWidth), bb = num(cs.borderBottomWidth);
+      return { left: r.left + bl, top: r.top + bt, width: r.width - bl - br, height: r.height - bt - bb };
+    }
+    if (layer === "content") {
+      const pl = num(cs.paddingLeft), pr = num(cs.paddingRight), pt = num(cs.paddingTop), pb = num(cs.paddingBottom);
+      const bl = num(cs.borderLeftWidth), br = num(cs.borderRightWidth), bt = num(cs.borderTopWidth), bb = num(cs.borderBottomWidth);
+      return { left: r.left + bl + pl, top: r.top + bt + pt, width: r.width - bl - br - pl - pr, height: r.height - bt - bb - pt - pb };
+    }
+    return { left: r.left, top: r.top, width: r.width, height: r.height }; // border
+  }
+
+  function clearOverlay() {
+    const host = document.getElementById(OVERLAY_ID);
+    if (host) host.remove();
+  }
+
+  /** Draw the four nested box-model layers over `el`. Returns the layer rects. */
+  function drawBoxModel(el, label) {
+    clearOverlay();
+    const host = overlayHost();
+    const layers = ["margin", "border", "padding", "content"];
+    for (const layer of layers) {
+      const r = layerRect(el, layer);
+      if (r.width <= 0 || r.height <= 0) continue;
+      const d = document.createElement("div");
+      d.style.cssText =
+        `position:fixed;left:${r.left}px;top:${r.top}px;` +
+        `width:${r.width}px;height:${r.height}px;` +
+        `background:${BOX_COLORS[layer]};box-sizing:border-box;` +
+        `outline:1px solid rgba(0,0,0,.4);outline-offset:-1px;`;
+      host.appendChild(d);
+    }
+    if (label !== false) {
+      const r = el.getBoundingClientRect();
+      const tag = document.createElement("div");
+      tag.textContent = String(label || "<element>");
+      tag.style.cssText =
+        `position:fixed;left:${Math.max(0, r.left)}px;top:${Math.max(0, r.top - 18)}px;` +
+        `font:11px/1.3 monospace;background:#1e1e1e;color:#9cdcfe;padding:1px 5px;` +
+        `border-radius:3px;white-space:nowrap;max-width:80vw;overflow:hidden;`;
+      host.appendChild(tag);
+    }
+    return layers.map((layer) => ({ layer, ...layerRect(el, layer) }));
+  }
+
+  /** Enter a pick mode: highlight the hovered element, resolve on click/Esc. */
+  function enterPickMode(onPick) {
+    clearOverlay();
+    let last = null;
+    let done = false;
+    const targetAt = (e) => {
+      const host = document.getElementById(OVERLAY_ID);
+      const prev = host ? host.style.display : null;
+      if (host) host.style.display = "none"; // don't pick our own overlay
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      if (host) host.style.display = prev || "";
+      return el;
+    };
+    const move = (e) => {
+      const el = targetAt(e);
+      if (el && el !== last) { last = el; drawBoxModel(el, traceDescribe(el)); }
+    };
+    const finish = (el) => {
+      if (done) return;
+      done = true;
+      document.removeEventListener("mousemove", move, true);
+      document.removeEventListener("click", click, true);
+      document.removeEventListener("keydown", key, true);
+      clearOverlay();
+      onPick(el);
+    };
+    const click = (e) => { e.preventDefault(); e.stopPropagation(); finish(targetAt(e)); };
+    const key = (e) => { if (e.key === "Escape") { e.preventDefault(); finish(null); } };
+    document.addEventListener("mousemove", move, true);
+    document.addEventListener("click", click, true);
+    document.addEventListener("keydown", key, true);
+    return () => finish(null);
+  }
+
+  /** BuildHelpText — the mochi.help() body. */
   function buildHelpText() {
     return [
       "MochiCode IDE Shell (mochicode >) — Commands & Live State API",
@@ -82,7 +220,7 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
       "  mochi.scm()                              git branch + changed files",
       "  mochi.diff(\"path\", false)             git diff (staged=true for staged)",
       "  mochi.engine()                          MochiBerry engine status (version, binary)",
-      "  mochi.build()                           Run the Rspack build of the HVM project",
+      "  mochi.build()                           Run the Rspack build of the HRVM project",
       "",
       "Editor (the Monaco-like code area):",
       "  mochi.editor()                       path, cursor, selection, line/char counts of active file",
@@ -105,11 +243,22 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
       "  mochi.report()                          Full debug report as text",
       "  mochi.mark(\"label\")                    Write a MARK separator into all logs",
       "",
+      "Chrome DevTools-grade inspection (mochi.devtools.*) — see mochi.devtools.help():",
+      "  devtools.pick() / inspect(.sel)         Element picker + box-model overlay (in-page)",
+      "  devtools.boxModel / cascade / forcePseudo   CSS cascade, specificity, :hover forcing",
+      "  devtools.network / profile / heapSnapshot    Network waterfall, CPU, GC heap (native CDP)",
+      "",
       "  mochi.config                            Inspect & mutate fontSize, mascotMood,",
       "                                          statusBar, execMode, targetOs, packages,",
       "                                          terminalOpen, terminalHeight, projectName",
       "  mochi.setConfig({ fontSize: 16 })       Apply multiple config updates at once",
       "  mochi.state                             Read live snapshot of IDE & workspace state",
+      "",
+      "Preferences & live sync:",
+      "  mochi.livesync()                        On-disk tree fingerprint (call twice to spot changes)",
+      "  mochi.prefs.export() / import(bundle)   Backup / restore the ⚙️ settings (version-gated)",
+      "  mochi.prefs.importUrl(url)              Restore settings from a URL",
+      "  mochi.prefs.snapshots() / restore(name) Local snapshots (see mochi.prefs.help())",
       "  clear / cls / mochi.clear()             Clear active terminal screen",
       "",
       "UI Inspection:",
@@ -644,7 +793,7 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
           lines.push(`${d}/`);
           walk(d, 1);
         }
-        return lines.length ? lines.join("\n") : "(workspace kosong — mochi.modal('newProject') untuk membuat)";
+        return lines.length ? lines.join("\n") : "(empty workspace — mochi.modal('newProject') creates a project)";
       },
 
       /** metadata of one file (size, lines, lang, banner) */
@@ -722,7 +871,7 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
         return apiClient.getEngineStatus();
       },
 
-      /** run the Rspack build of the open HVM project, or open the build modal */
+      /** run the Rspack build of the open HRVM project, or open the build modal */
       async build(action = "run") {
         if (action === "open") {
           modals.openModal("runOutput");
@@ -768,6 +917,395 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
         return `Typed ${replacement.length} chars at ${Math.min(start, end)} (now ${el.value.length} total).`;
       },
 
+      /* ------------------------------------------------------------------
+       * mochi.devtools — Chrome-DevTools-grade inspection, two halves:
+       *
+       *   in-page (no browser needed): element picker with a compositor-style
+       *   box-model overlay (margin/border/padding/content), CSS cascade
+       *   (matched rules + overridden declarations + specificity), and forced
+       *   :hover/:focus/:active. These reuse the live DOM, so they work even
+       *   on Android where desktop DevTools is out of reach.
+       *
+       *   native (via mochichromium + /api/devtools/*): engine-level data a
+       *   page script physically cannot see — Network waterfall (Network.*
+       *   events incl. DNS/TCP/TLS/TTFB), V8 CPU profile (Profiler.*) and the
+       *   GC heap snapshot (HeapProfiler.*). These need a Chromium running
+       *   with --remote-debugging-port; they degrade to { ok:false, reason }.
+       *
+       * The picker's teardown state lives on tab.mochiScope.devtools so it
+       * survives across REPL commands (each command builds a fresh mochi).
+       * ------------------------------------------------------------------ */
+      devtools: {
+        /* --- element picker: hover-highlight + click-to-select ----------- */
+        pick(onSelect) {
+          const d = tab.mochiScope.devtools || (tab.mochiScope.devtools = {});
+          if (d.pickerActive) return "Picker already active — click an element, or mochi.devtools.pickStop().";
+          d.pickerActive = true;
+          d.prevCursor = document.body.style.cursor;
+          document.body.style.cursor = "crosshair";
+
+          const box = document.createElement("div");
+          box.setAttribute("data-mbb-devtools-overlay", "1");
+          Object.assign(box.style, {
+            position: "fixed", zIndex: "2147483647", pointerEvents: "none",
+            border: "2px solid #6ca8dc", background: "rgba(111,168,220,0.20)",
+            boxSizing: "border-box", display: "none",
+            transition: "top 40ms linear, left 40ms linear, width 40ms linear, height 40ms linear"
+          });
+          const label = document.createElement("div");
+          Object.assign(label.style, {
+            position: "absolute", left: "-2px", top: "-22px", maxWidth: "60vw",
+            padding: "2px 6px", background: "#1e2430", color: "#dbe6f3",
+            font: "500 11px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+            whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+            borderRadius: "3px", pointerEvents: "none"
+          });
+          box.appendChild(label);
+          document.body.appendChild(box);
+
+          const move = (e) => {
+            const t = e.target;
+            if (!t || t === box || !(t.getBoundingClientRect)) return;
+            const r = t.getBoundingClientRect();
+            box.style.display = "block";
+            box.style.left = r.left + "px";
+            box.style.top = r.top + "px";
+            box.style.width = r.width + "px";
+            box.style.height = r.height + "px";
+            label.textContent = traceDescribe(t);
+          };
+          const describe = (t) => {
+            const r = t.getBoundingClientRect();
+            const cs = getComputedStyle(t);
+            return {
+              el: traceDescribe(t),
+              text: (t.textContent || "").replace(/\s+/g, " ").trim().slice(0, 120),
+              rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+              display: cs.display, position: cs.position,
+              fontSize: cs.fontSize, color: cs.color, background: cs.backgroundColor
+            };
+          };
+          const capture = (e) => {
+            e.preventDefault(); e.stopPropagation();
+            const t = e.target;
+            mochi.devtools.pickStop();
+            const info = describe(t);
+            if (typeof onSelect === "function") { try { onSelect(info); } catch (_) {} }
+            d.lastPicked = info;
+            return info;
+          };
+          const onKey = (e) => { if (e.key === "Escape") mochi.devtools.pickStop(); };
+          d._move = move; d._capture = capture; d._key = onKey;
+          document.addEventListener("mousemove", move, true);
+          document.addEventListener("click", capture, true);
+          document.addEventListener("keydown", onKey, true);
+          return "Picker ON — hover to highlight, click to select, Esc to cancel.";
+        },
+
+        pickStop() {
+          const d = tab.mochiScope.devtools;
+          if (!d || !d.pickerActive) return "Picker not active.";
+          document.removeEventListener("mousemove", d._move, true);
+          document.removeEventListener("click", d._capture, true);
+          document.removeEventListener("keydown", d._key, true);
+          document.querySelectorAll('[data-mbb-devtools-overlay="1"]').forEach((n) => n.remove());
+          document.body.style.cursor = d.prevCursor || "";
+          d.pickerActive = false;
+          return "Picker OFF.";
+        },
+
+        /* Inspect one element without the interactive picker. */
+        inspect(selector) {
+          const el = document.querySelector(String(selector));
+          if (!el) throw new Error(`No element for: ${selector}`);
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return {
+            el: traceDescribe(el),
+            text: (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 120),
+            rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+            boxModel: mochi.devtools.boxModel(selector),
+            cascade: mochi.devtools.cascade(selector)
+          };
+        },
+
+        /* Box-model: nested margin/border/padding/content thicknesses + rects. */
+        boxModel(selector) {
+          const el = document.querySelector(String(selector));
+          if (!el) throw new Error(`No element for: ${selector}`);
+          const cs = getComputedStyle(el);
+          const px = (v) => (parseFloat(v) || 0);
+          const r = el.getBoundingClientRect();
+          const rect = { left: r.left, top: r.top, width: r.width, height: r.height };
+          const mt = px(cs.marginTop), mr = px(cs.marginRight), mb = px(cs.marginBottom), ml = px(cs.marginLeft);
+          const bt = px(cs.borderTopWidth), br = px(cs.borderRightWidth), bb = px(cs.borderBottomWidth), bl = px(cs.borderLeftWidth);
+          const pt = px(cs.paddingTop), pr = px(cs.paddingRight), pb = px(cs.paddingBottom), pl = px(cs.paddingLeft);
+          return {
+            display: cs.display, boxSizing: cs.boxSizing,
+            margin: { top: mt, right: mr, bottom: mb, left: ml },
+            border: { top: bt, right: br, bottom: bb, left: bl },
+            padding: { top: pt, right: pr, bottom: pb, left: pl },
+            content: { width: px(cs.width), height: px(cs.height) },
+            rect,
+            /* compositor overlay geometry: shrink from the outer rect inward */
+            layers: {
+              marginBox: rect,
+              borderBox: { left: rect.left + ml, top: rect.top + mt, width: rect.width - ml - mr, height: rect.height - mt - mb },
+              paddingBox: { left: rect.left + ml + bl, top: rect.top + mt + bt, width: rect.width - ml - mr - bl - br, height: rect.height - mt - mb - bt - bb },
+              contentBox: { left: rect.left + ml + bl + pl, top: rect.top + mt + bt + pt, width: rect.width - ml - mr - bl - br - pl - pr, height: rect.height - mt - mb - bt - bb - pt - pb }
+            }
+          };
+        },
+
+        /* CSS cascade: matched rules, the winning value per property, and
+         * which declarations were overridden — the part getComputedStyle()
+         * alone hides. Uses getMatchedCSSRules when present, else walks the
+         * stylesheets and tests each rule against the element. */
+        cascade(selector) {
+          const el = document.querySelector(String(selector));
+          if (!el) throw new Error(`No element for: ${selector}`);
+          const specificity = (selText) => {
+            const s = String(selText);
+            const ids = (s.match(/#[\w-]+/g) || []).length;
+            const classes = (s.match(/[.:\[][\w-]+/g) || []).length;
+            const types = (s.match(/(^|[\s>+~])[a-z][\w-]*/gi) || []).length;
+            return { ids, classes, types, score: ids * 100 + classes * 10 + types };
+          };
+          const matched = [];
+          const collect = (rules, href) => {
+            for (const rule of rules) {
+              if (rule.type !== 1) continue; // CSSStyleRule
+              let hit = false;
+              try { hit = el.matches(rule.selectorText); } catch { hit = false; }
+              if (!hit) continue;
+              const decls = [];
+              for (let i = 0; i < rule.style.length; i++) {
+                const prop = rule.style[i];
+                decls.push({ prop, value: rule.style.getPropertyValue(prop), important: rule.style.getPropertyPriority(prop) === "important" });
+              }
+              matched.push({ selector: rule.selectorText, specificity: specificity(rule.selectorText), declarations: decls, href: href || null });
+            }
+          };
+          for (const sheet of document.styleSheets) {
+            let rules = null;
+            try { rules = sheet.cssRules; } catch { continue; } // cross-origin
+            if (rules) collect(rules, sheet.href);
+          }
+          /* Winning value per property: last declaration wins, !important beats
+           * normal regardless of order, inline style beats everything. */
+          const winner = {};
+          const overridden = [];
+          const consider = (src, decls) => {
+            for (const d of decls) {
+              const rank = (d.important ? 10000 : 0) + (src === "inline" ? 5000 : 0);
+              const prev = winner[d.prop];
+              if (!prev || rank >= prev.rank) {
+                if (prev) overridden.push({ prop: d.prop, value: d.value, from: src, beatenBy: prev.from });
+                winner[d.prop] = { value: d.value, from: src, rank };
+              } else {
+                overridden.push({ prop: d.prop, value: d.value, from: src, beatenBy: prev.from });
+              }
+            }
+          };
+          for (const m of matched) consider(m.selector, m.declarations);
+          const inline = el.getAttribute("style");
+          if (inline) {
+            const decls = [];
+            for (const part of inline.split(";")) {
+              const i = part.indexOf(":");
+              if (i > 0) decls.push({ prop: part.slice(0, i).trim(), value: part.slice(i + 1).trim(), important: /!important\s*$/i.test(part) });
+            }
+            consider("inline", decls);
+          }
+          const computed = getComputedStyle(el);
+          const resolved = {};
+          for (const prop of Object.keys(winner)) resolved[prop] = { used: computed.getPropertyValue(prop), from: winner[prop].from, declared: winner[prop].value };
+          matched.sort((a, b) => a.specificity.score - b.specificity.score);
+          return {
+            el: traceDescribe(el),
+            matchedRules: matched,
+            resolved,
+            overridden: overridden.slice(0, 60),
+            cssVariables: (() => {
+              const vars = {};
+              for (const name of ["--mochi-inset-top", "--mochi-inset-bottom", "--mochi-inset-left", "--mochi-inset-right"]) {
+                const v = computed.getPropertyValue(name).trim();
+                if (v) vars[name] = v;
+              }
+              return vars;
+            })()
+          };
+        },
+
+        /* Force a pseudo-state for visual testing. True CSSOM forcing
+         * (Inspector.forcePseudoState) is engine-only, so in-page we emulate
+         * with a temporary class + an injected :hover/:focus/:active rule. */
+        forcePseudo(selector, states = ["hover"]) {
+          const el = document.querySelector(String(selector));
+          if (!el) throw new Error(`No element for: ${selector}`);
+          const list = (Array.isArray(states) ? states : String(states).split(",")).map((s) => String(s).trim().replace(/^:/, "")).filter(Boolean);
+          const d = tab.mochiScope.devtools || (tab.mochiScope.devtools = {});
+          if (!d.pseudoStyle) {
+            d.pseudoStyle = document.createElement("style");
+            d.pseudoStyle.setAttribute("data-mbb-devtools-pseudo", "1");
+            document.head.appendChild(d.pseudoStyle);
+          }
+          const cls = "__mbb_force_pseudo";
+          el.classList.add(cls);
+          const rule = list.map((s) => `.${cls}:${s}`).join(", ") +
+            " { outline: 2px dashed #e6b26b !important; outline-offset: 2px !important; }";
+          d.pseudoStyle.textContent = rule;
+          return { ok: true, el: traceDescribe(el), forced: list, note: "emulated in-page (adds a class + :state rule); call mochi.devtools.clearPseudo() to release." };
+        },
+
+        clearPseudo() {
+          const d = tab.mochiScope.devtools;
+          if (d && d.pseudoStyle) { d.pseudoStyle.remove(); d.pseudoStyle = null; }
+          document.querySelectorAll(".__mbb_force_pseudo").forEach((n) => n.classList.remove("__mbb_force_pseudo"));
+          return "Pseudo-state forcing cleared.";
+        },
+
+        /* ---- native half: engine-level data over CDP (/api/devtools/*) ---- */
+
+        async status() {
+          return apiData("/api/devtools/status");
+        },
+
+        async targets() {
+          return apiData("/api/devtools/targets");
+        },
+
+        /** Network waterfall (DNS/TCP/TLS/TTFB, statuses, sizes) from Network.* events. */
+        async network(limit = 120) {
+          return apiData(`/api/devtools/network?limit=${encodeURIComponent(Number(limit) || 120)}`);
+        },
+
+        /** Start a V8 CPU profile; returns a token. */
+        async profileStart() {
+          return apiData("/api/devtools/profile/start", {});
+        },
+
+        /** Stop a CPU profile; resolves to the raw V8 profile (nodes/samples/timeDeltas). */
+        async profileStop(token) {
+          return apiData("/api/devtools/profile/stop", { token });
+        },
+
+        /** Convenience: profile for N ms, then return the flamegraph-ready profile. */
+        async profile(ms = 3000) {
+          const start = await mochi.devtools.profileStart();
+          if (start.ok === false) return start;
+          await new Promise((r) => setTimeout(r, Math.max(100, Math.min(60000, Number(ms) || 3000))));
+          return mochi.devtools.profileStop(start.token);
+        },
+
+        /** GC heap snapshot (object graph + retainers) as raw V8 JSON. */
+        async heapSnapshot() {
+          return apiData("/api/devtools/heap-snapshot", {});
+        },
+
+        /** Raw CDP passthrough for anything the helpers above don't wrap. */
+        async command(method, params) {
+          return apiData("/api/devtools/command", { method, params });
+        },
+
+        async disconnect() {
+          return apiData("/api/devtools/disconnect", {});
+        },
+
+        help() {
+          return [
+            "mochi.devtools — Chrome-DevTools-grade inspection from the IDE",
+            "",
+            "In-page (works on Android, no browser setup):",
+            '  devtools.pick()                  hover-highlight + click-to-select (Esc cancels)',
+            '  devtools.pickStop()              stop the picker',
+            '  devtools.inspect(".sel")         element + boxModel + cascade in one shot',
+            '  devtools.boxModel(".sel")        margin/border/padding/content layers + rects',
+            '  devtools.cascade(".sel")         matched rules, specificity, resolved vs overridden',
+            '  devtools.forcePseudo(".sel", ["hover","focus","active"])  emulate a pseudo-state',
+            '  devtools.clearPseudo()           release forced pseudo-state',
+            "",
+            "Native (needs Chromium with --remote-debugging-port=9222):",
+            "  devtools.status()                is a debuggable browser reachable? which target?",
+            "  devtools.targets()               list debuggable pages/frames/workers",
+            "  devtools.network(120)            Network waterfall (DNS/TCP/TLS/TTFB, sizes, statuses)",
+            "  devtools.profileStart() / profileStop(token)   V8 CPU profile (flamegraph-ready)",
+            "  devtools.profile(3000)           profile for N ms, return the profile",
+            "  devtools.heapSnapshot()          V8 GC heap snapshot (object graph + retainers)",
+            "  devtools.command(method, params) raw CDP passthrough (DOM.getDocument, CSS.*, ...)",
+            "  devtools.disconnect()            drop the CDP session"
+          ].join("\n");
+        }
+      },
+
+      /**
+       * mochi.livesync() — the cheap on-disk tree fingerprint the Explorer polls to auto-refresh.
+       * Call it twice: a different hash means files changed outside the IDE (git, another device,
+       * an external editor) and the tree will live-sync. No args.
+       */
+      async livesync() {
+        const r = await apiData("/api/workspace/fingerprint");
+        if (!r || r.ok === false) return `Not available: ${r && r.error ? r.error : "no fingerprint"}`;
+        return `${r.hash}  (${r.entries} entries${r.truncated ? ", truncated" : ""})\nroot: ${r.root}`;
+      },
+
+      /**
+       * mochi.prefs — backup / restore user preferences (the ⚙️ Settings) as a portable,
+       * version-gated bundle. Mirrors the MCP tools ide_prefs_*:
+       *   prefs.export({ includeSecrets })   build a bundle (JSON) you can save / POST elsewhere
+       *   prefs.import(bundle)               apply a bundle here (per-key fallback, never hard-fails)
+       *   prefs.importUrl(url)               fetch + apply a bundle from a URL
+       *   prefs.snapshots()                  list local timestamped snapshots
+       *   prefs.restore(name)                restore a snapshot by name
+       */
+      prefs: {
+        async export(opts) {
+          const r = await apiData("/api/preferences/export", { preferences: {}, ...(opts || {}) });
+          return r && r.ok ? r.bundle : `Export failed: ${r && r.error ? r.error : r}`;
+        },
+        async import(bundle) {
+          if (!bundle) return "Pass a bundle object: mochi.prefs.import({...})";
+          const r = await apiData("/api/preferences/import", { bundle });
+          if (!r || r.ok === false) return `Import failed: ${r && r.error ? r.error : r}`;
+          return [
+            `gate: ${r.gate}`,
+            `settings applied: ${Object.keys(r.preferences || {}).length}`,
+            r.appliedThemeId ? `theme installed: ${r.appliedThemeId}` : "theme: kept",
+            `workspace merged: ${r.workspaceApplied ? "yes" : "no"}`,
+            ...(r.notes || [])
+          ].join("\n");
+        },
+        async importUrl(url) {
+          if (!url) return "Pass a URL: mochi.prefs.importUrl(\"https://...\")";
+          const r = await apiData("/api/preferences/import-url", { url: String(url) });
+          if (!r || r.ok === false) return `Import failed: ${r && r.error ? r.error : r}`;
+          return `Imported from URL (gate ${r.gate}). Settings applied: ${Object.keys(r.preferences || {}).length}.`;
+        },
+        async snapshots() {
+          const r = await apiData("/api/preferences/snapshots");
+          const snaps = (r && r.snapshots) || [];
+          return snaps.length ? snaps.map((s) => `${s.name}${s.ideVersion ? `  (IDE ${s.ideVersion})` : ""}`).join("\n") : "No snapshots yet.";
+        },
+        async restore(name) {
+          if (!name) return "Pass a snapshot name: mochi.prefs.restore(\"<name>\")";
+          const snap = await apiData(`/api/preferences/snapshots/${encodeURIComponent(name)}`);
+          if (!snap || snap.ok === false) return `Snapshot not found: ${name}`;
+          return mochi.prefs.import(snap.bundle);
+        },
+        help() {
+          return [
+            "mochi.prefs — backup / restore the IDE settings (⚙️) as a portable bundle",
+            "",
+            "  prefs.export()                   build a bundle (JSON) — save it or POST it elsewhere",
+            "  prefs.export({includeSecrets})   also include agent API keys (sensitive)",
+            "  prefs.import(bundle)             apply a bundle here (version-gated, per-key fallback)",
+            "  prefs.importUrl(url)             fetch + apply a bundle from a URL",
+            "  prefs.snapshots()                list local timestamped snapshots",
+            "  prefs.restore(name)              restore a snapshot by name"
+          ].join("\n");
+        }
+      },
+
       snapshot() {
         const doc = document;
         const txt = (el, n = 80) => (el ? el.textContent.replace(/\s+/g, " ").trim().slice(0, n) : null);
@@ -789,8 +1327,13 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
         };
       },
 
-      dom(selector = "body", limit = 20) {
+      dom(selector = "body", limit = 20, opts = {}) {
+        const o = typeof opts === "boolean" ? { highlight: opts } : opts || {};
         const els = [...document.querySelectorAll(String(selector))].slice(0, Math.max(1, Number(limit) || 20));
+        if (o.highlight !== false && els.length) {
+          // DevTools-style box-model highlight over the first match; pass {highlight:false} to skip.
+          drawBoxModel(els[0], traceDescribe(els[0]));
+        }
         return els.map((el) => {
           const r = el.getBoundingClientRect();
           const cs = window.getComputedStyle(el);

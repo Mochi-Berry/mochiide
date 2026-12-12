@@ -1,5 +1,5 @@
 /*
- * rspack.config.js — HVM (Rspack + Vue 3)
+ * rspack.config.js — HRVM (Rspack + Vue 3)
  *
  * Emits plain ESM that mbjs-host loads without a bundler runtime:
  *   dist/main.js  (ES module, no webpack/rspack runtime globals required)

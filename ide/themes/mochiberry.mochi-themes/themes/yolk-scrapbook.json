@@ -370,6 +370,7 @@
       "stars",
       "city"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#4f4320",
       "--ink-soft": "#877f64",

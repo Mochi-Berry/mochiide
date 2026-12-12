@@ -1,6 +1,7 @@
 window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, module) => {
   const { defineComponent, computed, onBeforeUnmount, onMounted, ref } = window.Vue;
   const { apiClient } = require("services/apiClient");
+  const { FILE_ICON_MAP, vsFileIcon } = require("constants/ideDefaults");
 
   module.exports = defineComponent({
     name: "ScmSidebar",
@@ -47,6 +48,11 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
         const any = stagedChanges.value.length + totalChanges.value;
         return msg && any > 0;
       });
+
+      const baseName = (p) => String(p || "").split("/").pop();
+      const dirName = (p) => { const s2 = String(p || ""); const i = s2.lastIndexOf("/"); return i > 0 ? s2.slice(0, i) : ""; };
+      const vsIcon = (p) => vsFileIcon(p);
+      const emojiFor = (p) => { const m = /\.([A-Za-z0-9]+)$/.exec(String(p || "")); return (m && FILE_ICON_MAP[m[1].toUpperCase()]) || "📄"; };
 
       function letterFor(item) {
         if (item.untracked) return "U";
@@ -361,6 +367,10 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
         canCommit,
         letterFor,
         statusClass,
+        baseName,
+        dirName,
+        vsIcon,
+        emojiFor,
         refreshStatus,
         loadDiff,
         closeDiff,
@@ -382,12 +392,13 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
       };
     },
     template: `
-      <aside class="sidebar-page" :class="{ 'open-drawer': isDrawerOpen }">
+      <aside class="sidebar-page scm-view" :class="{ 'open-drawer': isDrawerOpen }">
         <div class="explorer-header">
-          <span>SOURCE CONTROL</span>
+          <span class="explorer-title">SOURCE CONTROL</span>
           <div class="explorer-mini-actions">
-            <button type="button" class="mini-icon-btn" title="Refresh Git Status" @click="refreshStatus">↻</button>
-            <button type="button" class="mini-icon-btn" title="Clone / Open Remote Workspace" @click="$emit('open-modal', 'gitClone')">⇄</button>
+            <button v-if="initialized" type="button" class="mini-icon-btn vs-action" title="Commit" aria-label="Commit" :disabled="loading || !canCommit" @click="commitChanges(stagedChanges.length === 0)"><span class="ico-emoji" aria-hidden="true">✓</span><i class="ico-code codicon codicon-check" aria-hidden="true"></i></button>
+            <button type="button" class="mini-icon-btn vs-action" title="Refresh" aria-label="Refresh" @click="refreshStatus"><span class="ico-emoji" aria-hidden="true">↻</span><i class="ico-code codicon codicon-refresh" aria-hidden="true"></i></button>
+            <button type="button" class="mini-icon-btn vs-action" title="Clone Repository" aria-label="Clone Repository" @click="$emit('open-modal', 'gitClone')"><span class="ico-emoji" aria-hidden="true">⇄</span><i class="ico-code codicon codicon-repo-clone" aria-hidden="true"></i></button>
           </div>
         </div>
 
@@ -395,46 +406,51 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
           <div v-if="loading && !initialized" class="search-empty-hint">Reading Git status…</div>
 
           <template v-if="!initialized">
-            <div class="launcher-card">
-              <div class="launcher-title">🌿 No Git Repository Found</div>
-              <p class="launcher-desc">
-                The folder currently open doesn't have a Git repository. You can initialize a repository to enable source control powered by Git.
-              </p>
-              <div class="scm-toolbar">
-                <button type="button" class="launcher-btn blue" :disabled="loading" @click="initializeRepo">
-                  <span>✨ Initialize</span>
-                </button>
-                <button type="button" class="launcher-btn lavender" @click="$emit('open-modal', 'gitClone')">
-                  <span>📥 Clone…</span>
-                </button>
-              </div>
-              <div class="search-input-row" style="margin-top:6px;gap:4px">
+            <div class="scm-welcome">
+              <p class="scm-welcome-text">The folder currently open doesn't have a Git repository. You can initialize a repository which will enable source control features powered by Git.</p>
+              <button type="button" class="scm-primary-btn" :disabled="loading" @click="initializeRepo">
+                <span class="ico-emoji" aria-hidden="true">✨</span><span class="ico-label">Initialize Repository</span>
+              </button>
+              <p class="scm-welcome-text">You can also clone a repository from a URL, or pull a GitHub repository into this folder.</p>
+              <button type="button" class="scm-primary-btn" @click="$emit('open-modal', 'gitClone')">
+                <span class="ico-emoji" aria-hidden="true">📥</span><span class="ico-label">Clone Repository</span>
+              </button>
+              <div class="scm-pull-row">
                 <input
                   v-model="quickPullUrl"
-                  class="search-subinput"
+                  class="scm-input"
                   placeholder="Pull GitHub (owner/repo or URL)…"
                   @keydown.enter="pullQuickRemote"
                 />
-                <button type="button" class="mini-icon-btn" :disabled="loading || !quickPullUrl.trim()" @click="pullQuickRemote">↓ Pull</button>
+                <button type="button" class="scm-secondary-btn" :disabled="loading || !quickPullUrl.trim()" @click="pullQuickRemote">Pull</button>
               </div>
             </div>
           </template>
 
           <template v-else>
-            <div class="launcher-card">
+            <div class="scm-repo">
               <div class="scm-branch-row">
-                <button type="button" class="scm-branch-pill" :title="'Branch: ' + branch" @click="branchMenuOpen = !branchMenuOpen">
-                  🌿 {{ branch }}
-                  <span class="scm-branch-caret">{{ branchMenuOpen ? '▴' : '▾' }}</span>
+                <button type="button" class="scm-branch-pill" :title="'Checkout Branch… (current: ' + branch + ')'" @click="branchMenuOpen = !branchMenuOpen">
+                  <span class="ico-emoji" aria-hidden="true">🌿</span><i class="ico-code codicon codicon-git-branch" aria-hidden="true"></i>
+                  <span class="scm-branch-name">{{ branch }}</span>
+                  <span class="scm-branch-caret" aria-hidden="true"><span class="ico-emoji">{{ branchMenuOpen ? '▴' : '▾' }}</span><i class="ico-code codicon" :class="branchMenuOpen ? 'codicon-chevron-up' : 'codicon-chevron-down'"></i></span>
                 </button>
-                <span class="folder-count">{{ changes.length }} changed</span>
+                <span class="scm-sync-info" :title="upstream ? 'Upstream: ' + upstream : 'No upstream branch'">
+                  <template v-if="ahead || behind"><span v-if="behind">{{ behind }}↓</span> <span v-if="ahead">{{ ahead }}↑</span></template>
+                  <template v-else-if="upstream"><i class="ico-code codicon codicon-check" aria-hidden="true"></i><span class="ico-emoji" aria-hidden="true">✔</span></template>
+                </span>
+                <div class="scm-row-actions">
+                  <button type="button" class="vs-action" title="Pull" aria-label="Pull" @click="syncRepo('pull')"><span class="ico-emoji" aria-hidden="true">↓</span><i class="ico-code codicon codicon-arrow-down" aria-hidden="true"></i></button>
+                  <button type="button" class="vs-action" title="Push" aria-label="Push" @click="syncRepo('push')"><span class="ico-emoji" aria-hidden="true">↑</span><i class="ico-code codicon codicon-arrow-up" aria-hidden="true"></i></button>
+                  <button type="button" class="vs-action" title="Fetch" aria-label="Fetch" @click="syncRepo('fetch')"><span class="ico-emoji" aria-hidden="true">⇓</span><i class="ico-code codicon codicon-repo-fetch" aria-hidden="true"></i></button>
+                </div>
               </div>
 
               <div v-if="branchMenuOpen" class="scm-branch-menu">
                 <input
                   v-model="newBranchName"
-                  class="scm-branch-input"
-                  placeholder="New branch name…"
+                  class="scm-input"
+                  placeholder="Create new branch… (Enter)"
                   @keydown.enter="createBranch"
                 />
                 <div class="scm-branch-list">
@@ -446,132 +462,130 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
                     :class="{ current: b === branch }"
                     @click="switchBranch(b)"
                   >
-                    <span>{{ b }}</span>
-                    <span class="scm-branch-delete" v-if="b !== branch" title="Delete branch" @click.stop="deleteBranch(b)">✕</span>
+                    <span class="ico-emoji" aria-hidden="true">🌿</span><i class="ico-code codicon codicon-git-branch" aria-hidden="true"></i>
+                    <span class="scm-branch-option-name">{{ b }}</span>
+                    <span v-if="b !== branch" class="scm-branch-delete vs-action" title="Delete Branch" @click.stop="deleteBranch(b)"><span class="ico-emoji" aria-hidden="true">✕</span><i class="ico-code codicon codicon-trash" aria-hidden="true"></i></span>
                   </button>
                 </div>
-              </div>
-
-              <div class="scm-ahead-behind" v-if="ahead || behind">
-                <span v-if="ahead" class="scm-ahead">▲ {{ ahead }} ahead</span>
-                <span v-if="behind" class="scm-behind">▼ {{ behind }} behind</span>
-              </div>
-              <div class="scm-ahead-behind" v-else-if="upstream">
-                <span>✔ synced with {{ upstream }}</span>
-              </div>
-
-              <div class="scm-toolbar" style="margin-top:0.3rem">
-                <button type="button" class="mini-icon-btn" title="Pull" @click="syncRepo('pull')">↓ Pull</button>
-                <button type="button" class="mini-icon-btn" title="Push" @click="syncRepo('push')">↑ Push</button>
-                <button type="button" class="mini-icon-btn" title="Fetch" @click="syncRepo('fetch')">⇓ Fetch</button>
               </div>
 
               <textarea
                 v-model="commitMessage"
                 class="scm-commit-box"
-                rows="2"
-                placeholder="Commit message (Ctrl+Enter)"
+                rows="1"
+                :placeholder="'Message (Ctrl+Enter to commit on \\'' + branch + '\\')'"
                 @keydown.ctrl.enter.prevent="commitChanges(stagedChanges.length === 0)"
                 @keydown.meta.enter.prevent="commitChanges(stagedChanges.length === 0)"
               ></textarea>
 
               <button
                 type="button"
-                class="scm-commit-btn"
+                class="scm-commit-btn scm-primary-btn"
                 :disabled="loading || !canCommit"
                 @click="commitChanges(stagedChanges.length === 0)"
               >
-                ✓ Commit {{ stagedChanges.length ? '(' + stagedChanges.length + ')' : 'All' }}
+                <span class="ico-emoji" aria-hidden="true">✓</span><i class="ico-code codicon codicon-check" aria-hidden="true"></i>
+                <span class="ico-label">Commit{{ stagedChanges.length ? '' : ' All' }}</span>
               </button>
             </div>
 
-            <div class="search-section">
-              <div class="scm-group-head">
-                <span class="scm-group-caret" @click="stagedOpen = !stagedOpen">{{ stagedOpen ? '▾' : '▸' }}</span>
-                <span class="scm-group-title">STAGED CHANGES</span>
+            <div v-if="stagedChanges.length" class="scm-group">
+              <div class="scm-group-head" @click="stagedOpen = !stagedOpen">
+                <span class="scm-group-caret" aria-hidden="true"><span class="ico-emoji">{{ stagedOpen ? '▾' : '▸' }}</span><i class="ico-code codicon" :class="stagedOpen ? 'codicon-chevron-down' : 'codicon-chevron-right'"></i></span>
+                <span class="scm-group-title">Staged Changes</span>
+                <span class="scm-row-actions" @click.stop>
+                  <button type="button" class="vs-action" title="Unstage All Changes" aria-label="Unstage All Changes" @click="unstageAll"><span class="ico-emoji" aria-hidden="true">−</span><i class="ico-code codicon codicon-remove" aria-hidden="true"></i></button>
+                </span>
                 <span class="scm-group-count">{{ stagedChanges.length }}</span>
-                <button v-if="stagedChanges.length" type="button" class="scm-ghost-btn" title="Unstage all" @click="unstageAll">−</button>
               </div>
               <template v-if="stagedOpen">
-                <div v-if="!stagedChanges.length" class="search-empty-hint">No staged changes</div>
                 <div
                   v-for="item in stagedChanges"
                   :key="'s-' + item.path"
                   class="scm-change-item"
-                  :class="{ selected: selectedPath === item.path }"
+                  :class="[{ selected: selectedPath === item.path }, statusClass(item)]"
+                  :title="item.path"
                   @click="openDiffInEditor(item.path, true)"
                 >
-                  <span class="scm-status-letter" :class="statusClass(item)">{{ letterFor(item) }}</span>
-                  <span class="scm-change-path" :title="item.path">{{ item.path }}</span>
-                  <span class="scm-change-actions">
-                    <button type="button" class="scm-ghost-btn" title="Unstage" @click.stop="unstagePath(item.path)">−</button>
+                  <span class="tree-icon ico-emoji" aria-hidden="true">{{ emojiFor(item.path) }}</span><i class="tree-icon ico-code codicon" :class="'codicon-' + vsIcon(item.path).icon" :style="vsIcon(item.path).color ? { color: vsIcon(item.path).color } : null" aria-hidden="true"></i>
+                  <span class="scm-change-name">{{ baseName(item.path) }}</span>
+                  <span class="scm-change-dir">{{ dirName(item.path) }}</span>
+                  <span class="scm-change-actions scm-row-actions">
+                    <button type="button" class="vs-action" title="Unstage Changes" aria-label="Unstage Changes" @click.stop="unstagePath(item.path)"><span class="ico-emoji" aria-hidden="true">−</span><i class="ico-code codicon codicon-remove" aria-hidden="true"></i></button>
                   </span>
+                  <span class="scm-status-letter" :class="statusClass(item)">{{ letterFor(item) }}</span>
                 </div>
               </template>
             </div>
 
-            <div class="search-section">
-              <div class="scm-group-head">
-                <span class="scm-group-caret" @click="changesOpen = !changesOpen">{{ changesOpen ? '▾' : '▸' }}</span>
-                <span class="scm-group-title">CHANGES</span>
+            <div class="scm-group">
+              <div class="scm-group-head" @click="changesOpen = !changesOpen">
+                <span class="scm-group-caret" aria-hidden="true"><span class="ico-emoji">{{ changesOpen ? '▾' : '▸' }}</span><i class="ico-code codicon" :class="changesOpen ? 'codicon-chevron-down' : 'codicon-chevron-right'"></i></span>
+                <span class="scm-group-title">Changes</span>
+                <span v-if="totalChanges" class="scm-row-actions" @click.stop>
+                  <button type="button" class="vs-action" title="Stage All Changes" aria-label="Stage All Changes" @click="stageAll"><span class="ico-emoji" aria-hidden="true">＋</span><i class="ico-code codicon codicon-add" aria-hidden="true"></i></button>
+                </span>
                 <span class="scm-group-count">{{ totalChanges }}</span>
-                <button v-if="totalChanges" type="button" class="scm-ghost-btn" title="Stage all" @click="stageAll">＋</button>
               </div>
               <template v-if="changesOpen">
-                <div v-if="!totalChanges" class="search-empty-hint">Working tree clean — no uncommitted changes.</div>
+                <div v-if="!totalChanges" class="search-empty-hint">No changes.</div>
                 <div
                   v-for="item in unstagedChanges.concat(untrackedChanges)"
                   :key="'u-' + item.path"
                   class="scm-change-item"
-                  :class="{ selected: selectedPath === item.path }"
+                  :class="[{ selected: selectedPath === item.path }, statusClass(item)]"
+                  :title="item.path"
                   @click="openDiffInEditor(item.path, false)"
                 >
-                  <span class="scm-status-letter" :class="statusClass(item)">{{ letterFor(item) }}</span>
-                  <span class="scm-change-path" :title="item.path">{{ item.path }}</span>
-                  <span class="scm-change-actions">
-                    <button type="button" class="scm-ghost-btn" title="Stage" @click.stop="stagePath(item.path)">＋</button>
-                    <button type="button" class="scm-ghost-btn danger" title="Discard" @click.stop="discardPath(item.path)">✕</button>
+                  <span class="tree-icon ico-emoji" aria-hidden="true">{{ emojiFor(item.path) }}</span><i class="tree-icon ico-code codicon" :class="'codicon-' + vsIcon(item.path).icon" :style="vsIcon(item.path).color ? { color: vsIcon(item.path).color } : null" aria-hidden="true"></i>
+                  <span class="scm-change-name">{{ baseName(item.path) }}</span>
+                  <span class="scm-change-dir">{{ dirName(item.path) }}</span>
+                  <span class="scm-change-actions scm-row-actions">
+                    <button type="button" class="vs-action" title="Discard Changes" aria-label="Discard Changes" @click.stop="discardPath(item.path)"><span class="ico-emoji" aria-hidden="true">✕</span><i class="ico-code codicon codicon-discard" aria-hidden="true"></i></button>
+                    <button type="button" class="vs-action" title="Stage Changes" aria-label="Stage Changes" @click.stop="stagePath(item.path)"><span class="ico-emoji" aria-hidden="true">＋</span><i class="ico-code codicon codicon-add" aria-hidden="true"></i></button>
                   </span>
+                  <span class="scm-status-letter" :class="statusClass(item)">{{ letterFor(item) }}</span>
                 </div>
               </template>
             </div>
 
-            <div class="search-section">
-              <div class="scm-group-head" @click="remotesOpen = !remotesOpen">
-                <span class="scm-group-caret">{{ remotesOpen ? '▾' : '▸' }}</span>
+            <div class="scm-group">
+              <div class="scm-group-head scm-section-head" @click="remotesOpen = !remotesOpen">
+                <span class="scm-group-caret" aria-hidden="true"><span class="ico-emoji">{{ remotesOpen ? '▾' : '▸' }}</span><i class="ico-code codicon" :class="remotesOpen ? 'codicon-chevron-down' : 'codicon-chevron-right'"></i></span>
                 <span class="scm-group-title">REMOTES</span>
                 <span class="scm-group-count">{{ remotes.length }}</span>
               </div>
               <template v-if="remotesOpen">
                 <div class="scm-remote-form">
-                  <input v-model="remoteName" class="search-subinput scm-name-input" placeholder="origin" />
-                  <input v-model="remoteUrl" class="search-subinput" placeholder="https://…" />
-                </div>
-                <div class="scm-toolbar" style="margin:0.2rem 0 0.4rem">
-                  <button type="button" class="mini-icon-btn" title="Add remote" @click="addRemote">＋ Add</button>
-                  <button type="button" class="mini-icon-btn" title="Open clone dialog" @click="$emit('open-modal', 'gitClone')">⇄ Clone</button>
+                  <input v-model="remoteName" class="scm-input scm-name-input" placeholder="origin" />
+                  <input v-model="remoteUrl" class="scm-input" placeholder="https://…" @keydown.enter="addRemote" />
+                  <button type="button" class="vs-action" title="Add Remote" aria-label="Add Remote" @click="addRemote"><span class="ico-emoji" aria-hidden="true">＋</span><i class="ico-code codicon codicon-add" aria-hidden="true"></i></button>
                 </div>
                 <div v-if="!remotes.length" class="search-empty-hint">No remotes configured.</div>
                 <div v-for="r in remotes" :key="r.name" class="scm-remote-item">
+                  <span class="ico-emoji" aria-hidden="true">☁️</span><i class="ico-code codicon codicon-cloud" aria-hidden="true"></i>
                   <span class="scm-remote-name">{{ r.name }}</span>
                   <span class="scm-remote-url" :title="r.fetchUrl || r.url">{{ r.fetchUrl || r.url }}</span>
-                  <button type="button" class="scm-ghost-btn danger" title="Remove remote" @click="removeRemote(r.name)">✕</button>
+                  <span class="scm-row-actions">
+                    <button type="button" class="vs-action" title="Remove Remote" aria-label="Remove Remote" @click="removeRemote(r.name)"><span class="ico-emoji" aria-hidden="true">✕</span><i class="ico-code codicon codicon-trash" aria-hidden="true"></i></button>
+                  </span>
                 </div>
               </template>
             </div>
 
-            <div class="search-section">
-              <div class="scm-group-head" @click="toggleLog">
-                <span class="scm-group-caret">{{ logOpen ? '▾' : '▸' }}</span>
-                <span class="scm-group-title">COMMITS</span>
+            <div class="scm-group">
+              <div class="scm-group-head scm-section-head" @click="toggleLog">
+                <span class="scm-group-caret" aria-hidden="true"><span class="ico-emoji">{{ logOpen ? '▾' : '▸' }}</span><i class="ico-code codicon" :class="logOpen ? 'codicon-chevron-down' : 'codicon-chevron-right'"></i></span>
+                <span class="scm-group-title">GRAPH</span>
                 <span class="scm-group-count">{{ commits.length }}</span>
               </div>
               <template v-if="logOpen">
                 <div v-if="!commits.length" class="search-empty-hint">No commits yet.</div>
-                <div v-for="c in commits" :key="c.hash" class="scm-commit-item">
+                <div v-for="(c, ci) in commits" :key="c.hash" class="scm-commit-item" :title="c.hash + ' — ' + c.author + ' · ' + c.date">
+                  <span class="scm-graph-dot" :class="{ head: ci === 0 }" aria-hidden="true"></span>
+                  <span class="scm-commit-subject">{{ c.subject }}</span>
+                  <span class="scm-commit-meta">{{ c.author }}</span>
                   <span class="scm-commit-hash">{{ c.hash }}</span>
-                  <span class="scm-commit-subject" :title="c.subject">{{ c.subject }}</span>
-                  <span class="scm-commit-meta">{{ c.author }} · {{ c.date }}</span>
                 </div>
               </template>
             </div>

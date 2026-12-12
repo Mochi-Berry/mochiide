@@ -335,7 +335,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       const rootFiles = [];
 
       for (const [key, file] of Object.entries(files.value)) {
-        if (file?.isExtensionTab) continue;
+        if (file?.isExtensionTab || file?.isGitDiff) continue; // diff editors are tabs, not files on disk
         const cleanFilePath = normalizeCleanPath(file.path);
         const idx = cleanFilePath.lastIndexOf("/");
         if (idx > 0) {
@@ -434,8 +434,14 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       return readmeKey ? [readmeKey] : [];
     }
 
-    function hydrateWorkspace(data, { freshOpen = false } = {}) {
+    function hydrateWorkspace(data, { freshOpen = false, preserveView = false } = {}) {
       if (!data?.files) return;
+      /* A live-sync refresh must not yank the user's context: keep the open tabs, the active
+       * file and which folders are collapsed, and only swap the underlying files/folders. */
+      const prevTabKeys = preserveView ? [...openTabKeys.value] : null;
+      const prevActive = preserveView ? activeFileKey.value : null;
+      const prevCollapsed = preserveView ? { ...collapsedFolders } : null;
+
       projectOpen.value = data.projectOpen !== false;
       projectName.value = data.projectName || "mochiberry-app";
       projectSource.value = data.diskWorkspaceRoot || data.projectSource || `local://${projectName.value}`;
@@ -448,10 +454,21 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
         for (const f of folders.value) collapsedFolders[f] = true;
         isExplorerDrawerOpen.value = false;
       }
-      openTabKeys.value = projectOpen.value
-        ? (freshOpen ? pickInitialTabs(data.files) : Object.keys(data.files).slice(0, 8))
-        : [];
-      activeFileKey.value = openTabKeys.value[0] || null;
+      if (preserveView && prevTabKeys) {
+        // keep only tabs whose files still exist on disk; never resurrect defaults
+        const kept = prevTabKeys.filter((k) => files.value[k]);
+        openTabKeys.value = kept.length ? kept : Object.keys(files.value).slice(0, 8);
+        activeFileKey.value = files.value[prevActive] ? prevActive : openTabKeys.value[0] || null;
+        if (prevCollapsed) {
+          for (const k of Object.keys(collapsedFolders)) delete collapsedFolders[k];
+          Object.assign(collapsedFolders, prevCollapsed);
+        }
+      } else {
+        openTabKeys.value = projectOpen.value
+          ? (freshOpen ? pickInitialTabs(data.files) : Object.keys(data.files).slice(0, 8))
+          : [];
+        activeFileKey.value = openTabKeys.value[0] || null;
+      }
 
       if (data.setup) {
         setupState.execMode = data.setup.execMode || "JIT Fast";
@@ -466,13 +483,13 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       }
     }
 
-    async function loadFromServer() {
+    async function loadFromServer({ preserveView = false } = {}) {
       const traceBoot = (stage, data) => {
         try { require("services/ideTrace").bootStage(stage, data); } catch { /* no trace */ }
       };
       try {
         const data = await apiClient.getWorkspace();
-        hydrateWorkspace(data);
+        hydrateWorkspace(data, { preserveView });
         traceBoot("workspace.loaded", {
           project: data && data.projectOpen ? data.projectName : "(none)",
           files: data && data.files ? Object.keys(data.files).length : 0,
@@ -777,6 +794,137 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       pushRecent("file", cleanPath);
     }
 
+    /** any unified diff text in the diff editor (Timeline: a commit, a Local History version) */
+    function openDiffDocument({ key, title, content, path = "" } = {}) {
+      if (!key) return;
+      files.value[key] = {
+        path: title || key,
+        lang: "DIFF",
+        badge: "DIFF",
+        isGitDiff: true,
+        diffPath: normalizeCleanPath(path),
+        diffStaged: false,
+        content: String(content || "")
+      };
+      if (!openTabKeys.value.includes(key)) openTabKeys.value.push(key);
+      activeFileKey.value = key;
+      isExplorerDrawerOpen.value = false;
+    }
+
+    /* ---- Explorer clipboard (VS Code): several files/folders, cut or copy; paste copies
+     * byte-for-byte on the server (binary files and folders too) or moves for cut ---- */
+    function setExplorerClipboard(mode, items) {
+      const list = (items || []).filter((it) => it && it.path).map((it) => ({ path: normalizeCleanPath(it.path), key: it.key || "", isFolder: Boolean(it.isFolder) }));
+      if (!list.length) { fileClipboard.value = null; return false; }
+      fileClipboard.value = { mode, items: list, key: list[0].key, path: list[0].path };
+      react(mode === "cut" ? "Cut!" : "Copied!", list.length > 1 ? `${list.length} items` : list[0].path.split("/").pop());
+      return true;
+    }
+    function clearExplorerClipboard() { fileClipboard.value = null; }
+
+    /** reload the tree from disk but keep unsaved editor text */
+    async function reloadKeepingDirty() {
+      const dirty = {};
+      for (const k of dirtyKeys.value) if (files.value[k]) dirty[normalizeCleanPath(files.value[k].path)] = files.value[k].content;
+      try { await loadFromServer({ preserveView: true }); } catch { /* keep current tree */ }
+      for (const [k, f] of Object.entries(files.value)) {
+        const d = dirty[normalizeCleanPath(f.path)];
+        if (d !== undefined && f.content !== d) { f.content = d; f.dirty = true; }
+      }
+    }
+
+    /* undo / redo of Explorer operations (rename, move): Ctrl+Z / Ctrl+Y in the tree */
+    const explorerUndo = [];
+    const explorerRedo = [];
+    function pushExplorerUndo(op) {
+      explorerUndo.push(op);
+      if (explorerUndo.length > 50) explorerUndo.shift();
+      explorerRedo.length = 0;
+    }
+    const keyOfPath = (path) => Object.keys(files.value).find((k) => normalizeCleanPath(files.value[k]?.path || "") === normalizeCleanPath(path)) || "";
+    async function applyMove(from, to) {
+      const folder = to.includes("/") ? to.slice(0, to.lastIndexOf("/")) : "";
+      const fromName = from.split("/").pop();
+      const toName = to.split("/").pop();
+      if (fromName !== toName) return renameExplorerEntry({ path: from, newName: toName }, { record: false });
+      return moveExplorerEntries({ items: [{ path: from, key: keyOfPath(from), isFolder: !keyOfPath(from) }], targetFolder: folder }, { record: false });
+    }
+    async function undoExplorer() {
+      const op = explorerUndo.pop();
+      if (!op) return false;
+      for (const step of [...op.steps].reverse()) await applyMove(step.to, step.from);
+      explorerRedo.push(op);
+      react("Undo", op.label || "");
+      return true;
+    }
+    async function redoExplorer() {
+      const op = explorerRedo.pop();
+      if (!op) return false;
+      for (const step of op.steps) await applyMove(step.from, step.to);
+      explorerUndo.push(op);
+      react("Redo", op.label || "");
+      return true;
+    }
+
+    /** F2 inline rename of a file or folder */
+    async function renameExplorerEntry({ path, newName } = {}, { record = true } = {}) {
+      const from = normalizeCleanPath(path || "");
+      const name = String(newName || "").trim();
+      if (!from || !name) return false;
+      const parent = from.includes("/") ? from.slice(0, from.lastIndexOf("/")) : "";
+      const to = parent ? parent + "/" + name : name;
+      if (to === from) return true;
+      const key = keyOfPath(from);
+      if (key && files.value[key] && !files.value[key].diskMedia) {
+        await renameWorkspaceFile(key, to);
+      } else {
+        if (dirtyKeys.value.some((k) => (normalizeCleanPath(files.value[k]?.path || "") + "/").startsWith(from + "/"))) {
+          react("Save first!", from.split("/").pop());
+          return false;
+        }
+        try {
+          const res = await apiClient.renameWorkspacePath(from, name);
+          if (!res || !res.ok) { react("Rename failed 😿", (res && res.error) || ""); return false; }
+        } catch (err) {
+          react("Rename failed 😿", String(err && err.message ? err.message : err));
+          return false;
+        }
+        await reloadKeepingDirty();
+      }
+      if (record) pushExplorerUndo({ label: "Rename", steps: [{ from, to }] });
+      return true;
+    }
+
+    async function pasteExplorerEntries(targetFolder = "") {
+      const clip = fileClipboard.value;
+      if (!clip || !Array.isArray(clip.items) || !clip.items.length) return false;
+      const target = normalizeCleanPath(targetFolder || "");
+      if (clip.mode === "cut") {
+        await moveExplorerEntries({ items: clip.items, targetFolder: target });
+        fileClipboard.value = null;
+        return true;
+      }
+      let last = "";
+      const failed = [];
+      for (const it of clip.items) {
+        // unsaved text of a copied file goes to disk first, so the copy has what the editor shows
+        const k = it.key || keyOfPath(it.path);
+        if (k && files.value[k]?.dirty) { try { await saveFile(k); } catch { /* copy the disk version */ } }
+        try {
+          const res = await apiClient.copyWorkspacePath(it.path, target);
+          if (res && res.ok) last = res.path; else failed.push(it.path.split("/").pop());
+        } catch { failed.push(it.path.split("/").pop()); }
+      }
+      if (last) {
+        await reloadKeepingDirty();
+        if (target) collapsedFolders[target] = false;
+        addSnapshot(`Pasted ${clip.items.length} item(s) into ${target || "the workspace root"}.`);
+        react("Pasted!", last.split("/").pop());
+      }
+      if (failed.length) react("Paste failed 😿", failed.join(", "));
+      return last;
+    }
+
     function closeTab(key) {
       const idx = openTabKeys.value.indexOf(key);
       if (idx === -1) return;
@@ -860,10 +1008,15 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
         await apiClient.saveFileContent(key, content);
         // typed again while saving: stay dirty for the newer text
         if (files.value[key] && files.value[key].content === content) files.value[key].dirty = false;
+        try {
+          require("services/localHistory").localHistory.record(projectName.value, f.path, content, "File Saved")
+            .then((added) => { if (added) window.dispatchEvent(new CustomEvent("mbbide:local-history", { detail: { path: f.path } })); });
+        } catch { /* no local history */ }
         return true;
       } catch (err) {
         traceSave("GAP.save", { path: f.path, error: String(err && err.message ? err.message : err) });
-        react("Gagal simpan 😿", f.path);
+        react("Save failed 😿", f.path);
+        try { window.__MBB.require("services/notifications").notify({ severity: "error", message: `Failed to save '${f.path}'`, detail: String(err && err.message ? err.message : err), source: "Files" }); } catch { /* no notifications */ }
         return false;
       }
     }
@@ -893,7 +1046,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       if (f.lazyContent) await loadLazyFileContent(activeFileKey.value);
       const r = await require("services/fileSave").saveAsDocument({ name: f.path, content: files.value[activeFileKey.value].content || "" });
       if (r.ok) react("Saved as 💾", r.name);
-      else if (!r.cancelled) react("Save As gagal 😿", r.error || "");
+      else if (!r.cancelled) react("Save As failed 😿", r.error || "");
       return r;
     }
 
@@ -1081,6 +1234,41 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       }
     }
 
+    /* Explorer drag & drop move (VS Code): files are renamed in place (unsaved edits kept),
+     * folders are moved on disk by the server and the tree is re-read. */
+    async function moveExplorerEntries({ items = [], targetFolder = "" } = {}, { record = true } = {}) {
+      const target = normalizeCleanPath(targetFolder || "");
+      let movedFolder = false;
+      const steps = [];
+      for (let it of items) {
+        const from = normalizeCleanPath(it.path || "");
+        if (!from) continue;
+        const base = from.split("/").pop();
+        const to = target ? target + "/" + base : base;
+        if (to === from || (target + "/").startsWith(from + "/")) continue;
+        if (!it.isFolder && it.key && files.value[it.key] && !files.value[it.key].diskMedia) {
+          await renameWorkspaceFile(it.key, to);
+          steps.push({ from, to });
+          continue;
+        }
+        if (!it.isFolder && !files.value[it.key]) it = { ...it, isFolder: true }; // media/disk-only entry: move on disk
+        if (it.isFolder) {
+          if (dirtyKeys.value.some((k) => (normalizeCleanPath(files.value[k]?.path || "") + "/").startsWith(from + "/"))) {
+            react("Save first!", base);
+            continue;
+          }
+          try {
+            const res = await apiClient.moveWorkspacePath(from, target);
+            if (res && res.ok) { movedFolder = true; steps.push({ from, to }); }
+          } catch { /* the server said no (exists / invalid): keep the tree */ }
+        }
+      }
+      if (target) collapsedFolders[target] = false;
+      if (movedFolder) await reloadKeepingDirty();
+      if (record && steps.length) pushExplorerUndo({ label: "Move", steps });
+      return steps.length > 0;
+    }
+
     async function renameWorkspaceFile(key, newPath) {
       const target = files.value[key];
       const cleanPath = String(newPath || "").trim().replace(/^\/+/, "");
@@ -1148,21 +1336,18 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
     function copyFileToClipboard(key) {
       const source = files.value[key];
       if (!source) return false;
-      fileClipboard.value = { key, mode: "copy", path: source.path };
-      react("Copied!", source.path.split("/").pop());
-      return true;
+      return setExplorerClipboard("copy", [{ key, path: source.path, isFolder: false }]);
     }
 
     function cutFileToClipboard(key) {
       const source = files.value[key];
       if (!source) return false;
-      fileClipboard.value = { key, mode: "cut", path: source.path };
-      react("Cut!", source.path.split("/").pop());
-      return true;
+      return setExplorerClipboard("cut", [{ key, path: source.path, isFolder: false }]);
     }
 
     async function pasteFromClipboard(targetFolder = "") {
       const clip = fileClipboard.value;
+      if (clip && Array.isArray(clip.items)) return pasteExplorerEntries(targetFolder);
       if (!clip || !files.value[clip.key]) return false;
 
       const source = files.value[clip.key];
@@ -1314,7 +1499,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
         const r = await openDiskProjectFolder(saved.diskPath);
         if (!r.ok) {
           loadError.value = r.error;
-          react("Gagal membuka 😿", r.error);
+          react("Could not open 😿", r.error);
           traceUi("GAP.project-load", { name, diskPath: saved.diskPath, error: r.error });
         }
         return r;
@@ -1339,7 +1524,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
         const msg = String(err && err.message ? err.message : err);
         if (!/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
           loadError.value = msg;
-          react("Gagal membuka 😿", msg);
+          react("Could not open 😿", msg);
           traceUi("GAP.project-load", { name, error: msg });
           return { ok: false, error: msg };
         }
@@ -1544,6 +1729,60 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       isExplorerDrawerOpen.value = false;
     }
 
+    /* ---- Live sync: reload the Explorer when the on-disk tree changes externally ----
+     * (another hotspot device saved, a git checkout, an external editor). Polls a cheap tree
+     * fingerprint and only reloads on a real change. A reload is POSTPONED while there are
+     * unsaved edits so the user's in-progress work is never clobbered; it lands on the next
+     * clean poll (or after they save). hydrateWorkspace({ preserveView }) keeps tabs/expansion. */
+    const liveSyncEnabled = ref(true);
+    const liveSyncNote = ref("");
+    let lastFingerprint = null;
+    let liveTimer = null;
+    const LIVE_SYNC_MS = 2500;
+
+    async function pollLiveSync() {
+      if (!liveSyncEnabled.value || !projectOpen.value) return;
+      let fp = null;
+      try {
+        fp = await apiClient.getWorkspaceFingerprint();
+      } catch {
+        return; // server briefly unavailable: keep the last known tree
+      }
+      const hash = fp && fp.hash ? fp.hash : null;
+      if (!hash) return;
+      if (lastFingerprint === null) {
+        lastFingerprint = hash;
+        return;
+      }
+      if (hash === lastFingerprint) {
+        if (liveSyncNote.value) liveSyncNote.value = "";
+        return;
+      }
+      // The tree changed on disk. If anything is dirty, wait rather than clobber it.
+      if (dirtyKeys.value.length) {
+        liveSyncNote.value = `${dirtyKeys.value.length} unsaved file(s) — disk changes on hold`;
+        return;
+      }
+      lastFingerprint = hash;
+      try {
+        await loadFromServer({ preserveView: true });
+        liveSyncNote.value = "Updated from disk";
+        window.setTimeout(() => { if (liveSyncNote.value === "Updated from disk") liveSyncNote.value = ""; }, 2000);
+      } catch {
+        /* reload failed: keep the current tree and try again next tick */
+      }
+    }
+
+    function setLiveSync(on) {
+      liveSyncEnabled.value = Boolean(on);
+      liveSyncNote.value = "";
+      if (liveSyncEnabled.value) lastFingerprint = null; // re-baseline on the next poll
+    }
+
+    if (typeof window !== "undefined") {
+      liveTimer = window.setInterval(() => { pollLiveSync(); }, LIVE_SYNC_MS);
+    }
+
     return {
       projectOpen,
       projectName,
@@ -1578,6 +1817,13 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       loadMediaFileContent,
       openDiskFile,
       openGitDiff,
+      openDiffDocument,
+      setExplorerClipboard,
+      clearExplorerClipboard,
+      pasteExplorerEntries,
+      renameExplorerEntry,
+      undoExplorer,
+      redoExplorer,
       openExtensionTab,
       openMultipleFilesByPath,
       deleteExplorerPaths,
@@ -1596,6 +1842,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       saveActiveAs,
       setAutoSave,
       dirtyKeys,
+      moveExplorerEntries,
       updateCursor,
       createNewFile,
       createNewFolder,
@@ -1617,7 +1864,10 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       returnToMain,
       openRecentItem,
       toggleExplorerDrawer,
-      closeExplorerDrawer
+      closeExplorerDrawer,
+      liveSyncEnabled,
+      liveSyncNote,
+      setLiveSync
     };
   }
 

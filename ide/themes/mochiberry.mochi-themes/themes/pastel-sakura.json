@@ -365,6 +365,7 @@
     "decor": [
       "sakura"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#5b3a4b",
       "--ink-soft": "#8f7985",

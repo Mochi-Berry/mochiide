@@ -3,87 +3,105 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
 
   const MENU_DEFINITIONS = {
     File: [
-      { id: "newFile", icon: "📄", label: "New File...", shortcut: "Ctrl+N" },
-      { id: "newFolder", icon: "📁", label: "New Folder..." },
+      { id: "newFile", emoji: "📄", icon: "new-file", label: "New File...", shortcut: "Ctrl+N" },
+      { id: "newFolder", emoji: "📁", icon: "new-folder", label: "New Folder..." },
       { divider: true },
-      { id: "save", icon: "💾", label: "Save", shortcut: "Ctrl+S" },
-      { id: "saveAs", icon: "📤", label: "Save As...", shortcut: "Ctrl+Shift+S" },
-      { id: "saveAll", icon: "🗃️", label: "Save All" },
-      { id: "toggleAutoSave", icon: "⏱️", label: "Auto Save", flag: "autoSave" },
+      { id: "save", emoji: "", icon: "save", label: "Save", shortcut: "Ctrl+S" },
+      { id: "saveAs", emoji: "", icon: "save-as", label: "Save As...", shortcut: "Ctrl+Shift+S" },
+      { id: "saveAll", emoji: "", icon: "save-all", label: "Save All" },
+      { id: "toggleAutoSave", emoji: "", icon: "sync", label: "Auto Save", flag: "autoSave" },
       { divider: true },
-      { id: "newProject", icon: "✨", label: "New Project..." },
-      { id: "loadProject", icon: "📂", label: "Load Project..." },
-      { id: "gitClone", icon: "🔗", label: "Git Clone URL..." },
+      { id: "newProject", emoji: "✨", icon: "add", label: "New Project..." },
+      { id: "loadProject", emoji: "📂", icon: "folder-opened", label: "Load Project..." },
+      { id: "gitClone", emoji: "🔗", icon: "repo-clone", label: "Git Clone URL..." },
       { divider: true },
-      { id: "mochiSetup", icon: "🎀", label: "Mochi Setup (berry.json)" },
+      { id: "mochiSetup", emoji: "🎀", icon: "settings", label: "Mochi Setup (berry.json)" },
       { divider: true },
-      { id: "closeTab", icon: "×", label: "Close Editor", shortcut: "Ctrl+W" },
-      { id: "closeAllTabs", icon: "🗂️", label: "Close All Editors" },
-      { id: "returnMain", icon: "🏠", label: "Return Main (Exit Project)", danger: true }
+      { id: "closeTab", emoji: "×", icon: "close", label: "Close Editor", shortcut: "Ctrl+W" },
+      { id: "closeAllTabs", emoji: "🗂️", icon: "close-all", label: "Close All Editors" },
+      { id: "returnMain", emoji: "🏠", icon: "home", label: "Return Main (Exit Project)", danger: true }
     ],
     Edit: [
-      { id: "undo", icon: "↩️", label: "Undo", shortcut: "Ctrl+Z" },
-      { id: "redo", icon: "↪️", label: "Redo", shortcut: "Ctrl+Y" },
+      { id: "undo", emoji: "↩️", icon: "discard", label: "Undo", shortcut: "Ctrl+Z" },
+      { id: "redo", emoji: "↪️", icon: "redo", label: "Redo", shortcut: "Ctrl+Y" },
       { divider: true },
-      { id: "cut", icon: "✂️", label: "Cut", shortcut: "Ctrl+X" },
-      { id: "copy", icon: "📋", label: "Copy", shortcut: "Ctrl+C" },
-      { id: "paste", icon: "📌", label: "Paste", shortcut: "Ctrl+V" },
+      { id: "cut", emoji: "✂️", icon: "", label: "Cut", shortcut: "Ctrl+X" },
+      { id: "copy", emoji: "📋", icon: "copy", label: "Copy", shortcut: "Ctrl+C" },
+      { id: "paste", emoji: "📌", icon: "clippy", label: "Paste", shortcut: "Ctrl+V" },
       { divider: true },
-      { id: "selectAll", icon: "▣", label: "Select All", shortcut: "Ctrl+A" }
+      { id: "selectAll", emoji: "▣", icon: "list-selection", label: "Select All", shortcut: "Ctrl+A" }
     ],
     View: [
-      { id: "colorTheme", icon: "🎨", label: "Color Theme…", shortcut: "Ctrl+K Ctrl+T" },
+      { id: "colorTheme", emoji: "", icon: "color-mode", label: "Color Theme…", shortcut: "Ctrl+K Ctrl+T" },
       { divider: true },
-      { id: "toggleExplorer", icon: "📂", label: "Toggle Explorer Drawer" },
-      { id: "toggleStatusBar", icon: "📊", label: "Toggle Status Bar" },
-      { id: "collapseFolders", icon: "📦", label: "Collapse All Folders" },
-      { id: "toggleEditorMenuButton", icon: "☰", label: "Show Menu Button on Editor", flag: "editorMenuButton" },
+      { id: "toggleExplorer", emoji: "📂", icon: "files", label: "Toggle Explorer Drawer" },
+      { id: "toggleStatusBar", emoji: "📊", icon: "layout-statusbar", label: "Toggle Status Bar" },
+      { id: "collapseFolders", emoji: "📦", icon: "collapse-all", label: "Collapse All Folders" },
+      { id: "toggleEditorMenuButton", emoji: "", icon: "menu", label: "Show Menu Button on Editor", flag: "editorMenuButton" },
       { divider: true },
-      { id: "fontSmall", icon: "🔍", label: "Font Size: Small (12px)" },
-      { id: "fontNormal", icon: "🔍", label: "Font Size: Normal (13.5px)" },
-      { id: "fontLarge", icon: "🔍", label: "Font Size: Large (16px)" },
+      { id: "fontSmall", emoji: "🔍", icon: "text-size", label: "Font Size: Small (12px)" },
+      { id: "fontNormal", emoji: "🔍", icon: "text-size", label: "Font Size: Normal (13.5px)" },
+      { id: "fontLarge", emoji: "🔍", icon: "text-size", label: "Font Size: Large (16px)" },
       { divider: true },
-      { id: "zoomOut", icon: "➖", label: "Zoom Out (Chrome)", shortcut: "Ctrl+-" },
-      { id: "zoomIn", icon: "➕", label: "Zoom In (Chrome)", shortcut: "Ctrl++" },
-      { id: "zoomReset", icon: "🎯", label: "Reset Zoom (100%)", shortcut: "Ctrl+0" },
+      { id: "zoomOut", emoji: "➖", icon: "zoom-out", label: "Zoom Out (Chrome)", shortcut: "Ctrl+-" },
+      { id: "zoomIn", emoji: "➕", icon: "zoom-in", label: "Zoom In (Chrome)", shortcut: "Ctrl++" },
+      { id: "zoomReset", emoji: "🎯", icon: "screen-normal", label: "Reset Zoom (100%)", shortcut: "Ctrl+0" },
       { divider: true },
-      { id: "history", icon: "🕒", label: "Show Snapshot History" },
-      { id: "settings", icon: "⚙️", label: "Settings" }
+      { id: "history", emoji: "🕒", icon: "history", label: "Show Snapshot History" },
+      { id: "settings", emoji: "⚙️", icon: "settings-gear", label: "Settings" }
     ],
     Terminal: [
-      { id: "newTerminal", icon: "🍓", label: "New MochiCode Terminal (mochicode)" },
-      { id: "newMbjsTerminal", icon: "⚡", label: "New MochiBerry Shell (mbjs)" },
-      { id: "toggleTerminal", icon: "🪟", label: "Toggle Terminal Panel", shortcut: "Ctrl+`" },
+      { id: "newTerminal", emoji: "🍓", icon: "terminal", label: "New MochiCode Terminal (mochicode)" },
+      { id: "newMbjsTerminal", emoji: "⚡", icon: "terminal-bash", label: "New MochiBerry Shell (mbjs)" },
+      { id: "toggleTerminal", emoji: "🪟", icon: "terminal", label: "Toggle Terminal Panel", shortcut: "Ctrl+`" },
       { divider: true },
-      { id: "runApp", icon: "▶", label: "Run Active Script (mbjs.exe)" },
-      { id: "runSample", icon: "🍓", label: "Run MochiBerry Check" },
-      { id: "openRunOutput", icon: "⚡", label: "Open Run Summary Modal" },
+      { id: "runApp", emoji: "▶", icon: "play", label: "Run Active Script (mbjs.exe)" },
+      { id: "runSample", emoji: "🍓", icon: "beaker", label: "Run MochiBerry Check" },
+      { id: "openRunOutput", emoji: "⚡", icon: "output", label: "Open Run Summary Modal" },
       { divider: true },
-      { id: "clearTerminal", icon: "🧹", label: "Clear Active Terminal" }
+      { id: "clearTerminal", emoji: "🧹", icon: "clear-all", label: "Clear Active Terminal" }
     ],
     Go: [
-      { id: "nextTab", icon: "→", label: "Next Editor Tab", shortcut: "Ctrl+Tab" },
-      { id: "prevTab", icon: "←", label: "Previous Editor Tab" },
+      { id: "nextTab", emoji: "→", icon: "arrow-right", label: "Next Editor Tab", shortcut: "Ctrl+Tab" },
+      { id: "prevTab", emoji: "←", icon: "arrow-left", label: "Previous Editor Tab" },
       { divider: true },
-      { id: "focusEditor", icon: "⌨️", label: "Focus Code Editor" },
-      { id: "returnMain", icon: "🏠", label: "Go to Main Welcome" }
+      { id: "focusEditor", emoji: "⌨️", icon: "code", label: "Focus Code Editor" },
+      { id: "returnMain", emoji: "🏠", icon: "home", label: "Go to Main Welcome" }
     ],
     Run: [
-      { id: "runApp", icon: "▶", label: "Start Execution (mbjs.exe)", shortcut: "F5" },
-      { id: "runSample", icon: "🍓", label: "Run Sample Benchmark" },
+      { id: "runApp", emoji: "▶", icon: "play", label: "Start Execution (mbjs.exe)", shortcut: "F5" },
+      { id: "runSample", emoji: "🍓", icon: "beaker", label: "Run Sample Benchmark" },
       { divider: true },
-      { id: "mochiSetup", icon: "🎀", label: "Configure Runtime & Target..." }
+      { id: "mochiSetup", emoji: "🎀", icon: "settings", label: "Configure Runtime & Target..." }
     ]
   };
 
   const VS_CODE_MENUS = [
-    { name: "File", icon: "📄", pillClass: "pill-menu-file" },
-    { name: "Edit", icon: "✏️", pillClass: "pill-menu-edit" },
-    { name: "View", icon: "👁️", pillClass: "pill-menu-view" },
-    { name: "Terminal", icon: "💻", pillClass: "pill-menu-terminal" },
-    { name: "Go", icon: "🧭", pillClass: "pill-menu-go" },
-    { name: "Run", icon: "⚡", pillClass: "pill-menu-run" }
+    { name: "File", emoji: "📄", pillClass: "pill-menu-file" },
+    { name: "Edit", emoji: "✏️", pillClass: "pill-menu-edit" },
+    { name: "View", emoji: "👁️", pillClass: "pill-menu-view" },
+    { name: "Terminal", emoji: "💻", pillClass: "pill-menu-terminal" },
+    { name: "Go", emoji: "🧭", pillClass: "pill-menu-go" },
+    { name: "Run", emoji: "⚡", pillClass: "pill-menu-run" }
   ];
+
+  /* right toolbar: label is also the alt text (title / aria-label) of the icon button */
+  const RIGHT_ACTIONS = [
+    { label: "Explorer", emoji: "📂", icon: "files", pill: "drawer-toggle-btn", emit: ["toggle-drawer"] },
+    { label: "Mochi Setup", emoji: "🎀", icon: "settings", pill: "pill-setup", emit: ["open-modal", "mochiSetup"] },
+    { label: "New Project", emoji: "📁", icon: "add", pill: "pill-newproj", emit: ["open-modal", "newProject"] },
+    { label: "Load Project", emoji: "📂", icon: "folder-opened", pill: "pill-loadproj", emit: ["open-modal", "loadProject"] },
+    { label: "Git Clone", emoji: "🔗", icon: "repo-clone", pill: "pill-clone", emit: ["open-modal", "gitClone"] },
+    { label: "Return Main", emoji: "🏠", icon: "home", pill: "pill-return", emit: ["return-main"] },
+    { label: "New File", emoji: "📄", icon: "new-file", pill: "pill-newfile", emit: ["open-modal", "newFile"] },
+    { label: "New Folder", emoji: "📁", icon: "new-folder", pill: "pill-newfolder", emit: ["open-modal", "newFolder"] },
+    { label: "History", emoji: "🕒", icon: "history", pill: "pill-history", emit: ["open-modal", "history"] },
+    { label: "Settings", emoji: "⚙️", icon: "settings-gear", pill: "pill-settings", emit: ["open-modal", "settings"] },
+    { label: "Zoom Out", emoji: "➖", icon: "zoom-out", pill: "pill-zoom", emit: ["zoom", "out"], hint: "Zoom Out (Ctrl+- in Chrome)" },
+    { label: "Zoom In", emoji: "➕", icon: "zoom-in", pill: "pill-zoom", emit: ["zoom", "in"], hint: "Zoom In (Ctrl++ in Chrome)" },
+    { label: "Terminal", emoji: "💻", icon: "terminal", pill: "pill-menu-terminal", emit: ["menu-command", "toggleTerminal"] },
+  ];
+
 
   module.exports = defineComponent({
     name: "ActionToolbar",
@@ -161,6 +179,8 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
 
       return {
         featureFlags: _require("services/featureFlags").flags,
+        RIGHT_ACTIONS,
+        runAction: (a) => emit(...a.emit),
         leftScrollRef,
         rightScrollRef,
         VS_CODE_MENUS,
@@ -182,7 +202,7 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
             class="toolbar-scroll-btn"
             title="Scroll left menu bar left"
             @click="scrollPane('left', -140)"
-          >‹</button>
+          ><span class="ico-emoji" aria-hidden="true">‹</span><i class="ico-code codicon codicon-chevron-left" aria-hidden="true"></i></button>
 
           <div
             ref="leftScrollRef"
@@ -197,9 +217,9 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
               :class="[menu.pillClass, { 'menu-active': openMenuName === menu.name }]"
               @click="toggleMenu(menu.name, $event)"
               @mouseenter="hoverMenu(menu.name, $event)"
-            >
-              {{ menu.icon }} {{ menu.name }}
-            </button>
+              :title="menu.name"
+              :aria-label="menu.name"
+            ><span class="ico-emoji" aria-hidden="true">{{ menu.emoji }}</span><span class="ico-label">{{ menu.name }}</span></button>
           </div>
 
           <button
@@ -207,7 +227,7 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
             class="toolbar-scroll-btn"
             title="Scroll left menu bar right"
             @click="scrollPane('left', 140)"
-          >›</button>
+          ><span class="ico-emoji" aria-hidden="true">›</span><i class="ico-code codicon codicon-chevron-right" aria-hidden="true"></i></button>
         </div>
 
         <div class="toolbar-divider" aria-hidden="true"></div>
@@ -218,64 +238,29 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
             class="toolbar-scroll-btn"
             title="Scroll right actions left"
             @click="scrollPane('right', -140)"
-          >‹</button>
+          ><span class="ico-emoji" aria-hidden="true">‹</span><i class="ico-code codicon codicon-chevron-left" aria-hidden="true"></i></button>
 
           <div
             ref="rightScrollRef"
             class="toolbar-half toolbar-half-right"
             @wheel.prevent="onWheelScroll('right', $event)"
           >
-            <button type="button" class="tool-pill drawer-toggle-btn" @click="$emit('toggle-drawer')">
-              📂 Explorer
-            </button>
-            <button type="button" class="tool-pill pill-setup" @click="$emit('open-modal', 'mochiSetup')">
-              🎀 Mochi Setup
-            </button>
-            <button type="button" class="tool-pill pill-newproj" @click="$emit('open-modal', 'newProject')">
-              📁 New Project
-            </button>
-            <button type="button" class="tool-pill pill-loadproj" @click="$emit('open-modal', 'loadProject')">
-              📂 Load Project
-            </button>
-            <button type="button" class="tool-pill pill-clone" @click="$emit('open-modal', 'gitClone')">
-              🔗 Git Clone
-            </button>
-            <button type="button" class="tool-pill pill-return" @click="$emit('return-main')">
-              🏠 Return Main
-            </button>
-            <button type="button" class="tool-pill pill-newfile" @click="$emit('open-modal', 'newFile')">
-              📄 New File
-            </button>
-            <button type="button" class="tool-pill pill-newfolder" @click="$emit('open-modal', 'newFolder')">
-              📁 New Folder
-            </button>
-            <button type="button" class="tool-pill pill-history" @click="$emit('open-modal', 'history')">
-              🕒 History
-            </button>
-            <button type="button" class="tool-pill pill-settings" @click="$emit('open-modal', 'settings')">
-              ⚙️ Settings
-            </button>
             <button
+              v-for="a in RIGHT_ACTIONS"
+              :key="a.label"
               type="button"
-              class="tool-pill pill-zoom"
-              title="Zoom Out (Ctrl+- in Chrome)"
-              @click="$emit('zoom', 'out')"
+              class="tool-pill tool-action"
+              :class="a.pill"
+              :title="a.hint || a.label"
+              :aria-label="a.label"
+              @click="runAction(a)"
             >
-              ➖ Zoom Out
+              <span class="ico-emoji" aria-hidden="true">{{ a.emoji }}</span><i class="ico-code codicon" :class="'codicon-' + a.icon" aria-hidden="true"></i>
+              <span class="ico-label">{{ a.label }}</span>
             </button>
-            <button
-              type="button"
-              class="tool-pill pill-zoom"
-              title="Zoom In (Ctrl++ in Chrome)"
-              @click="$emit('zoom', 'in')"
-            >
-              ➕ Zoom In
-            </button>
-            <button type="button" class="tool-pill pill-menu-terminal" @click="$emit('menu-command', 'toggleTerminal')">
-              💻 Terminal
-            </button>
-            <button type="button" class="tool-pill pill-run" :disabled="isRunning" @click="$emit('run-app')">
-              {{ isRunning ? "⏳ Running..." : "▶ Run App" }}
+            <button type="button" class="tool-pill tool-action pill-run" :disabled="isRunning" title="Run App" aria-label="Run App" @click="$emit('run-app')">
+              <span class="ico-emoji" aria-hidden="true">{{ isRunning ? "⏳" : "▶" }}</span><i class="ico-code codicon" :class="isRunning ? 'codicon-loading codicon-modifier-spin' : 'codicon-play'" aria-hidden="true"></i>
+              <span class="ico-label">{{ isRunning ? "Running..." : "Run App" }}</span>
             </button>
           </div>
 
@@ -284,7 +269,7 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
             class="toolbar-scroll-btn"
             title="Scroll right actions right"
             @click="scrollPane('right', 140)"
-          >›</button>
+          ><span class="ico-emoji" aria-hidden="true">›</span><i class="ico-code codicon codicon-chevron-right" aria-hidden="true"></i></button>
         </div>
 
         <div
@@ -305,7 +290,7 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
               @click="selectCommand(item.id)"
             >
               <span class="popup-item-left">
-                <span v-if="item.icon">{{ item.icon }}</span>
+                <span class="popup-item-icon ico-emoji" aria-hidden="true">{{ item.emoji }}</span><i class="popup-item-icon ico-code codicon" :class="item.icon ? 'codicon-' + item.icon : ''" aria-hidden="true"></i>
                 <span>{{ item.label }}</span>
               </span>
               <span v-if="item.flag" class="popup-shortcut">{{ featureFlags[item.flag] ? "✓ On" : "Off" }}</span>

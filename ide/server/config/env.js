@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(__dirname, "..", "..");
 export const DIST_DIR = path.join(ROOT_DIR, "dist");
+export const LANG_DIR = path.join(ROOT_DIR, "lang");
 
 export const PORT = Number(process.env.PORT || 3001);
 export const HOST = process.env.HOST || "127.0.0.1";

@@ -1,5 +1,6 @@
 window.__MBB.define("components/workbench/EditorGroupPane", (require, _exports, module) => {
   const EditorTabs = require("components/workbench/EditorTabs");
+  const EditorBreadcrumbs = require("components/workbench/EditorBreadcrumbs");
   const CodeEditor = require("components/workbench/CodeEditor");
   const GitDiffView = require("components/workbench/GitDiffView");
   const MediaViewer = require("components/workbench/MediaViewer");
@@ -26,10 +27,11 @@ window.__MBB.define("components/workbench/EditorGroupPane", (require, _exports, 
    * NotebookSpread; this pane renders any other group with its own tabs. */
   module.exports = defineComponent({
     name: "EditorGroupPane",
-    components: { EditorTabs, CodeEditor, GitDiffView, MediaViewer },
+    components: { EditorTabs, EditorBreadcrumbs, CodeEditor, GitDiffView, MediaViewer },
     props: {
       group: { type: Object, required: true },
       files: { type: Object, default: () => ({}) },
+      projectName: { type: String, default: "" },
       focused: { type: Boolean, default: false },
       canSplitRight: { type: Boolean, default: false },
       canSplitDown: { type: Boolean, default: false },
@@ -49,7 +51,8 @@ window.__MBB.define("components/workbench/EditorGroupPane", (require, _exports, 
       "update-file-content",
       "load-media",
       "refresh-scm",
-      "cursor-change"
+      "cursor-change",
+      "open-file"
     ],
     setup(props, { emit }) {
       const zoomPct = ref(100);
@@ -64,6 +67,12 @@ window.__MBB.define("components/workbench/EditorGroupPane", (require, _exports, 
         props.group.activeKey ? props.files[props.group.activeKey] || null : null
       );
       const mediaKind = computed(() => mediaKindOf(activeFile.value));
+      /* VS Code: every editor group has its own breadcrumbs (path; click = file/folder picker) */
+      const bcSegments = computed(() => {
+        const f = activeFile.value;
+        if (!f || !f.path) return [];
+        return [props.projectName || "/", ...String(f.path).split("/").filter(Boolean)];
+      });
 
       watch(
         () => props.group.activeKey,
@@ -96,7 +105,7 @@ window.__MBB.define("components/workbench/EditorGroupPane", (require, _exports, 
         return "Split " + zone + (props.dropCopy ? " (copy)" : "");
       }
 
-      return { tabs, activeFile, mediaKind, zoomPct, fitMode, onInput, zoomIn, zoomOut, dropLabel };
+      return { tabs, activeFile, mediaKind, bcSegments, zoomPct, fitMode, onInput, zoomIn, zoomOut, dropLabel };
     },
     template: `
       <div
@@ -123,6 +132,17 @@ window.__MBB.define("components/workbench/EditorGroupPane", (require, _exports, 
             <button type="button" class="eg-btn" title="Close Group" @click.stop="$emit('close-group')">✕</button>
           </div>
         </div>
+
+        <EditorBreadcrumbs
+          v-if="bcSegments.length && !activeFile.isGitDiff && !activeFile.isExtensionTab"
+          :segments="bcSegments"
+          :files="files"
+          :active-file-key="group.activeKey"
+          exec-mode=""
+          target-os=""
+          :show-setup="false"
+          @select-file="$emit('open-file', $event)"
+        />
 
         <div class="editor-group-body">
           <GitDiffView

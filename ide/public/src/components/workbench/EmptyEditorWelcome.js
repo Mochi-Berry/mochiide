@@ -21,7 +21,12 @@ window.__MBB.define("components/workbench/EmptyEditorWelcome", (require, _export
         if (kind === "project") return "🎀";
         return "📄";
       }
-      return { iconForKind, formatRelativeTime };
+      function codiconForKind(kind) {
+        if (kind === "folder") return "folder";
+        if (kind === "project") return "project";
+        return "file";
+      }
+      return { iconForKind, codiconForKind, formatRelativeTime };
     },
     template: `
       <div
@@ -50,10 +55,10 @@ window.__MBB.define("components/workbench/EmptyEditorWelcome", (require, _export
 
         <div class="welcome-actions-row">
           <button type="button" class="tool-pill pill-newfile" @click="$emit('open-modal', 'newFile')">
-            📄 New File
+            <span class="ico-emoji" aria-hidden="true">📄</span><i class="ico-code codicon codicon-new-file" aria-hidden="true"></i> <span class="ico-label">New File</span>
           </button>
           <button type="button" class="tool-pill pill-newproj" @click="$emit('open-modal', 'newFolder')">
-            📁 New Folder
+            <span class="ico-emoji" aria-hidden="true">📁</span><i class="ico-code codicon codicon-new-folder" aria-hidden="true"></i> <span class="ico-label">New Folder</span>
           </button>
           <button
             v-if="!projectOpen"
@@ -61,7 +66,7 @@ window.__MBB.define("components/workbench/EmptyEditorWelcome", (require, _export
             class="tool-pill pill-loadproj"
             @click="$emit('open-modal', 'loadProject')"
           >
-            📂 Load Project
+            <span class="ico-emoji" aria-hidden="true">📂</span><i class="ico-code codicon codicon-folder-library" aria-hidden="true"></i> <span class="ico-label">Load Project</span>
           </button>
           <button
             v-if="!projectOpen"
@@ -69,16 +74,16 @@ window.__MBB.define("components/workbench/EmptyEditorWelcome", (require, _export
             class="tool-pill pill-loadproj"
             @click="$emit('open-modal', 'folderPicker')"
           >
-            📂 Load Folder from Disk…
+            <span class="ico-emoji" aria-hidden="true">📂</span><i class="ico-code codicon codicon-folder-opened" aria-hidden="true"></i> <span class="ico-label">Load Folder from Disk…</span>
           </button>
           <button type="button" class="tool-pill pill-setup" @click="$emit('open-modal', 'mochiSetup')">
-            🎀 Mochi Setup
+            <span class="ico-emoji" aria-hidden="true">🎀</span><i class="ico-code codicon codicon-settings" aria-hidden="true"></i> <span class="ico-label">Mochi Setup</span>
           </button>
         </div>
 
         <section class="welcome-recent-panel">
           <div class="welcome-recent-head">
-            <span>🕒 RECENT (FILES · FOLDERS · PROJECTS)</span>
+            <span><span class="ico-emoji" aria-hidden="true">🕒</span><i class="ico-code codicon codicon-history" aria-hidden="true"></i> <span class="ico-label">RECENT (FILES · FOLDERS · PROJECTS)</span></span>
             <span>{{ recentHistory.length }} items</span>
           </div>
 
@@ -91,7 +96,7 @@ window.__MBB.define("components/workbench/EmptyEditorWelcome", (require, _export
             >
               <div class="recent-left">
                 <span class="recent-kind-badge" :class="item.kind">
-                  {{ iconForKind(item.kind) }} {{ item.kind }}
+                  <span class="ico-emoji" aria-hidden="true">{{ iconForKind(item.kind) }}</span><i class="ico-code codicon" :class="'codicon-' + codiconForKind(item.kind)" aria-hidden="true"></i> {{ item.kind }}
                 </span>
                 <span class="recent-name">
                   {{ item.name }}

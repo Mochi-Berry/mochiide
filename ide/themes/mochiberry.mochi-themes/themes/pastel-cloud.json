@@ -365,6 +365,7 @@
     "decor": [
       "city"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#5a7fa3",
       "--ink-soft": "#8fa8c0",

@@ -1,4 +1,4 @@
-# Mochi IDE — Kotlin Multiplatform hosts (v0.0.3_alpha)
+# Mochi IDE — Kotlin Multiplatform hosts (v0.0.4_alpha)
 
 The IDE itself is the web workbench in `ide/public` served by an IDE server. The repository root holds
 the native hosts that start that server and give every platform a terminal.
@@ -7,6 +7,8 @@ the native hosts that start that server and give every platform a terminal.
 |---|---|---|
 | Windows | **`mochi-ide.exe`** — single-binary Kotlin server (GraalVM native-image), UI embedded | cmd, Windows PowerShell, PowerShell 7, Git Bash, WSL |
 | Linux / macOS | **`mochi-ide`** — the same single binary | bash / zsh / sh with a real PTY (`script`) |
+| Android | Node backend **inside Alpine Linux** under proot | Alpine shell (`apk add …` works too) |
+| iOS | none (sandbox forbids exec/ptrace) | **remote**: connect to a PC/Android host over the hotspot (port 9000+) |
 
 ### Desktop: one file, OS web engine
 
@@ -24,8 +26,6 @@ mochi-ide.exe --no-window --port 8090 --host 0.0.0.0 --projects D:\code
 
 Shells on pipes (cmd, PowerShell, Git Bash) get a server-side line discipline (echo, backspace,
 Ctrl+C) so they behave like a terminal; WSL and Linux/macOS shells run on a real PTY.
-| Android | Node backend **inside Alpine Linux** under proot | Alpine shell (`apk add …` works too) |
-| iOS | none (sandbox forbids exec/ptrace) | **remote**: connect to a PC/Android host over the hotspot (port 9000+) |
 
 ## Android: everything embedded
 

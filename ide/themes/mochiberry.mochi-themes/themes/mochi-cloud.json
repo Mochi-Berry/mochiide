@@ -367,6 +367,7 @@
       "city",
       "polaroid"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#3f4f6b",
       "--ink-soft": "#7c879a",

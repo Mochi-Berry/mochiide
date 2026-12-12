@@ -5,7 +5,17 @@ contains the **frontend and the UI server**. The explorer is backed by the real
 filesystem: opening a folder shows the actual files on disk and edits are written
 back to disk.
 
-**Version: v0.0.3_alpha** (`src/version.js`, shown in the status bar and at `/api/version`).
+**Version: v0.0.4_alpha** (`src/version.js`, shown in the status bar and at `/api/version`).
+
+Release history lives in [`CHANGELOG.md`](CHANGELOG.md).
+
+### New in v0.0.4_alpha
+
+- **Stack renamed to HRVM**: **H**onoJS + **R**spack + **V**ueJS 3 + **M**ochiBerry. The old
+  EVVM/HVM naming (ExpressJS + Vite) is retired — ExpressJS and Vite are no longer used anywhere.
+- Documentation refresh: the root [`../README.md`](../README.md) and [`../HOSTS.md`](../HOSTS.md)
+  now describe the HRVM stack, and Rspack-on-MochiBerry numbers are collected in
+  [docs/HRVM-RSPACK.md](docs/HRVM-RSPACK.md).
 
 ### New in v0.0.3_alpha
 
@@ -32,10 +42,11 @@ back to disk.
 - Node backend: terminal API (`/api/terminal/*`, PTY via `script`) and `MBBIDE_UI=public` to
   serve the full workbench — used on Linux/macOS and inside Alpine on Android.
 
-The project uses the **HVM stack**:
+The project uses the **HRVM stack**:
 
-- **H**ono — HTTP/API layer for the Node UI server and the embedded MochiBerry server.
-- **V**ueJS 3 — component-based frontend built with Rspack.
+- **H**onoJS — HTTP/API layer served by MochiBerry (`src/server.js`) for the embedded UI, and by the optional SFC dev server.
+- **R**spack — bundler for the Vue 3 SFC frontend (`src/` → `dist/`) and for generated HRVM starter projects.
+- **V**ueJS 3 — component-based frontend.
 - **M**ochiBerry (`mbjs`) — script execution runtime and embedded host.
 
 ## Features
@@ -52,8 +63,11 @@ The project uses the **HVM stack**:
 
 ## Requirements
 
-- Node.js 20+ and npm for the UI server and Rspack build.
-- Optional: MochiBerry `mbjs` binary for the Run engine.
+- MochiBerry `mbjs` (the runtime that serves the IDE) — found automatically in this
+  checkout's runtime prefix (`../windows-x86_64`, `../linux-aarch64`, …) or via
+  `MBBIDE_MBJS` / `MBJS_BIN` / `PATH`.
+- Node.js 20+ and npm only for the launcher (`scripts/mbjs.js`) and the optional
+  Rspack build of the SFC frontend.
 - The default paths are Windows-oriented and can be overridden with environment
   variables (see [Configuration](#configuration)).
 
@@ -61,36 +75,50 @@ The project uses the **HVM stack**:
 
 ```sh
 npm install
-npm run build
 npm start
 ```
 
-Open `http://127.0.0.1:3001`.
+Open `http://127.0.0.1:8080`. The UI is served from `public/` by the MochiBerry
+server (`src/server.js`) — no Node.js process is involved.
 
-For development with hot reload:
+Development mode (same server, launched through `scripts/dev.js`):
 
 ```sh
 npm run dev
 ```
 
-This starts the Hono UI server on `:3001` and the Rspack dev server on `:5173`.
-Open `http://127.0.0.1:5173`; `/api` is proxied to the UI server.
-
-To run only the frontend dev server:
+The SFC frontend (`src/`) keeps its own build flow, which needs Rspack (a
+Node-API addon):
 
 ```sh
-npm run dev:web
+npm run dev:web      # Rspack dev server on :5173
+npm run build:web    # production bundle into dist/
 ```
 
-The legacy embedded UI served by `mbjs` remains available:
+Set `RSPACK_API_TARGET` to point that dev server at an API backend
+(default `http://localhost:3001`).
+
+## Languages
+
+The workbench UI ships with language packs in [`lang/`](lang) (English +
+Indonesian today). The packs are loaded by both UIs and translate every UI string
+in place, including dynamically rendered panels:
+
+- **Indonesian** is the default on first run; **Auto** follows the system
+  language (`navigator.languages`, or `MochiAndroid.systemLanguage()` in the
+  Android app).
+- Override at runtime in **Settings → Language** (stored in `localStorage` as
+  `mbbide.lang`). The Hermes agent answers in the selected language.
+- UI text with no matching pack entry is left in English and reported as
+  `GAP.i18n-missing` (see `lang/auto.js` and the Debug view).
+
+Packs are generated from `scripts/lang/strings*.txt` keyword lists; add new
+strings there, then rebuild and flush the cache:
 
 ```sh
-npm run start:mbjs
+node scripts/lang/build-packs.cjs   # regenerates lang/english.js + lang/indonesian.js
+npm run flush                       # if the mbjs server is already running
 ```
-
-Open `http://127.0.0.1:8080`. That UI is served from `public/` and uses the Hono
-adapter in `src/server/`; it is separate from the SFC app in `src/` that is built
-into `dist/` and served by the Node UI server.
 
 ## Opening a Real Workspace
 
@@ -132,30 +160,25 @@ browser machine. The picker is intended for local or trusted remote access.
 ```text
 Browser
   |
-  |  http://127.0.0.1:5173 (dev)  or  :3001 (production)
+  |  http://127.0.0.1:8080
   v
-Vue 3 SFC app (src/, built to dist/)
-  |
-  |  /api/*
-  v
-Hono UI server (server/, @hono/node-server)
-  |-- workspaceService.js   real filesystem access, scanning, snapshots
-  |-- mochiberryService.js  mbjs status and process execution
-  `-- engine/workspace routes
+MochiBerry server (src/server.js, run by mbjs)
+  |-- Hono adapter (src/server/honoServer.js)
+  |-- public/ workbench (ES modules, no build step)
+  `-- workspace / engine / scm / hotspot services
 
-Embedded/legacy path (separate):
-mbjs.exe -> src/server.js -> Hono adapter -> public/ legacy UI + hotspot server
+Optional SFC frontend (src/, built by Rspack into dist/):
+Browser :5173 --/api--> an API backend (RSPACK_API_TARGET)
 ```
 
-- `src/` — primary Vue 3 SFC frontend, bundled by Rspack into `dist/`.
-- `server/` — Node UI server (Hono), API routes, workspace and engine services.
-- `src/server/` — Hono adapter and routes that run inside `mbjs`.
-- `public/` — legacy native ES-module UI served by `mbjs`.
+- `src/` — optional Vue 3 SFC frontend, bundled by Rspack into `dist/`.
+- `src/server.js` + `src/server/` — the MochiBerry server: Hono adapter, routes and services.
+- `server/` — legacy Node UI server (Hono via `@hono/node-server`); no npm script starts it.
+- `public/` — the workbench UI served by `mbjs`.
+- `scripts/mbjs.js` — npm-side launcher that resolves the MochiBerry binary.
 - `tests/` — bundle and hotspot isolation checks.
 
-Rspack/rsbuild run on MochiBerry through the Node layer (`mochi_modules/node`, launched as
-`node`) and the Node-API layer (`mochi_modules/napi`) that loads `@rspack/binding`; no Node.js is
-needed. See [docs/HVM-RSPACK.md](docs/HVM-RSPACK.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Rspack runs on MochiBerry through the Node layer (`mochi_modules/node`, launched as `node`) and the Node-API layer (`mochi_modules/napi`) that loads `@rspack/binding` — no Node.js is needed there. On Windows the binding is not available yet, so `dev:web`/`build:web` fall back to the host Node.js. See [docs/HRVM-RSPACK.md](docs/HRVM-RSPACK.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Workspace API
 
@@ -185,14 +208,14 @@ Full API and explorer behavior: [docs/EXPLORER.md](docs/EXPLORER.md).
 
 | Variable | Default | Used by |
 | --- | --- | --- |
-| `HOST` | `127.0.0.1` | Node UI server bind address |
-| `PORT` | `3001` | Node UI server port |
+| `HOST` | `127.0.0.1` | Legacy Node UI server bind address |
+| `PORT` | `3001` | Legacy Node UI server port |
+| `MBBIDE_MBJS` / `MBJS_BIN` / `MBJS_PATH` | auto-detect | MochiBerry binary used by `scripts/mbjs.js` |
 | `MBBIDE_PROJECTS_ROOT` | `E:/mochiide/projects` | Default picker/project root |
-| `MBJS_PATH` | First existing candidate under `E:/bcf/mochiberry` | Engine binary |
 | `RSPACK_API_TARGET` | `http://localhost:3001` | Dev-server API proxy target |
 | `RSPACK_DEV_PORT` | `5173` | Rspack dev-server port |
-| `MBBIDE_HOTSPOT` | disabled | Enables embedded hotspot mode |
-| `ADMIN_PORT` / `MBBIDE_PORT` | `8080` | Embedded mbjs UI port |
+| `MBBIDE_HOTSPOT` | disabled | Enables hotspot mode |
+| `ADMIN_PORT` / `MBBIDE_PORT` | `8080` | mbjs UI port |
 
 The workspace service skips common heavy/generated directories while scanning:
 `.git`, `node_modules`, `dist`, `build`, `build_manual`, `.ide`, `.rspack`,
@@ -201,7 +224,6 @@ The workspace service skips common heavy/generated directories while scanning:
 ## Tests
 
 ```sh
-npm run build
 node tests/bundle-check.mjs
 node tests/hotspot-isolation.mjs
 ```
@@ -229,11 +251,10 @@ and that owner workspaces are not modified.
   `Ctrl+Shift+R` / the explorer refresh button.
 - Binary and media files are listed with metadata but are not text-editable.
 - Rename and delete currently use browser `prompt`/`confirm` dialogs.
-- The Node UI server and the embedded mbjs UI are separate processes with
-  separate in-memory project metadata. Do not edit the same workspace through
-  both at once without refreshing.
+- The mbjs server and the legacy Node UI server keep separate in-memory project
+  metadata. Do not edit the same workspace through both at once without refreshing.
 - Optional hotspot mode and owner tokens are documented in
-  [docs/HVM-RSPACK.md](docs/HVM-RSPACK.md); keep `.ide/` private.
+  [docs/HRVM-RSPACK.md](docs/HRVM-RSPACK.md); keep `.ide/` private.
 
 ## Documentation
 
@@ -242,7 +263,9 @@ and that owner workspaces are not modified.
 - [Keyboard shortcuts](docs/SHORTCUTS.md)
 - [Android backend on Alpine Linux aarch64](docs/BACKEND-ALPINE-AARCH64.md)
 - [MCP + MochiCode Inspector (agent control & debug logs)](docs/MCP.md)
-- [HVM/Rspack compatibility notes](docs/HVM-RSPACK.md)
+- [Preferences backup & restore (hybrid file + URL)](docs/PREFERENCES-BACKUP.md)
+- [Live Sync Explorer (follow on-disk changes)](docs/LIVE-SYNC.md)
+- [HRVM/Rspack compatibility notes](docs/HRVM-RSPACK.md)
 - [Roadmap and task list](TODO.md)
 
 ## Brand Logos

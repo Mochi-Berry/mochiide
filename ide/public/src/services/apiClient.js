@@ -91,6 +91,11 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
       return request("/api/workspace");
     },
 
+    /** Cheap tree fingerprint for live-reload polling (see /api/workspace/fingerprint). */
+    getWorkspaceFingerprint() {
+      return request("/api/workspace/fingerprint");
+    },
+
     saveFileContent(key, content) {
       return request("/api/workspace/files", {
         method: "PUT",
@@ -116,6 +121,13 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
       return request("/api/workspace/drop-files", {
         method: "POST",
         body: JSON.stringify(payload)
+      });
+    },
+
+    moveWorkspacePath(from, toFolder) {
+      return request("/api/workspace/paths/move", {
+        method: "PUT",
+        body: JSON.stringify({ from, toFolder })
       });
     },
 
@@ -239,6 +251,24 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
 
     getScmLog(limit = 20) {
       return request(`/api/scm/log?limit=${limit}`);
+    },
+
+    /* Timeline: one file's Git history, and one commit's change to it */
+    getScmFileLog(path, limit = 50) {
+      return request(`/api/scm/file-log?${new URLSearchParams({ path, limit: String(limit) })}`);
+    },
+
+    getScmCommitDiff(path, hash) {
+      return request(`/api/scm/commit-diff?${new URLSearchParams({ path, hash })}`);
+    },
+
+    /* Explorer copy/paste (binary-safe, folders too) and inline rename */
+    copyWorkspacePath(from, toFolder) {
+      return request("/api/workspace/paths/copy", { method: "PUT", body: JSON.stringify({ from, toFolder }) });
+    },
+
+    renameWorkspacePath(from, newName) {
+      return request("/api/workspace/paths/rename", { method: "PUT", body: JSON.stringify({ from, newName }) });
     },
 
     scmBranchAction(action, name, opts = {}) {
@@ -396,7 +426,7 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
       });
     },
 
-    /* ---- HVM / Rspack ---- */
+    /* ---- HRVM / Rspack ---- */
     getRspackStatus(projectDir = "") {
       return request(`/api/build/rspack/status?projectDir=${encodeURIComponent(projectDir)}`);
     },
@@ -440,6 +470,53 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
 
     getHotspotMe() {
       return request("/api/hotspot/me");
+    },
+
+    /* ---- Preferences backup / restore (hybrid file + URL) ---- */
+    getPreferenceMeta() {
+      return request("/api/preferences/meta");
+    },
+
+    exportPreferences(payload) {
+      return request("/api/preferences/export", {
+        method: "POST",
+        body: JSON.stringify(payload || {})
+      });
+    },
+
+    importPreferences(payload) {
+      return request("/api/preferences/import", {
+        method: "POST",
+        body: JSON.stringify(payload || {})
+      });
+    },
+
+    importPreferencesFromUrl(url, opts = {}) {
+      return request("/api/preferences/import-url", {
+        method: "POST",
+        body: JSON.stringify({ url, ...opts })
+      });
+    },
+
+    listPreferenceSnapshots() {
+      return request("/api/preferences/snapshots");
+    },
+
+    savePreferenceSnapshot(payload) {
+      return request("/api/preferences/snapshots", {
+        method: "POST",
+        body: JSON.stringify(payload || {})
+      });
+    },
+
+    readPreferenceSnapshot(name) {
+      return request(`/api/preferences/snapshots/${encodeURIComponent(name)}`);
+    },
+
+    deletePreferenceSnapshot(name) {
+      return request(`/api/preferences/snapshots/${encodeURIComponent(name)}`, {
+        method: "DELETE"
+      });
     }
   };
 });

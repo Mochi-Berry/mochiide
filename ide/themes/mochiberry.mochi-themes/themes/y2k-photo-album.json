@@ -367,6 +367,7 @@
       "polaroid-tilt",
       "washi"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#4c3a45",
       "--ink-soft": "#85787f",

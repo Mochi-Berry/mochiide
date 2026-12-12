@@ -3,6 +3,8 @@ window.__MBB.define("App", (require, _exports, module) => {
   const ActionToolbar = require("components/layout/ActionToolbar");
   const ActivityBar = require("components/layout/ActivityBar");
   const StatusBar = require("components/layout/StatusBar");
+  const NotificationCenter = require("components/layout/NotificationCenter");
+  const { notify } = require("services/notifications");
   const NotebookSpread = require("components/workbench/NotebookSpread");
   const RightPanel = require("components/workbench/RightPanel");
   const TerminalPanel = require("components/terminal/TerminalPanel");
@@ -19,6 +21,7 @@ window.__MBB.define("App", (require, _exports, module) => {
   const SettingsModal = require("components/modals/SettingsModal");
   const RunOutputModal = require("components/modals/RunOutputModal");
   const MbjsLaunchModal = require("components/modals/MbjsLaunchModal");
+  const CommandPalette = require("components/modals/CommandPalette");
 
   const { apiClient } = require("services/apiClient");
   const { useWorkspace } = require("composables/useWorkspace");
@@ -30,7 +33,7 @@ window.__MBB.define("App", (require, _exports, module) => {
   const { useTerminal } = require("composables/useTerminal");
   const { useEditorGroups } = require("composables/useEditorGroups");
 
-  const { computed, defineComponent, onBeforeUnmount, onMounted, ref } = window.Vue;
+  const { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } = window.Vue;
 
   module.exports = defineComponent({
     name: "App",
@@ -39,6 +42,7 @@ window.__MBB.define("App", (require, _exports, module) => {
       ActionToolbar,
       ActivityBar,
       StatusBar,
+      NotificationCenter,
       NotebookSpread,
       RightPanel,
       TerminalPanel,
@@ -54,7 +58,8 @@ window.__MBB.define("App", (require, _exports, module) => {
       HistoryModal,
       SettingsModal,
       RunOutputModal,
-      MbjsLaunchModal
+      MbjsLaunchModal,
+      CommandPalette
     },
     setup() {
       const isMaximized = ref(false);
@@ -77,6 +82,28 @@ window.__MBB.define("App", (require, _exports, module) => {
       const modals = useModals();
       const contextMenu = useContextMenu();
       const terminal = useTerminal();
+
+      /* bottom panel: show one view (PROBLEMS, MOCHI, IDE, DEBUG CONSOLE, TERMINAL, PORTS …) */
+      function showPanelView(id) {
+        terminal.openTerminal();
+        window.dispatchEvent(new CustomEvent("mbbide:panel-view", { detail: id }));
+      }
+      /* every mbjs run ends in a notification (VS Code: the bell), with a way to its output */
+      watch(
+        () => engine.lastRunResult.value,
+        (r) => {
+          if (!r) return;
+          const file = String(r.filePath || "").split("/").pop() || "mbjs";
+          const firstErr = String(r.stderr || r.error || "").split("\n").find((l) => l.trim()) || "";
+          notify({
+            severity: r.ok === false ? "error" : "info",
+            message: r.ok === false ? `Run failed: ${file}` : `Run finished: ${file}`,
+            detail: [r.exitCode != null ? `exit ${r.exitCode}` : "", r.durationMs != null ? `${r.durationMs} ms` : "", firstErr.slice(0, 160)].filter(Boolean).join(" · "),
+            source: "mbjs",
+            actions: [{ label: "Show Output", run: () => showPanelView("mochi") }]
+          });
+        }
+      );
 
       terminal.setMochiShellContext({
         workspace,
@@ -196,6 +223,64 @@ window.__MBB.define("App", (require, _exports, module) => {
         if (key && String(key).startsWith("__gitdiff__:")) {
           workspace.closeTab(key);
         }
+      }
+
+      /* Explorer ⟳ (VS Code "Refresh Explorer"): re-read the tree from disk; unsaved files are kept */
+      async function handleRefreshExplorer() {
+        if ((workspace.dirtyKeys?.value || []).length) return; // never clobber unsaved edits
+        try { await workspace.loadFromServer({ preserveView: true }); } catch { /* keep current tree */ }
+        handleRefreshScm();
+      }
+
+      function handleCreateEntry({ type, path }) {
+        if (type === "folder") workspace.createNewFolder(path);
+        else workspace.createNewFile(path);
+      }
+
+      async function handleMoveEntries(payload) {
+        await workspace.moveExplorerEntries(payload);
+        handleRefreshScm();
+      }
+
+      /* Explorer keyboard / panes (VS Code parity) */
+      async function handleRenameEntry(payload) {
+        if (await workspace.renameExplorerEntry(payload)) handleRefreshScm();
+      }
+      function handleClipboardEntries({ mode, items }) {
+        workspace.setExplorerClipboard(mode, items);
+      }
+      async function handlePasteEntries({ targetFolder }) {
+        if (await workspace.pasteFromClipboard(targetFolder || "")) handleRefreshScm();
+      }
+      async function handleExplorerUndo(redo) {
+        if (await (redo ? workspace.redoExplorer() : workspace.undoExplorer())) handleRefreshScm();
+      }
+      function handleOpenToSide(key) {
+        if (!key) return;
+        const id = editorGroups.splitRight();
+        if (id && editorGroups.openInFocused(key)) {
+          const f = workspace.files.value[key];
+          if (f && f.diskMedia && !f.mediaUrl) workspace.loadMediaFileContent(key);
+          return;
+        }
+        handleSelectFile(key);
+      }
+      function handleOpenDiffDocument(payload) {
+        workspace.openDiffDocument(payload || {});
+        const key = workspace.activeFileKey?.value;
+        if (key && String(key).startsWith("__gitdiff__:")) editorGroups.adoptFromMain(key);
+      }
+      function handleRestoreContent({ key, content }) {
+        if (!key || !workspace.files.value[key]) return;
+        workspace.updateFileContentByKey(key, content);
+        notify({ message: "Contents restored from Local History.", severity: "info", source: "Timeline" });
+      }
+      const startInlineRename = (path) => window.dispatchEvent(new CustomEvent("mbbide:explorer-rename", { detail: { path } }));
+
+      /* status bar >< : the Remote Explorer (VS Code "Open a Remote Window") */
+      function handleOpenRemote() {
+        activeSidebarView.value = "remote";
+        primarySidebarVisible.value = true;
       }
 
       function handleRefreshScm() {
@@ -493,6 +578,209 @@ window.__MBB.define("App", (require, _exports, module) => {
         }
       }
 
+      /* ---------------- command palette (VS Code style) ---------------- */
+      const paletteOpen = ref(false);
+      const paletteMode = ref("file"); // "file" (Ctrl+P) | "command" (F1 / Ctrl+Shift+P)
+
+      function openPalette(mode = "file") {
+        paletteMode.value = mode;
+        paletteOpen.value = true;
+      }
+      function closePalette() {
+        paletteOpen.value = false;
+      }
+
+      /* every file the workspace knows (open tabs first) */
+      const paletteFiles = computed(() => {
+        const open = new Set(workspace.openTabKeys.value || []);
+        return Object.entries(workspace.files.value || {}).map(([key, f]) => ({
+          key,
+          path: String(f.path || key),
+          mediaKind: f.mediaKind || null,
+          isOpen: open.has(key)
+        }));
+      });
+
+      /* symbols of the open files: functions, classes, methods, constants */
+      const SYMBOL_RE = [
+        { kind: "function", re: /(?:^|\s)(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/ },
+        { kind: "method", re: /(?:^|\s)(?:async\s+)?([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/ },
+        { kind: "class", re: /(?:^|\s)(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/ },
+        { kind: "constant", re: /(?:^|\s)(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/ },
+        { kind: "function", re: /^\s*def\s+([A-Za-z_][\w]*)/ },
+        { kind: "function", re: /^\s*(?:pub\s+)?fn\s+([A-Za-z_][\w]*)/ },
+        { kind: "section", re: /^\s*#\s+(.+)$/ }
+      ];
+      const paletteSymbols = computed(() => {
+        const out = [];
+        const activeKey = workspace.activeFileKey.value;
+        const keys = workspace.openTabKeys.value || [];
+        for (const key of keys) {
+          const file = (workspace.files.value || {})[key];
+          const content = typeof file?.content === "string" ? file.content : "";
+          if (!content) continue;
+          const lines = content.split("\n");
+          const seen = new Set();
+          for (let i = 0; i < lines.length; i += 1) {
+            const line = lines[i];
+            for (const { kind, re } of SYMBOL_RE) {
+              const m = re.exec(line);
+              if (!m) continue;
+              const name = String(m[1] || "").trim();
+              if (!name || name.length > 80) continue;
+              const id = `${key}:${name}:${i}`;
+              if (seen.has(id)) continue;
+              seen.add(id);
+              out.push({
+                name,
+                kind,
+                fileKey: key,
+                path: String(file.path || key),
+                line: i + 1,
+                index: line.indexOf(name) >= 0 ? line.indexOf(name) : 0,
+                inActiveFile: key === activeKey
+              });
+            }
+          }
+        }
+        return out;
+      });
+
+      /* VS Code-ish command list (id -> the existing menu commands) */
+      const paletteCommands = computed(() => [
+        { id: "newFile", icon: "📄", title: "File: New File", category: "File", shortcut: "" },
+        { id: "newFolder", icon: "📁", title: "File: New Folder", category: "File", shortcut: "" },
+        { id: "save", icon: "💾", title: "File: Save", category: "File", shortcut: "Ctrl+S" },
+        { id: "saveAs", icon: "💾", title: "File: Save As...", category: "File", shortcut: "Ctrl+Shift+S" },
+        { id: "saveAll", icon: "💾", title: "File: Save All", category: "File", shortcut: "Ctrl+Alt+S" },
+        { id: "closeTab", icon: "✖", title: "View: Close Editor", category: "View", shortcut: "Ctrl+W" },
+        { id: "closeAllTabs", icon: "✖", title: "View: Close All Editors", category: "View", shortcut: "" },
+        { id: "nextTab", icon: "➡", title: "View: Open Next Editor", category: "View", shortcut: "Ctrl+Tab" },
+        { id: "prevTab", icon: "⬅", title: "View: Open Previous Editor", category: "View", shortcut: "Ctrl+Shift+Tab" },
+        { id: "splitRight", icon: "↔", title: "View: Split Editor Right", category: "View", shortcut: "Ctrl+\\" },
+        { id: "splitDown", icon: "↕", title: "View: Split Editor Down", category: "View", shortcut: "Ctrl+Shift+\\" },
+        { id: "toggleExplorer", icon: "📂", title: "View: Toggle Explorer", category: "View", shortcut: "Ctrl+B" },
+        { id: "toggleTerminal", icon: "💻", title: "View: Toggle Terminal", category: "View", shortcut: "Ctrl+`" },
+        { id: "toggleRightPanel", icon: "🤖", title: "View: Toggle Agent Panel", category: "View", shortcut: "Ctrl+Alt+B" },
+        { id: "toggleStatusBar", icon: "📊", title: "View: Toggle Status Bar", category: "View", shortcut: "" },
+        { id: "resetLayout", icon: "🧹", title: "View: Reset Layout", category: "View", shortcut: "" },
+        { id: "colorTheme", icon: "🎨", title: "Preferences: Color Theme", category: "Preferences", shortcut: "Ctrl+K Ctrl+T" },
+        { id: "settings", icon: "⚙️", title: "Preferences: Open Settings", category: "Preferences", shortcut: "" },
+        { id: "toggleAutoSave", icon: "💾", title: "Preferences: Toggle Auto Save", category: "Preferences", shortcut: "" },
+        { id: "newFile", icon: "📄", title: "Explorer: New File", category: "Explorer", shortcut: "" },
+        { id: "newProject", icon: "✨", title: "Explorer: New Project", category: "Explorer", shortcut: "" },
+        { id: "loadProject", icon: "📂", title: "Explorer: Load Project", category: "Explorer", shortcut: "" },
+        { id: "gitClone", icon: "🔗", title: "Git: Clone Repository", category: "Git", shortcut: "" },
+        { id: "openRunOutput", icon: "📤", title: "Run: Show Run Output", category: "Run", shortcut: "" },
+        { id: "runApp", icon: "▶", title: "Run: Run Project", category: "Run", shortcut: "" },
+        { id: "runSample", icon: "🧪", title: "Run: Run Sample Snippet", category: "Run", shortcut: "" },
+        { id: "newTerminal", icon: "💻", title: "Terminal: New Terminal", category: "Terminal", shortcut: "" },
+        { id: "newMbjsTerminal", icon: "🍡", title: "Terminal: New MochiBerry Terminal", category: "Terminal", shortcut: "" },
+        { id: "clearTerminal", icon: "🧹", title: "Terminal: Clear Terminal", category: "Terminal", shortcut: "" },
+        { id: "undo", icon: "↩️", title: "Edit: Undo", category: "Edit", shortcut: "Ctrl+Z" },
+        { id: "redo", icon: "↪️", title: "Edit: Redo", category: "Edit", shortcut: "Ctrl+Y" },
+        { id: "copy", icon: "📋", title: "Edit: Copy", category: "Edit", shortcut: "Ctrl+C" },
+        { id: "cut", icon: "✂️", title: "Edit: Cut", category: "Edit", shortcut: "Ctrl+X" },
+        { id: "paste", icon: "📌", title: "Edit: Paste", category: "Edit", shortcut: "Ctrl+V" },
+        { id: "selectAll", icon: "🔲", title: "Edit: Select All", category: "Edit", shortcut: "Ctrl+A" },
+        { id: "focusEditor", icon: "🎯", title: "Editor: Focus Editor", category: "Editor", shortcut: "" },
+        { id: "zoomIn", icon: "➕", title: "View: Zoom In", category: "View", shortcut: "Ctrl+=" },
+        { id: "zoomOut", icon: "➖", title: "View: Zoom Out", category: "View", shortcut: "Ctrl+-" },
+        { id: "zoomReset", icon: "🔍", title: "View: Reset Zoom", category: "View", shortcut: "Ctrl+0" },
+        { id: "history", icon: "🕒", title: "History: Open Recent Activity", category: "History", shortcut: "" },
+        { id: "mochiSetup", icon: "🎀", title: "Mochi: Setup", category: "Mochi", shortcut: "" },
+        { id: "webSearch", icon: "🌐", title: "Web: Search the Internet", category: "Web", shortcut: "" }
+      ]);
+
+      const paletteHelpItems = [
+        { label: "Command Palette", shortcut: "F1 / Ctrl+Shift+P" },
+        { label: "Go to File", shortcut: "Ctrl+P" },
+        { label: "Save", shortcut: "Ctrl+S" },
+        { label: "Save As", shortcut: "Ctrl+Shift+S" },
+        { label: "Find in Files", shortcut: "Ctrl+Shift+F" },
+        { label: "Toggle Terminal", shortcut: "Ctrl+`" },
+        { label: "Toggle Explorer", shortcut: "Ctrl+B" },
+        { label: "Toggle Agent Panel", shortcut: "Ctrl+Alt+B" },
+        { label: "Split Editor Right", shortcut: "Ctrl+\\" },
+        { label: "Color Theme", shortcut: "Ctrl+K Ctrl+T" },
+        { label: "Close Editor", shortcut: "Ctrl+W" },
+        { label: "Undo", shortcut: "Ctrl+Z" },
+        { label: "Redo", shortcut: "Ctrl+Y" },
+        { label: "Select All", shortcut: "Ctrl+A" },
+        { label: "Zoom In / Out", shortcut: "Ctrl+= / Ctrl+-" }
+      ];
+
+      /* status bar >< (VS Code "Open a Remote Window"): a quick pick of the remote commands */
+      const remoteQuickItems = [
+        { id: "remote.explorer", codicon: "remote-explorer", icon: "🖥️", title: "Open Remote Explorer", desc: "Remote", group: "Remote" },
+        { id: "remote.device", codicon: "broadcast", icon: "📡", title: "Connect a Device (Hotspot / LAN)…", desc: "Remote" },
+        { id: "remote.pull", codicon: "github", icon: "🐙", title: "Pull a GitHub Repository…", desc: "Git" },
+        { id: "remote.clone", codicon: "repo-clone", icon: "🔗", title: "Clone Git Repository…", desc: "Git" },
+        { id: "remote.scm", codicon: "source-control", icon: "🌿", title: "Source Control: Branches, Pull & Push", desc: "Git" },
+        { id: "remote.extensions", codicon: "extensions", icon: "🧩", title: "Install Additional Remote Extensions…", desc: "Extensions" }
+      ];
+      function openRemotePicker() {
+        openPalette("quick");
+      }
+
+      function runPaletteCommand(id) {
+        if (String(id).startsWith("remote.")) {
+          if (id === "remote.clone") modals.openModal("gitClone");
+          else if (id === "remote.scm") handleOpenScm();
+          else if (id === "remote.extensions") { activeSidebarView.value = "extensions"; primarySidebarVisible.value = true; }
+          else handleOpenRemote();
+          return;
+        }
+        if (id === "webSearch") {
+          openPalette("file");
+          return;
+        }
+        if (id === "splitRight") {
+          editorGroups.splitRight();
+          return;
+        }
+        if (id === "splitDown") {
+          editorGroups.splitDown();
+          return;
+        }
+        if (id === "toggleRightPanel") {
+          toggleRightPanel();
+          return;
+        }
+        if (id === "resetLayout") {
+          resetWindow();
+          return;
+        }
+        handleMenuCommand(id);
+      }
+
+      function openPaletteFile(file) {
+        if (!file) return;
+        if (file.key && workspace.files.value[file.key]) workspace.selectFile(file.key);
+        else if (file.path) workspace.openDiskFile({ path: file.path });
+      }
+
+      async function openPaletteSymbol(sym) {
+        if (!sym) return;
+        if (sym.fileKey && sym.fileKey !== workspace.activeFileKey.value) {
+          workspace.selectFile(sym.fileKey);
+          await new Promise((resolve) => window.setTimeout(resolve, 120));
+        }
+        const editor = getEditorComponent();
+        if (editor?.revealRange && typeof sym.index === "number") {
+          const content = workspace.files.value[sym.fileKey]?.content || "";
+          const before = content.split("\n").slice(0, Math.max(0, sym.line - 1)).join("\n").length + (sym.line > 1 ? 1 : 0);
+          editor.revealRange(before + sym.index, String(sym.name || "").length);
+        }
+      }
+
+      function searchWebFromPalette(queryText) {
+        const q = String(queryText || "").trim();
+        if (!q) return;
+        const url = `https://duckduckgo.com/?q=${encodeURIComponent(q)}`;
+        window.open(url, "_blank", "noopener");
+      }
+
       function openFileContextMenu({ event, file }) {
         const hasClip = Boolean(workspace.fileClipboard.value);
         const sel = workspace.selectedExplorerPaths.value || [];
@@ -518,7 +806,7 @@ window.__MBB.define("App", (require, _exports, module) => {
               ]
             : []),
           { icon: "📄", label: "Open in Editor", action: () => workspace.selectFile(file.key) },
-          { icon: "📄", label: "New File...", action: () => modals.openModal("newFile", folderOfFile ? `${folderOfFile}/` : "") },
+          { icon: "📄", label: "New File...", action: () => explorerNew("file", folderOfFile || "") },
           { divider: true },
           { icon: "✂️", label: "Cut", shortcut: "Ctrl+X", action: () => workspace.cutFileToClipboard(file.key) },
           { icon: "📋", label: "Copy", shortcut: "Ctrl+C", action: () => workspace.copyFileToClipboard(file.key) },
@@ -535,9 +823,10 @@ window.__MBB.define("App", (require, _exports, module) => {
             icon: "✏️",
             label: "Rename...",
             shortcut: "F2",
-            action: () => modals.openModal("renameFile", file)
+            action: () => (activeSidebarView.value === "explorer" ? startInlineRename(file.path) : modals.openModal("renameFile", file))
           },
-          { icon: "🔗", label: "Copy Relative Path", action: () => copyText(file.path) },
+          { icon: "🔗", label: "Copy Relative Path", shortcut: "Ctrl+Shift+Alt+C", action: () => copyText(file.path) },
+          { icon: "↔️", label: "Open to the Side", shortcut: "Ctrl+Enter", action: () => handleOpenToSide(file.key) },
           { divider: true },
           {
             icon: "🗑️",
@@ -549,18 +838,29 @@ window.__MBB.define("App", (require, _exports, module) => {
         ]);
       }
 
+      /* VS Code: New File / New Folder from the explorer = an input row in the tree, no dialog.
+       * Falls back to the dialog when the explorer tree is not on screen. */
+      function explorerNew(type, parent = "") {
+        if (document.querySelector(".explorer-section-header")) {
+          window.dispatchEvent(new CustomEvent("mbbide:explorer-new", { detail: { type, parent } }));
+          return;
+        }
+        if (type === "folder") modals.openModal("newFolder");
+        else modals.openModal("newFile", parent ? parent + "/" : "");
+      }
+
       function openFolderContextMenu({ event, folder }) {
         const hasClip = Boolean(workspace.fileClipboard.value);
         contextMenu.openMenu(event, [
           {
             icon: "📄",
             label: "New File in Folder...",
-            action: () => modals.openModal("newFile", `${folder}/`)
+            action: () => explorerNew("file", folder)
           },
           {
             icon: "📁",
             label: "New Folder...",
-            action: () => modals.openModal("newFolder")
+            action: () => explorerNew("folder", folder)
           },
           {
             icon: "📌",
@@ -569,6 +869,9 @@ window.__MBB.define("App", (require, _exports, module) => {
             disabled: !hasClip,
             action: () => workspace.pasteFromClipboard(folder)
           },
+          { icon: "✂️", label: "Cut", shortcut: "Ctrl+X", action: () => workspace.setExplorerClipboard("cut", [{ path: folder, isFolder: true }]) },
+          { icon: "📋", label: "Copy", shortcut: "Ctrl+C", action: () => workspace.setExplorerClipboard("copy", [{ path: folder, isFolder: true }]) },
+          { icon: "✏️", label: "Rename...", shortcut: "F2", action: () => startInlineRename(folder) },
           { divider: true },
           {
             icon: "📂",
@@ -598,8 +901,8 @@ window.__MBB.define("App", (require, _exports, module) => {
         }
         const hasClip = Boolean(workspace.fileClipboard.value);
         contextMenu.openMenu(event, [
-          { icon: "📄", label: "New File...", action: () => modals.openModal("newFile") },
-          { icon: "📁", label: "New Folder...", action: () => modals.openModal("newFolder") },
+          { icon: "📄", label: "New File...", action: () => explorerNew("file", "") },
+          { icon: "📁", label: "New Folder...", action: () => explorerNew("folder", "") },
           {
             icon: "📌",
             label: "Paste (0, 1, 2...)",
@@ -774,6 +1077,22 @@ window.__MBB.define("App", (require, _exports, module) => {
 
       let chordK = 0;
       function handleKeyDown(event) {
+        // VS Code: F1 / Ctrl+Shift+P -> Command Palette, Ctrl+P -> Go to File
+        if (event.key === "F1" || ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "p")) {
+          event.preventDefault();
+          openPalette("command");
+          return;
+        }
+        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "p") {
+          event.preventDefault();
+          openPalette("file");
+          return;
+        }
+        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "e") {
+          event.preventDefault();
+          openPalette("command");
+          return;
+        }
         // VS Code chord Ctrl+K Ctrl+T: Color Theme
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !event.shiftKey && !event.altKey) {
           chordK = Date.now();
@@ -909,6 +1228,17 @@ window.__MBB.define("App", (require, _exports, module) => {
         handleOpenGitDiff,
         handleCloseGitDiff,
         handleRefreshScm,
+        handleRefreshExplorer,
+        handleOpenRemote,
+        handleCreateEntry,
+        handleMoveEntries,
+        handleRenameEntry,
+        handleClipboardEntries,
+        handlePasteEntries,
+        handleExplorerUndo,
+        handleOpenToSide,
+        handleOpenDiffDocument,
+        handleRestoreContent,
         handleOpenRunOutput,
         handleLoadFolder,
         handleOpenFolderFromDisk,
@@ -940,6 +1270,20 @@ window.__MBB.define("App", (require, _exports, module) => {
         handleLaunchMbjs,
         handleRunApp,
         handleMenuCommand,
+        openPalette,
+        closePalette,
+        paletteOpen,
+        paletteMode,
+        remoteQuickItems,
+        openRemotePicker,
+        paletteFiles,
+        paletteSymbols,
+        paletteCommands,
+        paletteHelpItems,
+        runPaletteCommand,
+        openPaletteFile,
+        openPaletteSymbol,
+        searchWebFromPalette,
         openFileContextMenu,
         openFolderContextMenu,
         openExplorerContextMenu,
@@ -970,6 +1314,7 @@ window.__MBB.define("App", (require, _exports, module) => {
           @toggle-panel="toggleBottomPanel"
           @toggle-right-panel="toggleRightPanel"
           @toggle-status-bar="handleMenuCommand('toggleStatusBar')"
+          @open-palette="openPalette('file')"
           @reset-layout="if (!primarySidebarVisible) togglePrimarySidebar(); if (isTerminalOpen) toggleBottomPanel(); if (!statusBarVisible) handleMenuCommand('toggleStatusBar'); resetWindow()"
         />
 
@@ -1012,6 +1357,8 @@ window.__MBB.define("App", (require, _exports, module) => {
                 :selected-paths="selectedExplorerPaths"
                 :focused-path="focusedExplorerPath"
                 :active-file="activeFile"
+                :cursor-line="cursorLine"
+                :explorer-clipboard="fileClipboard"
                 :breadcrumb-segments="breadcrumbSegments"
                 :editor-font-size="editorFontSize"
                 :is-drawer-open="isExplorerDrawerOpen"
@@ -1080,6 +1427,19 @@ window.__MBB.define("App", (require, _exports, module) => {
                 @file-context="openFileContextMenu"
                 @folder-context="openFolderContextMenu"
                 @explorer-context="openExplorerContextMenu"
+                @refresh-explorer="handleRefreshExplorer"
+                @create-entry="handleCreateEntry"
+                @move-entries="handleMoveEntries"
+                @rename-entry="handleRenameEntry"
+                @clipboard-entries="handleClipboardEntries"
+                @paste-entries="handlePasteEntries"
+                @clear-clipboard="clearExplorerClipboard()"
+                @explorer-undo="handleExplorerUndo(false)"
+                @explorer-redo="handleExplorerUndo(true)"
+                @open-to-side="handleOpenToSide"
+                @open-diff-doc="handleOpenDiffDocument"
+                @restore-content="handleRestoreContent"
+                @collapse-all="collapseAllFolders"
                 @tab-context="openTabContextMenu"
                 @editor-context="openEditorContextMenu"
               />
@@ -1092,6 +1452,8 @@ window.__MBB.define("App", (require, _exports, module) => {
                 :active-terminal-id="activeTerminalId"
                 :active-terminal="activeTerminal"
                 :project-name="projectName"
+                :last-run-result="lastRunResult"
+                :setup-state="setupState"
                 @resize="(h, maxH) => setTerminalHeight(h, maxH)"
                 @close-panel="closeTerminalPanel"
                 @toggle-maximize="toggleTerminalMaximize"
@@ -1116,7 +1478,7 @@ window.__MBB.define("App", (require, _exports, module) => {
             </div>
 
             <RightPanel
-              v-if="rightPanelOpen"
+              v-show="rightPanelOpen"
               :run-output="runOutputText"
               :is-running="isRunning"
               @close="rightPanelOpen = false"
@@ -1137,10 +1499,15 @@ window.__MBB.define("App", (require, _exports, module) => {
             :cursor-line="cursorLine"
             :cursor-col="cursorCol"
             :lang="activeFile?.lang || 'WELCOME'"
+            :live-sync-note="liveSyncNote || ''"
             @open-modal="openModal"
             @toggle-terminal="toggleTerminal"
+            @open-remote="openRemotePicker"
+            @open-scm="handleOpenScm"
           />
         </template>
+
+        <NotificationCenter />
 
         <ContextMenu
           :open="menuState.open"
@@ -1150,6 +1517,21 @@ window.__MBB.define("App", (require, _exports, module) => {
           :avoid="menuState.avoid"
           :seq="menuState.seq"
           @close="closeContextMenu"
+        />
+
+        <CommandPalette
+          :open="paletteOpen"
+          :mode="paletteMode"
+          :files="paletteFiles"
+          :commands="paletteCommands"
+          :symbols="paletteSymbols"
+          :help-items="paletteHelpItems"
+          :quick-items="remoteQuickItems"
+          @close="closePalette"
+          @open-file="openPaletteFile"
+          @run-command="runPaletteCommand"
+          @open-symbol="openPaletteSymbol"
+          @search-web="searchWebFromPalette"
         />
 
         <MochiSetupModal

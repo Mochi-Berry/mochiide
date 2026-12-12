@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mochichromium webview</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="card">
+    <div class="logo">
+      <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+    </div>
+    <h1>mochichromium <span class="accent">webview</span></h1>
+    <p class="sub">Halaman ini dirender oleh Chromium/CEF asli di dalam jendela Win32 — bukan iframe, bukan browser eksternal.</p>
+
+    <section class="grid">
+      <div class="tile">
+        <div class="k" id="engine">—</div>
+        <div class="v">Engine</div>
+      </div>
+      <div class="tile">
+        <div class="k" id="ua">—</div>
+        <div class="v">User-Agent</div>
+      </div>
+      <div class="tile">
+        <div class="k" id="now">—</div>
+        <div class="v">Waktu render</div>
+      </div>
+    </section>
+
+    <div class="row">
+      <button id="ping">Klik saya</button>
+      <span id="clicks">0 klik</span>
+    </div>
+
+    <div class="probe">
+      <input id="q" placeholder="Ketik sesuatu…" autocomplete="off">
+      <p id="echo" class="echo">…</p>
+    </div>
+
+    <footer>
+      <span id="fps">—</span> · <span id="href">—</span>
+    </footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

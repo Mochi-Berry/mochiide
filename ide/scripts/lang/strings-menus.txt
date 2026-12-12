@@ -132,3 +132,37 @@
 - || Toggle Expand / Collapse || Bentangkan / Ciutkan
 - || Expand Results || Bentangkan Hasil
 - || Collapse Results || Ciutkan Hasil
+# Toolbar / status / run modal — remaining visible text
+- || Git Clone || Clone Git
+- || ✓ 0 Errors · 0 Warnings || ✓ 0 Galat · 0 Peringatan
+- || copy || salin
+- || Click || Klik
+- || or || atau
+- || Binary: || Biner:
+- || to execute JavaScript directly on || untuk menjalankan JavaScript langsung di
+- || via the MochiBerry Hono server. || lewat server Hono MochiBerry.
+- || 2. ENGINE CLI FLAGS &amp; RUNTIME LIMITS || 2. FLAG CLI ENGINE &amp; BATAS RUNTIME
+- || 2. TARGET PLATFORM &amp; RENDERER || 2. PLATFORM TARGET &amp; RENDERER
+- || Flushing server build || Membersihkan build server
+- || Clearing browser caches || Menghapus cache browser
+- || Reloading fresh build || Memuat build terbaru
+
+# ---- Command Palette (VS Code style) ----
+- || Symbols in file || Simbol di file
+- || Symbols in workspace || Simbol di workspace
+- || Shortcuts || Pintasan
+- || No matching results || Tidak ada hasil yang cocok
+- || search files by path, or the internet || cari berkas berdasarkan path, atau internet
+- || type a command name || ketik nama perintah
+- || symbol in the open file (@) || simbol di file yang terbuka (@)
+- || symbol in the workspace (#) || simbol di workspace (#)
+- || type to filter shortcuts (?) || ketik untuk menyaring pintasan (?)
+- || ↑↓ navigate || ↑↓ navigasi
+- || ↵ open || ↵ buka
+- || Esc close || Esc tutup
+- || > commands || > perintah
+- || @ symbols (file) || @ simbol (file)
+- || # symbols (workspace) || # simbol (workspace)
+- || ? shortcuts || ? pintasan
+- || Search the internet for "{query}" || Cari di internet "{query}"
+- || Search files & commands (F1 / Ctrl+P) || Cari berkas & perintah (F1 / Ctrl+P)

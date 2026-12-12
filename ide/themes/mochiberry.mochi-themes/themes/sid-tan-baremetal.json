@@ -365,6 +365,7 @@
     "decor": [
       "grid"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#f2ead2",
       "--ink-soft": "#a7b09a",

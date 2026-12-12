@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Hono } from "hono";
-import { DIST_DIR } from "./config/env.js";
+import { DIST_DIR, LANG_DIR } from "./config/env.js";
 import { MOCHI_IDE_NAME, MOCHI_IDE_VERSION } from "../src/version.js";
 import { registerEngineRoutes } from "./routes/engineRoutes.js";
 import { registerWorkspaceRoutes } from "./routes/workspaceRoutes.js";
@@ -27,7 +27,8 @@ const MIME_TYPES = {
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
   ".woff": "font/woff",
-  ".woff2": "font/woff2"
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf"
 };
 
 function mimeFor(filePath) {
@@ -57,7 +58,7 @@ export function createApp() {
     return c.json({ error: "Not Found", path: c.req.path }, 404);
   });
 
-  app.get("/healthz", (c) => c.json({ ok: true, stack: "HVM (Hono + VueJS + MochiBerry)" }));
+  app.get("/healthz", (c) => c.json({ ok: true, stack: "HRVM (HonoJS + Rspack + VueJS + MochiBerry)" }));
 
   // parameter.log: every /api call (skips the chatty /api/debug/* and /api/agent/bridge/poll)
   app.use("/api/*", apiLogMiddleware());
@@ -93,6 +94,17 @@ export function createApp() {
       return c.json({ ok: true, mode: "static-dist", version: MOCHI_IDE_VERSION, previousBuildId: "dist", buildId: "dist", changed: false, filesDropped: files, buildMs: 0 });
     }
     return c.json(frontend.flush());
+  });
+
+  /* ide/lang packs — the SPA (dist) loads the same auto.js/english.js/indonesian.js as the
+   * public workbench. Registered before the SPA fallback so /lang is never answered with HTML. */
+  app.get("/lang/*", (c) => {
+    const base = decodeURIComponent(c.req.path).replace(/^\/+/, "").replace(/^lang\//, "");
+    if (!/^[\w-]+\.js$/.test(base)) return c.notFound();
+    const file = path.join(LANG_DIR, base);
+    if (!fs.existsSync(file)) return c.notFound();
+    c.header("Cache-Control", "no-cache");
+    return new Response(fs.readFileSync(file), { headers: { "content-type": "application/javascript; charset=utf-8" } });
   });
 
   if (frontend) {

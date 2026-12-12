@@ -23,9 +23,9 @@ window.__MBB.define("constants/ideDefaults", (_require, exports) => {
   ];
 
   const STARTER_KIT_OPTIONS = [
-    { value: "Zero Template (Empty)", label: "🫙 No Use Template (Kosongan)" },
+    { value: "Zero Template (Empty)", label: "🫙 No Template (Empty)" },
     { value: "Vue + Crystallium UI", label: "🌸 Vue + Crystallium UI" },
-    { value: "HVM (Rspack + Vue 3)", label: "🌱 HVM (Rspack + Vue 3)" },
+    { value: "HRVM (Rspack + Vue 3)", label: "🌱 HRVM (Rspack + Vue 3)" },
     { value: "SHVM (static bundle)", label: "📦 SHVM (static bundle)" },
     { value: "Pure MBJS Script", label: "🍓 Pure MBJS Script" },
     { value: "C99 + MBJS Hybrid", label: "⚙️ C99 + MBJS Hybrid" }
@@ -77,6 +77,26 @@ window.__MBB.define("constants/ideDefaults", (_require, exports) => {
     MKV: "🎬",
     MOV: "🎬"
   };
+
+
+  /* VS Code look (Seti-like colors) for a file: a codicon and its color, by extension */
+  const VS_FILE_ICONS = [
+    [/\.(m?js|cjs|mbjs)$/i, 'file-code', '#cbcb41'], [/\.(ts|tsx|mts)$/i, 'file-code', '#519aba'],
+    [/\.jsx$/i, 'file-code', '#519aba'], [/\.json5?$/i, 'json', '#cbcb41'], [/\.vue$/i, 'file-code', '#8dc149'],
+    [/\.(c|h|c99|cc|cpp|hpp)$/i, 'file-code', '#519aba'], [/\.(md|markdown)$/i, 'markdown', '#519aba'],
+    [/\.html?$/i, 'file-code', '#e37933'], [/\.(css|scss|less)$/i, 'symbol-color', '#519aba'],
+    [/\.(svgz?)$/i, 'file-media', '#ffb13b'], [/\.(png|jpe?g|webp|gif|bmp|ico|avif)$/i, 'file-media', '#a074c4'],
+    [/\.(mp3|wav|ogg|flac|aac|m4a|opus)$/i, 'file-media', '#f55385'], [/\.(mp4|webm|mkv|mov)$/i, 'file-media', '#f55385'],
+    [/\.(zip|tar|gz|tgz|xz|7z|vsix|apk)$/i, 'file-zip', '#cc6d2e'], [/\.(sh|bash|zsh|ps1|bat|cmd)$/i, 'terminal', '#4d5a5e'],
+    [/\.(py)$/i, 'file-code', '#519aba'], [/\.(rs|go|java|kt|swift|rb|php|lua)$/i, 'file-code', '#8dc149'],
+    [/\.(ya?ml|toml|ini|env|conf)$/i, 'settings-gear', '#a074c4'], [/(^|\/)\.git(ignore|attributes|modules)$/i, 'git-commit', '#41535b'],
+    [/(^|\/)license(\.\w+)?$/i, 'law', '#cbcb41'], [/\.(txt|log)$/i, 'file', '']
+  ];
+  function vsFileIcon(path) {
+    const p = String(path || '');
+    for (const [re, icon, color] of VS_FILE_ICONS) if (re.test(p)) return { icon, color };
+    return { icon: 'file', color: '' };
+  }
 
   function createStarterBundle(projectName, starterKit, setup) {
     if (starterKit === "Zero Template (Empty)") {
@@ -316,6 +336,7 @@ int bcf_present_frame(uint32_t width, uint32_t height) {
     FONT_SIZE_OPTIONS,
     MASCOT_MOOD_OPTIONS,
     FILE_ICON_MAP,
+    vsFileIcon,
     createStarterBundle,
     INITIAL_SAVED_PROJECTS,
     INITIAL_RECENT_HISTORY,

@@ -366,6 +366,7 @@
       "polaroid",
       "cat-ears"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#3b2d2d",
       "--ink-soft": "#7a7070",

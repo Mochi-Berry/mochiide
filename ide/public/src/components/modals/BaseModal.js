@@ -5,7 +5,8 @@ window.__MBB.define("components/modals/BaseModal", (_require, _exports, module) 
     name: "BaseModal",
     props: {
       open: { type: Boolean, default: false },
-      title: { type: String, required: true }
+      title: { type: String, required: true },
+      modalClass: { type: String, default: "" }
     },
     emits: ["close"],
     template: `
@@ -16,7 +17,7 @@ window.__MBB.define("components/modals/BaseModal", (_require, _exports, module) 
         aria-modal="true"
         @click.self="$emit('close')"
       >
-        <div class="pastel-modal">
+        <div class="pastel-modal" :class="modalClass">
           <div class="modal-head">
             <span>{{ title }}</span>
             <button type="button" class="win-btn close" aria-label="Close" @click="$emit('close')">×</button>

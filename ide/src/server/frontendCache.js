@@ -49,6 +49,8 @@ const VENDOR_VUE_CANDIDATES = [
 ];
 
 const CSS_FILES = [
+  "vendor/codicons/codicon-inline.css",
+  "vendor/codicons/vsicons-inline.css",
   "vendor/xterm.css",
   "styles/tokens.css",
   "styles/workbench.css",
@@ -61,12 +63,17 @@ const BUNDLE_MODULE_FILES = [
   "src/constants/ideDefaults.js",
   "src/data/extensionsCatalog.js",
   "src/services/apiClient.js",
+  "src/services/notifications.js",
+  "src/services/outlineSymbols.js",
+  "src/services/localHistory.js",
+  "src/services/lineDiff.js",
   "src/services/ideTrace.js",
   "src/services/featureFlags.js",
   "src/services/touchTiming.js",
   "src/services/mobileExtraKeys.js",
   "src/services/hermesjs.js",
   "src/services/hermesProviders.js",
+  "src/services/preferencesBackup.js",
   "src/services/agentDiary.js",
   "src/services/vscodeThemeEngine.js",
   "src/services/mochicodeShell.js",
@@ -85,6 +92,7 @@ const BUNDLE_MODULE_FILES = [
   "src/components/layout/TitleBar.js",
   "src/components/layout/ActionToolbar.js",
   "src/components/layout/ActivityBar.js",
+  "src/components/layout/NotificationCenter.js",
   "src/components/layout/StatusBar.js",
   "src/components/workbench/MascotPolaroids.js",
   "src/components/workbench/SpiralSpine.js",
@@ -93,6 +101,8 @@ const BUNDLE_MODULE_FILES = [
   "src/components/workbench/CodeEditor.js",
   "src/components/workbench/MediaViewer.js",
   "src/components/workbench/ExtensionDetailView.js",
+  "src/components/workbench/ExplorerOutline.js",
+  "src/components/workbench/ExplorerTimeline.js",
   "src/components/workbench/ExplorerSidebar.js",
   "src/components/workbench/SearchSidebar.js",
   "src/components/workbench/ScmSidebar.js",
@@ -105,6 +115,7 @@ const BUNDLE_MODULE_FILES = [
   "src/components/workbench/EmptyEditorWelcome.js",
   "src/components/workbench/EditorGroupPane.js",
   "src/components/workbench/NotebookSpread.js",
+  "src/components/terminal/PanelViews.js",
   "src/components/terminal/TerminalPanel.js",
   "src/components/modals/BaseModal.js",
   "src/components/modals/MochiSetupModal.js",
@@ -122,6 +133,7 @@ const BUNDLE_MODULE_FILES = [
   "src/components/modals/MbjsLaunchModal.js",
   "src/components/modals/QrCodeModal.js",
   "src/components/modals/HvmBuildModal.js",
+  "src/components/modals/CommandPalette.js",
   "src/App.js",
   "src/main.js"
 ];
@@ -169,7 +181,7 @@ function fnv1a(text) {
   return h.toString(16).padStart(8, "0");
 }
 
-export function createFrontendCache(fs, { faviconUrl = "/favicon.svg", version = "dev" } = {}) {
+export function createFrontendCache(fs, { faviconUrl = "/favicon.svg", version = "dev", autoReload = true } = {}) {
   const fileCache = new Map();
 
   function readPublic(relPath) {
@@ -205,7 +217,12 @@ export function createFrontendCache(fs, { faviconUrl = "/favicon.svg", version =
     const listed = liveList(fs, "BUNDLE_MODULE_FILES", BUNDLE_MODULE_FILES);
     // module loader, then the language packs (they localize everything mounted after them)
     const moduleFiles = [listed[0], ...langFiles(fs), ...listed.slice(1)];
-    cssBundle = cssFiles.map((f) => readPublic(f) || "").join("\n");
+    // the CSS is inlined into the page: url("./x") of a file (codicon.ttf) must point at the
+    // file's own folder, not at the page
+    cssBundle = cssFiles.map((f) => {
+      const dir = "/" + f.replace(/[^/]*$/, "");
+      return (readPublic(f) || "").replace(/url\(\s*(["']?)\.\/([^)"']+)\1\s*\)/g, (m, q, rel) => `url("${dir}${rel}")`);
+    }).join("\n");
     jsBundle = [defaultThemeScript(fs), ...moduleFiles.map((f) => readPublic(f) || "")]
       .join("\n")
       .replace(/<\/script/gi, "<\\/script");
@@ -214,7 +231,14 @@ export function createFrontendCache(fs, { faviconUrl = "/favicon.svg", version =
     builtAt = Date.now();
     buildMs = builtAt - started;
   }
+
+  /* Watcher state is declared before the first startWatcher() call below (a `let` used
+   * earlier would be a temporal-dead-zone ReferenceError). */
+  let watcherTimer = null;
+  let lastFingerprint = "";
+
   build();
+  startWatcher(); // dev convenience: rebuild the in-memory bundle when a bundled file changes on disk
 
   /** Drop every cached file and rebuild the bundles from disk. */
   function flush() {
@@ -222,11 +246,66 @@ export function createFrontendCache(fs, { faviconUrl = "/favicon.svg", version =
     const files = fileCache.size;
     fileCache.clear();
     build();
+    startWatcher(); // re-baseline the mtime fingerprint so the edit that triggered this isn't re-detected
     return { ok: true, version, previousBuildId: before, buildId, changed: before !== buildId, filesDropped: files, buildMs };
   }
 
   function buildInfo() {
     return { version, buildId, builtAt, buildMs };
+  }
+
+  /* ---- Dev auto-reload ----
+   * jsBundle / cssBundle are built once at boot, so a frontend edit (public/src/**,
+   * lang/**, styles/**) never reaches the browser until someone flushes — a disk fix
+   * silently stays stale. Watch the mtimes of exactly the files build() reads and
+   * flush() on change, so an edit goes live on the next reload with no manual 🧹.
+   * Fail-safe: engines without statSync/getComputedStyle timers (some mbjs/Android
+   * targets) just never start the watcher; production behaviour is unchanged. */
+
+  function watchFiles() {
+    const listed = liveList(fs, "BUNDLE_MODULE_FILES", BUNDLE_MODULE_FILES);
+    return [...CSS_FILES, ...listed, ...langFiles(fs), ...DEFAULT_THEME_FILES];
+  }
+
+  function mtimeOf(relPath) {
+    for (const root of PUBLIC_ROOTS) {
+      try {
+        const st = typeof fs.statSync === "function" ? fs.statSync(root + relPath) : null;
+        if (st) return typeof st.mtimeMs === "number" ? st.mtimeMs : (st.mtime ? Number(new Date(st.mtime).getTime()) : 0);
+      } catch {
+        /* not at this root; try the next */
+      }
+    }
+    return -1; // missing files still contribute a stable value to the fingerprint
+  }
+
+  function fingerprint() {
+    const files = watchFiles();
+    let out = files.length + ":";
+    for (const f of files) out += mtimeOf(f) + ",";
+    return out;
+  }
+
+  function startWatcher() {
+    if (!autoReload) return;
+    if (watcherTimer) return; // already watching (a flush() restarts it)
+    if (typeof fs.statSync !== "function" || typeof globalThis === "undefined" || typeof globalThis.setInterval !== "function") return;
+    lastFingerprint = fingerprint();
+    try {
+      watcherTimer = globalThis.setInterval(() => {
+        let fp = "";
+        try {
+          fp = fingerprint();
+        } catch {
+          return; // transient fs error: keep the current bundle, retry next tick
+        }
+        if (fp !== lastFingerprint) {
+          flush(); // restarts the watcher with a fresh baseline
+        }
+      }, 1000);
+    } catch {
+      watcherTimer = null; // timers unavailable: fall back to manual flush only
+    }
   }
 
   function renderHtml(bootstrapPayload) {

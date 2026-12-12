@@ -366,6 +366,7 @@
       "polkadot",
       "polaroid"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#5a1f3c",
       "--ink-soft": "#8f677a",

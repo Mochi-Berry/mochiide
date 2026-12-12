@@ -64,7 +64,7 @@ const EXPECTED_MODULES = [
   {
     id: "constants/ideDefaults",
     expect: ["STARTER_KIT_OPTIONS"],
-    kitLabels: ["HVM (Rspack + Vue 3)", "SHVM (static bundle)"]
+    kitLabels: ["HRVM (Rspack + Vue 3)", "SHVM (static bundle)"]
   },
   { id: "components/modals/NewProjectModal", template: true },
   { id: "components/modals/HvmBuildModal", template: true, setup: ["devCommand", "copyCommand", "serve"] },
@@ -247,7 +247,7 @@ const main = async () => {
       /* Vue's browser build decodes entities through a real element, so a
        * compiled-in-Node template is a guess, not a fact. The served bundle's
        * real parsing/registration is proven here; template compilation is
-       * proven in the browser (see docs/HVM-RSPACK.md, "UI verification"). */
+       * proven in the browser (see docs/HRVM-RSPACK.md, "UI verification"). */
       check(`${mod.id} ships a template (${exported.template.length} chars)`, exported.template.length > 40);
     } else if (mod.template) {
       check(`${mod.id} ships a template`, false, "no template string on the export");

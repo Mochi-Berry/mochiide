@@ -413,7 +413,16 @@ fs.mkdirSync(path.join(OUT, "themes"), { recursive: true });
 
 const contributed = [];
 const report = [];
+/* every Y2K Scrapbook theme also comes as a "(with only emoji)" variant: its toolbars show the
+ * sticker emoji alone, the text moves into the tooltip / alt text (mochi.toolbar = "emoji-only") */
+const allPalettes = [];
 for (const p of palettes) {
+  allPalettes.push(p);
+  if (p.cat === "y2k") {
+    allPalettes.push({ ...p, id: (p.id || slug(p.label)) + "-emoji-only", label: p.label + " (with only emoji)", toolbar: "emoji-only" });
+  }
+}
+for (const p of allPalettes) {
   const id = `mochi.${p.id || slug(p.label)}`;
   const file = `${p.id || slug(p.label)}.json`;
   let vars;
@@ -456,6 +465,7 @@ for (const p of palettes) {
       style: p.st || "y2k",
       mascot: p.ms || "duo",
       decor: String(p.x || "").split(/\s+/).filter(Boolean),
+      toolbar: p.toolbar || "text-icon",
       vars
     }
   };

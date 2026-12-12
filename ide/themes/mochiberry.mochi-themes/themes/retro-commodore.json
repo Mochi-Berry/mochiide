@@ -366,6 +366,7 @@
       "pixel",
       "scanline"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#c9c2ff",
       "--ink-soft": "#9d94db",

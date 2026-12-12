@@ -75,3 +75,18 @@
 - || Volume || Volume
 - || Picture-in-Picture || Gambar-dalam-Gambar
 - || ↻ Continuing after page reload… || ↻ Melanjutkan setelah halaman dimuat ulang…
+# Hermes panel — remaining visible text
+- || Clear || Bersihkan
+- || Back to Side Chat || Kembali ke Chat Samping
+- || Open Agent Diary || Buka Diary Agen
+- || Side Chat is connected to the main chat: Hermes here can see what you discussed there (and the Diary). Ask a quick question, or switch to Host Exec for shell checks. || Chat Samping terhubung ke chat utama: Hermes di sini bisa melihat yang kamu bahas di sana (dan Diary). Ajukan pertanyaan singkat, atau beralih ke Host Exec untuk cek shell.
+- || ; you can edit everything. || ; kamu bisa mengedit semuanya.
+- || Mochi Agent Session || Sesi Agen Mochi
+- || Mochi Agent Chat || Chat Agen Mochi
+- || Main Chat || Chat Utama
+- || Stopped. || Dihentikan.
+- || Interrupted || Dihentikan
+- || Hermes error: || Galat Hermes:
+- || Mochi Agent ready. Type a shell command (e.g. `dir`, `git status`, `mbjs --version`) or open Side Chat on the right for a quick talk. || Agen Mochi siap. Ketik perintah shell (mis. `dir`, `git status`, `mbjs --version`) atau buka Chat Samping di kanan untuk bicara cepat.
+- || No matching diary entries. || Tidak ada entri diary yang cocok.
+- || No matches. || Tidak ada kecocokan.

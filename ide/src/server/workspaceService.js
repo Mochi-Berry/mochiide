@@ -179,7 +179,7 @@ const DEFAULT_SETUP = {
 
 function hvmRspackConfig(projectName) {
   return `/*
- * rspack.config.js — HVM (Rspack + Vue 3) · ${projectName}
+ * rspack.config.js — HRVM (Rspack + Vue 3) · ${projectName}
  *
  * Emits plain ESM that mbjs-host loads without a bundler runtime:
  *   dist/main.js  +  dist/style.css
@@ -226,7 +226,7 @@ function hvmPackageJson(projectName) {
       private: true,
       type: "module",
       description:
-        "HVM template — Vue 3 compiled with Rspack. Output is plain ESM (dist/main.js + dist/style.css) that mbjs-host can load.",
+        "HRVM template — Vue 3 compiled with Rspack. Output is plain ESM (dist/main.js + dist/style.css) that mbjs-host can load.",
       scripts: {
         dev: "rspack serve --mode development",
         build: "rspack build --mode production"
@@ -247,7 +247,7 @@ function hvmPackageJson(projectName) {
 
 const HVM_APP_VUE = `<template>
   <main class="hvm-card">
-    <h1>MochiBerry HVM</h1>
+    <h1>MochiBerry HRVM</h1>
     <p>Vue 3 compiled by <strong>Rspack</strong> and served as plain ESM.</p>
     <button type="button" @click="count++">clicked {{ count }}×</button>
   </main>
@@ -448,7 +448,7 @@ int mbjs_host_init(uint32_t flags) {
   }),
 
   /* HVM — Vue 3 built by Rspack; output is plain ESM mbjs-host can load. */
-  "HVM (Rspack + Vue 3)": (projectName, setup) => ({
+  "HRVM (Rspack + Vue 3)": (projectName, setup) => ({
     folders: ["src", "dist"],
     files: {
       "main.js": fileEntry("src/main.js", "MBJS", "JS", `import { createApp } from "vue";\nimport App from "./App.vue";\n\ncreateApp(App).mount("#app");\n`),
@@ -463,7 +463,7 @@ int mbjs_host_init(uint32_t flags) {
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>${projectName} — HVM</title>
+    <title>${projectName} — HRVM</title>
     <link rel="stylesheet" href="./dist/main.css" />
   </head>
   <body>
@@ -504,7 +504,7 @@ int mbjs_host_init(uint32_t flags) {
         "README.md",
         "MD",
         "MD",
-        `# ${projectName} — HVM (Rspack + Vue 3)\n\n\`\`\`sh\nnpm install\nnpm run build     # -> dist/main.js + dist/main.css\nnpm run dev       # rspack serve on 127.0.0.1:5174\n\`\`\`\n\nRspack runs on **Node** (its core is a Node-API native addon).\nmbjs-host loads the built \`dist/main.js\` — plain ESM, no bundler runtime.\n`
+        `# ${projectName} — HRVM (Rspack + Vue 3)\n\n\`\`\`sh\nnpm install\nnpm run build     # -> dist/main.js + dist/main.css\nnpm run dev       # rspack serve on 127.0.0.1:5174\n\`\`\`\n\nRspack runs on **Node** (its core is a Node-API native addon).\nmbjs-host loads the built \`dist/main.js\` — plain ESM, no bundler runtime.\n`
       )
     }
   }),
@@ -938,7 +938,10 @@ export function createWorkspaceStore({
     if (st.exists) {
       try {
         mkdirp(newFull.slice(0, newFull.lastIndexOf("/")));
-        if (st.isDir) {
+        if (os.rename(oldFull, newFull) === 0) {
+          /* moved on disk as-is (binary-safe) */
+          if (st.isDir) loadDiskTreeIntoState(root);
+        } else if (st.isDir) {
           /* directory disk-move is best-effort: rescan after in-memory rename */
           loadDiskTreeIntoState(root);
         } else {
@@ -966,6 +969,123 @@ export function createWorkspaceStore({
     recordSnapshot(`Renamed ${oldPath} to ${cleanPath}.`);
     recordRecent("file", cleanPath);
     return { key, file: existing };
+  }
+
+  /* Explorer drag & drop (VS Code "move"): move a file or folder on disk, then rescan the tree */
+  function movePath(fromPath, toFolder) {
+    const from = normalizeCleanPath(fromPath);
+    const folder = normalizeCleanPath(toFolder || "");
+    if (!from || from.includes("..") || folder.includes("..")) return { ok: false, error: "invalid path" };
+    const name = from.split("/").pop();
+    const to = folder ? folder + "/" + name : name;
+    if (to === from) return { ok: true, path: to, unchanged: true };
+    if ((folder + "/").startsWith(from + "/")) return { ok: false, error: "cannot move a folder into itself" };
+    const root = activeDiskRoot();
+    const oldFull = root + "/" + from;
+    const newFull = root + "/" + to;
+    if (!statEntry(oldFull).exists) return { ok: false, error: "source not found" };
+    if (statEntry(newFull).exists) return { ok: false, error: "a file or folder named " + name + " already exists there" };
+    if (folder) mkdirp(root + "/" + folder);
+    if (os.rename(oldFull, newFull) !== 0) return { ok: false, error: "move failed" };
+    loadDiskTreeIntoState(root);
+    recordSnapshot("Moved " + from + " to " + to + ".");
+    return { ok: true, path: to };
+  }
+
+  /* Explorer copy / paste (VS Code): byte-for-byte (binary-safe), folders recursively; a name
+   * that is taken becomes "name copy.ext", "name copy 2.ext", … like VS Code */
+  function copyFileBytes(src, dst) {
+    const f = std.open(src, "rb");
+    if (!f) return false;
+    try {
+      f.seek(0, std.SEEK_END);
+      const size = Number(f.tell());
+      f.seek(0, std.SEEK_SET);
+      const ab = new ArrayBuffer(size);
+      if (size > 0) f.read(ab, 0, size);
+      const o = std.open(dst, "wb");
+      if (!o) return false;
+      try {
+        if (size > 0) o.write(ab, 0, size);
+      } finally {
+        o.close();
+      }
+      return true;
+    } finally {
+      f.close();
+    }
+  }
+  function copyRecursive(src, dst) {
+    const st = statEntry(src);
+    if (!st.exists) return false;
+    if (!st.isDir) return copyFileBytes(src, dst);
+    mkdirp(dst);
+    let entries = [];
+    try {
+      const res = os.readdir(src);
+      entries = Array.isArray(res) && Array.isArray(res[0]) ? res[0] : Array.isArray(res) ? res : [];
+    } catch {
+      entries = [];
+    }
+    let ok = true;
+    for (const name of entries) {
+      if (!name || name === "." || name === "..") continue;
+      if (!copyRecursive(`${src}/${name}`, `${dst}/${name}`)) ok = false;
+    }
+    return ok;
+  }
+  function freeCopyName(folderFull, name) {
+    if (!statEntry(`${folderFull}/${name}`).exists) return name;
+    const dot = name.lastIndexOf(".");
+    const hasExt = dot > 0;
+    const base = hasExt ? name.slice(0, dot) : name;
+    const ext = hasExt ? name.slice(dot) : "";
+    for (let n = 1; n < 1000; n += 1) {
+      const candidate = `${base} copy${n > 1 ? " " + n : ""}${ext}`;
+      if (!statEntry(`${folderFull}/${candidate}`).exists) return candidate;
+    }
+    return `${base} copy ${Date.now()}${ext}`;
+  }
+  function copyPath(fromPath, toFolder) {
+    const from = normalizeCleanPath(fromPath);
+    const folder = normalizeCleanPath(toFolder || "");
+    if (!from || from.includes("..") || folder.includes("..")) return { ok: false, error: "invalid path" };
+    if ((folder + "/").startsWith(from + "/")) return { ok: false, error: "cannot copy a folder into itself" };
+    const root = activeDiskRoot();
+    const srcFull = root + "/" + from;
+    if (!statEntry(srcFull).exists) return { ok: false, error: "source not found" };
+    const folderFull = folder ? root + "/" + folder : root;
+    mkdirp(folderFull);
+    const name = freeCopyName(folderFull, from.split("/").pop());
+    const to = folder ? folder + "/" + name : name;
+    if (!copyRecursive(srcFull, root + "/" + to)) return { ok: false, error: "copy failed", path: to };
+    loadDiskTreeIntoState(root);
+    recordSnapshot("Copied " + from + " to " + to + ".");
+    return { ok: true, path: to };
+  }
+
+  /* Explorer inline rename (F2) of a file or a folder, in place */
+  function renamePath(fromPath, newName) {
+    const from = normalizeCleanPath(fromPath);
+    const name = String(newName || "").trim();
+    if (!from || from.includes("..") || !name || /[\\/<>:"|?*]/.test(name) || name === "." || name === "..") {
+      return { ok: false, error: "invalid name" };
+    }
+    const parent = from.includes("/") ? from.slice(0, from.lastIndexOf("/")) : "";
+    const to = parent ? parent + "/" + name : name;
+    if (to === from) return { ok: true, path: to, unchanged: true };
+    const root = activeDiskRoot();
+    const oldFull = root + "/" + from;
+    const newFull = root + "/" + to;
+    if (!statEntry(oldFull).exists) return { ok: false, error: "source not found" };
+    // a case-only rename (readme.md -> README.md) is the same entry on Windows: allowed
+    if (statEntry(newFull).exists && to.toLowerCase() !== from.toLowerCase()) {
+      return { ok: false, error: "a file or folder named " + name + " already exists there" };
+    }
+    if (os.rename(oldFull, newFull) !== 0) return { ok: false, error: "rename failed" };
+    loadDiskTreeIntoState(root);
+    recordSnapshot("Renamed " + from + " to " + to + ".");
+    return { ok: true, path: to };
   }
 
   function deleteFile(key) {
@@ -1326,6 +1446,9 @@ export function createWorkspaceStore({
     createFolder,
     dropFilesToStorage,
     renameFile,
+    movePath,
+    copyPath,
+    renamePath,
     deleteFile,
     deletePathOnDisk,
     applySetup,
@@ -1341,12 +1464,71 @@ export function createWorkspaceStore({
 /* Owner context: unchanged root and behaviour. */
 export const workspaceStore = createWorkspaceStore({ projectsRoot: OWNER_PROJECTS_ROOT });
 
+/**
+ * Cheap fingerprint of the on-disk workspace tree for live-reload polling.
+ * Walks the same tree the Explorer shows (skipping node_modules / .git / dist …) and folds
+ * each entry's relative path + size into an FNV-1a hash. No mtime, no content read, no native
+ * watcher — safe on Alpine/proot/Android and cheap enough to poll every couple of seconds.
+ * A change in the set of files/folders or any size => a different hash => the client reloads.
+ */
+export function workspaceFingerprint() {
+  const root = workspaceStore.getDiskWorkspaceRoot();
+  let hash = 0x811c9dc5;
+  let count = 0;
+  const LIMIT = 20000;
+
+  function fold(text) {
+    for (let i = 0; i < text.length; i += 1) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+  }
+  function walk(absDir, relPrefix, depth) {
+    if (depth > 12 || count >= LIMIT) return;
+    let entries = [];
+    try {
+      const res = os.readdir(absDir);
+      entries = Array.isArray(res) && Array.isArray(res[0]) ? res[0] : Array.isArray(res) ? res : [];
+    } catch {
+      return;
+    }
+    for (const name of entries) {
+      if (count >= LIMIT) return;
+      if (!name || name === "." || name === "..") continue;
+      if (FOLDER_SKIP_DIRS.has(String(name).toLowerCase())) continue;
+      const full = `${absDir}/${name}`;
+      const st = statEntry(full);
+      if (!st.exists) continue;
+      count += 1;
+      const rel = relPrefix ? `${relPrefix}/${name}` : name;
+      fold(`${rel}|${st.isDir ? "d" : st.size}|`);
+      if (st.isDir) walk(full, rel, depth + 1);
+    }
+  }
+
+  try {
+    if (root) walk(root, "", 0);
+  } catch {
+    /* best-effort: a failed walk just yields a stable hash */
+  }
+  return {
+    ok: true,
+    hash: `fnv1a-${hash.toString(16).padStart(8, "0")}`,
+    entries: count,
+    truncated: count >= LIMIT,
+    root
+  };
+}
+
 export const getWorkspace = () => workspaceStore.getWorkspace();
 export const updateFile = (key, content) => workspaceStore.updateFile(key, content);
 export const createFile = (path) => workspaceStore.createFile(path);
 export const createFolder = (path) => workspaceStore.createFolder(path);
 export const dropFilesToStorage = (payload) => workspaceStore.dropFilesToStorage(payload);
 export const renameFile = (key, newPath) => workspaceStore.renameFile(key, newPath);
+export const movePath = (fromPath, toFolder) => workspaceStore.movePath(fromPath, toFolder);
+export const copyPath = (fromPath, toFolder) => workspaceStore.copyPath(fromPath, toFolder);
+export const renamePath = (fromPath, newName) => workspaceStore.renamePath(fromPath, newName);
 export const deleteFile = (key) => workspaceStore.deleteFile(key);
 export const deletePathOnDisk = (path) => workspaceStore.deletePathOnDisk(path);
 export const applySetup = (setupInput) => workspaceStore.applySetup(setupInput);

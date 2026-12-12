@@ -371,6 +371,7 @@
       "city",
       "mascot-big"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#4a3350",
       "--ink-soft": "#847488",

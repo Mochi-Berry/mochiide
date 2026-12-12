@@ -186,6 +186,19 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
     let target = null; // last focused text field
 
     /* ---------- layout ---------- */
+    /* The fallback IDE zoom (App.js applyBodyFallbackZoom) sets CSS zoom on <body>, which also
+     * scales this bar: fixed lengths and getBoundingClientRect() would double the zoom. Work in
+     * unzoomed units so left / width / bottom stay glued to the .mbb-window at any zoom level. */
+    function zoomFactor() {
+      let z = 1;
+      try {
+        z = parseFloat(win.getComputedStyle(doc.body).zoom);
+      } catch {
+        /* older engines without CSS zoom */
+      }
+      return z > 0 ? z : 1;
+    }
+
     function syncLayout() {
       let kb = 0;
       const vv = win.visualViewport;
@@ -193,11 +206,12 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
       if (vv && !root.classList.contains("mochi-android")) {
         kb = Math.max(0, Math.round(win.innerHeight - (vv.height + vv.offsetTop)));
       }
-      root.style.setProperty("--mbb-xkeys-kb", kb + "px");
+      const z = zoomFactor();
+      root.style.setProperty("--mbb-xkeys-kb", kb / z + "px");
       alignToWindow();
       if (visible) {
         // only the two base rows are reserved; FN grows over the IDE window
-        const reserved = Math.ceil(rows.getBoundingClientRect().height) + 12 + 5 + 6 + 6;
+        const reserved = (Math.ceil(rows.getBoundingClientRect().height) + 12 + 5 + 6 + 6) / z;
         root.style.setProperty("--mbb-xkeys-reserved", reserved + "px");
       } else {
         root.style.setProperty("--mbb-xkeys-reserved", "0px");
@@ -218,12 +232,13 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
         }
       }
       const r = windowEl ? windowEl.getBoundingClientRect() : null;
-      if (!r || r.width < 200) {
+      const z = zoomFactor();
+      if (!r || r.width / z < 200) {
         root.classList.remove("mbb-xkeys-aligned");
         return;
       }
-      root.style.setProperty("--mbb-xkeys-left", Math.round(r.left) + "px");
-      root.style.setProperty("--mbb-xkeys-width", Math.round(r.width) + "px");
+      root.style.setProperty("--mbb-xkeys-left", Math.round(r.left / z) + "px");
+      root.style.setProperty("--mbb-xkeys-width", Math.round(r.width / z) + "px");
       root.classList.add("mbb-xkeys-aligned");
     }
 
@@ -338,6 +353,10 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
       if (visible) setTimeout(revealTarget, 200);
     });
     win.addEventListener("resize", syncLayout);
+    // The fallback zoom changes <body> style.zoom without firing resize / visualViewport events
+    if (typeof MutationObserver === "function") {
+      new MutationObserver(() => syncLayout()).observe(doc.body, { attributes: true, attributeFilter: ["style"] });
+    }
     if (typeof ResizeObserver === "function") {
       new ResizeObserver(() => { if (visible) syncLayout(); }).observe(rows);
     }

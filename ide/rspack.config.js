@@ -65,7 +65,7 @@ export default {
     historyApiFallback: true,
     proxy: [
       {
-        context: ["/api", "/healthz"],
+        context: ["/api", "/healthz", "/lang"],
         target: apiTarget,
         changeOrigin: true
       }

@@ -366,6 +366,7 @@
       "polkadot",
       "mascot-big"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#1d2b22",
       "--ink-soft": "#656f69",

@@ -465,7 +465,23 @@ window.__MBB.define("services/vscodeThemeEngine", (_require, exports) => {
   const MOCHI_STYLES = ["y2k", "brutal", "soft", "retro", "neon", "flat"];
   let appliedVars = [];
 
+  /* terminal colors of the theme (VS Code terminal.ansi*), read by the xterm instances */
+  const ANSI_NAMES = ["Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White",
+    "BrightBlack", "BrightRed", "BrightGreen", "BrightYellow", "BrightBlue", "BrightMagenta", "BrightCyan", "BrightWhite"];
   function applyThemeToDocument(theme) {
+    applyThemeToDocumentInner(theme);
+    const root = document.documentElement;
+    const c = (theme && theme.colors) || {};
+    const extra = { "--theme-term-cursor": c["terminalCursor.foreground"], "--theme-term-selection": c["terminal.selectionBackground"] };
+    for (const n of ANSI_NAMES) extra["--theme-term-ansi-" + n.toLowerCase()] = c["terminal.ansi" + n];
+    for (const [k, v] of Object.entries(extra)) {
+      root.style.removeProperty(k);
+      if (v) { root.style.setProperty(k, v); appliedVars.push(k); }
+    }
+    try { window.dispatchEvent(new CustomEvent("mbb-theme-applied", { detail: { id: theme && theme.id } })); } catch { /* old engines */ }
+  }
+
+  function applyThemeToDocumentInner(theme) {
     const root = document.documentElement;
     const body = document.body;
     for (const k of appliedVars) root.style.removeProperty(k);
@@ -476,7 +492,7 @@ window.__MBB.define("services/vscodeThemeEngine", (_require, exports) => {
       appliedVars.push(name);
     };
     for (const k of CSS_VAR_KEYS) root.style.removeProperty(k);
-    body.classList.remove("theme-vscode-100", "theme-vscode-dark", "theme-vscode-light", "mochi-dark", "mochi-themed");
+    body.classList.remove("theme-vscode-100", "theme-vscode-dark", "theme-vscode-light", "mochi-dark", "mochi-themed", "mochi-icons-emoji-only");
     for (const d of MOCHI_DECOR) body.classList.remove("mochi-decor-" + d);
     for (const st of MOCHI_STYLES) body.classList.remove("mochi-style-" + st);
     const t = theme || Y2K_PASTEL_THEME;
@@ -491,6 +507,9 @@ window.__MBB.define("services/vscodeThemeEngine", (_require, exports) => {
       body.classList.add("mochi-style-" + ((mochi && mochi.style) || "y2k"));
     }
     if (mochi && mochi.dark) body.classList.add("mochi-dark");
+    // icons: VS Code panel style = codicons (+ text); scrapbook = emoji + text, or emoji alone for
+    // the "(with only emoji)" themes (the text is then only the tooltip / aria-label)
+    if (t.panelStyle !== "vscode-100" && mochi && mochi.toolbar === "emoji-only") body.classList.add("mochi-icons-emoji-only");
     // pattern overlays and shapes are for the other Mochi themes: the default stays pixel-identical
     if (t.panelStyle !== "vscode-100" && !(mochi && mochi.identity)) body.classList.add("mochi-themed");
 
@@ -541,6 +560,58 @@ window.__MBB.define("services/vscodeThemeEngine", (_require, exports) => {
         const out = remapColor("#" + v.slice(3), anchors, dark);
         if (out) setVar("--" + v, out);
       }
+      // the scrapbook rules the VS Code layer does not override (welcome page, launcher cards,
+      // recent lists, title bar...) still use Y2K literals: paint them from this theme too, so a
+      // dark VS Code theme has no white or pastel islands left
+      const vpal = mochi && mochi.vars && Object.keys(mochi.vars).length ? mochi.vars : paletteFromVsColors(c, dark);
+      for (const [k, v] of Object.entries(vpal)) setVar(k, v);
+      const vbase = Y2K_PASTEL_THEME.mochi.vars || {};
+      const vpairs = Object.keys(vbase).filter((k) => /^#/.test(vbase[k]) && /^#/.test(vpal[k] || "")).map((k) => [vbase[k], vpal[k]]);
+      const vanchors = makeAnchors(vpairs, dark);
+      for (const v of vars) {
+        if (!v.startsWith("mc-")) continue;
+        const out = remapColor("#" + v.slice(3), vanchors, dark);
+        if (out) setVar("--" + v, out);
+      }
+      // named VS Code workbench colors for the VS Code-exact explorer, SCM, breadcrumbs and settings
+      const raw = (k) => (c[k] && /^#/.test(c[k]) ? c[k] : "");
+      const named = {
+        "--vs-fg": themeColor(c, "foreground", dark),
+        "--vs-desc-fg": themeColor(c, "descriptionForeground", dark),
+        "--vs-focus": raw("focusBorder") || (dark ? "#0078d4" : "#005fb8"),
+        "--vs-list-active-bg": themeColor(c, "list.activeSelectionBackground", dark),
+        "--vs-list-active-fg": raw("list.activeSelectionForeground") || themeColor(c, "foreground", dark),
+        "--vs-list-inactive-bg": raw("list.inactiveSelectionBackground") || themeColor(c, "list.hoverBackground", dark),
+        "--vs-list-hover-bg": raw("list.hoverBackground") || (dark ? "#2a2d2e" : "#e8e8e8"),
+        "--vs-section-bg": raw("sideBarSectionHeader.background") || themeColor(c, "sideBar.background", dark) || (dark ? "#181818" : "#f8f8f8"),
+        "--vs-section-fg": raw("sideBarSectionHeader.foreground") || raw("sideBarTitle.foreground") || themeColor(c, "foreground", dark),
+        "--vs-section-border": raw("sideBarSectionHeader.border") || (dark ? "#2b2b2b" : "#e5e5e5"),
+        "--vs-indent-guide": raw("tree.indentGuidesStroke") || (dark ? "#585858" : "#a9a9a9"),
+        "--vs-input-bg": themeColor(c, "input.background", dark),
+        "--vs-input-fg": raw("input.foreground") || themeColor(c, "foreground", dark),
+        "--vs-input-border": themeColor(c, "input.border", dark) || (dark ? "#3c3c3c" : "#cecece"),
+        "--vs-button-bg": themeColor(c, "button.background", dark),
+        "--vs-button-fg": raw("button.foreground") || "#ffffff",
+        "--vs-button-hover-bg": raw("button.hoverBackground") || themeColor(c, "button.background", dark),
+        "--vs-button2-bg": raw("button.secondaryBackground") || (dark ? "#313131" : "#e5e5e5"),
+        "--vs-button2-fg": raw("button.secondaryForeground") || themeColor(c, "foreground", dark),
+        "--vs-badge-bg": raw("badge.background") || raw("activityBarBadge.background") || (dark ? "#616161" : "#cccccc"),
+        "--vs-badge-fg": raw("badge.foreground") || raw("activityBarBadge.foreground") || (dark ? "#f8f8f8" : "#3b3b3b"),
+        "--vs-widget-bg": themeColor(c, "editorWidget.background", dark),
+        "--vs-widget-border": themeColor(c, "editorWidget.border", dark) || (dark ? "#454545" : "#c8c8c8"),
+        "--vs-widget-shadow": raw("widget.shadow") || (dark ? "rgba(0,0,0,.36)" : "rgba(0,0,0,.16)"),
+        "--vs-breadcrumb-fg": raw("breadcrumb.foreground") || themeColor(c, "descriptionForeground", dark),
+        "--vs-breadcrumb-focus-fg": raw("breadcrumb.focusForeground") || themeColor(c, "foreground", dark),
+        "--vs-breadcrumb-bg": raw("breadcrumb.background") || themeColor(c, "editor.background", dark),
+        "--vs-panel-border": themeColor(c, "panel.border", dark),
+        "--vs-link": raw("textLink.foreground") || (dark ? "#4daafc" : "#005fb8"),
+        "--vs-git-added": raw("gitDecoration.addedResourceForeground") || (dark ? "#81b88b" : "#587c0c"),
+        "--vs-git-modified": raw("gitDecoration.modifiedResourceForeground") || (dark ? "#e2c08d" : "#895503"),
+        "--vs-git-deleted": raw("gitDecoration.deletedResourceForeground") || (dark ? "#c74e39" : "#ad0707"),
+        "--vs-git-untracked": raw("gitDecoration.untrackedResourceForeground") || (dark ? "#73c991" : "#007100"),
+        "--vs-git-conflict": raw("gitDecoration.conflictingResourceForeground") || (dark ? "#e4676b" : "#ad0707")
+      };
+      for (const [k, v] of Object.entries(named)) setVar(k, v);
       return;
     }
 

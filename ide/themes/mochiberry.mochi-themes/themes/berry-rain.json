@@ -366,6 +366,7 @@
       "rain",
       "leaves"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#1f3f4a",
       "--ink-soft": "#657c84",

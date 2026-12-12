@@ -1,5 +1,5 @@
 /*
- * rspackService.js — HVM build path.
+  * rspackService.js — HRVM build path.
  *
  * Rspack runs on MochiBerry: the Node layer (mochi_modules/node, installed as
  * /usr/lib/mochiberry/node with a `node` launcher) gives mbjs Node's builtins and CommonJS,
@@ -203,7 +203,7 @@ export function getRspackStatus(projectDir = DEFAULT_TEMPLATE_DIR) {
   const runner = resolveRunner();
   const hasModules = dirExists(`${projectDir}/node_modules/@rspack/core`);
   return {
-    stack: "HVM (Rspack + Vue 3 + MochiBerry)",
+    stack: "HRVM (Rspack + Vue 3 + MochiBerry)",
     projectDir,
     mode: runner.mode,
     runtime: runner.label || "",

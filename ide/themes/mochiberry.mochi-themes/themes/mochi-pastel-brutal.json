@@ -365,6 +365,7 @@
     "decor": [
       "polkadot"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#1d1220",
       "--ink-soft": "#655e67",

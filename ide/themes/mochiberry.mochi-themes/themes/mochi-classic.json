@@ -367,6 +367,7 @@
       "washi",
       "spiral"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#4f5232",
       "--ink-soft": "#878971",

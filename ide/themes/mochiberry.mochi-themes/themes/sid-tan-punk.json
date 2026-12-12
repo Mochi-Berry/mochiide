@@ -365,6 +365,7 @@
     "decor": [
       "glitch"
     ],
+    "toolbar": "text-icon",
     "vars": {
       "--ink": "#ffffff",
       "--ink-soft": "#b3b3b3",
