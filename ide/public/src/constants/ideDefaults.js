@@ -1,10 +1,15 @@
 window.__MBB.define("constants/ideDefaults", (_require, exports) => {
+  /* values stay as before (saved in berry.json); labels say the real command each one runs */
   const EXEC_MODE_OPTIONS = [
-    { value: "JIT Fast", label: "⚡ JIT Fast (--jit)" },
-    { value: "Bytecode .mbc", label: "📦 Compile .mbc" },
-    { value: "Native AOT", label: "🚀 Native AOT" },
-    { value: "Interpreter", label: "🍓 Interpreter" }
+    { value: "JIT Fast", label: "⚡ Run (mbjs --std)", detail: "Runs the entry with mbjs; ES module or script is detected." },
+    { value: "Bytecode .mbc", label: "📦 Bytecode .mbc (mbjsc -b)", detail: "Compiles build/<name>.mbc with mbjsc, then runs the entry." },
+    { value: "Native AOT", label: "🚀 Native AOT (mbjs -c)", detail: "Builds a standalone executable in build/ and runs it (for this machine)." },
+    { value: "Interpreter", label: "🍓 Classic script (mbjs --script)", detail: "Runs the entry as a classic (non-module) script." }
   ];
+
+  /* short names for the status bar / Run and Debug view */
+  const EXEC_MODE_SHORT = { "JIT Fast": "mbjs", "Bytecode .mbc": "mbc", "Native AOT": "AOT", "Interpreter": "script" };
+  const execModeShort = (v) => EXEC_MODE_SHORT[v] || String(v || "");
 
   const TARGET_OS_OPTIONS = [
     { value: "UBerryNix", label: "🍓 UBerryNix (BCF)" },
@@ -330,6 +335,7 @@ int bcf_present_frame(uint32_t width, uint32_t height) {
 
   Object.assign(exports, {
     EXEC_MODE_OPTIONS,
+    execModeShort,
     TARGET_OS_OPTIONS,
     MOCHI_PACKAGES,
     STARTER_KIT_OPTIONS,

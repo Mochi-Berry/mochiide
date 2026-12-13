@@ -63,7 +63,7 @@ sandbox.document = {
   readyState: "complete",
   fonts: null,
   body: { appendChild() {}, classList: { contains: () => false } },
-  documentElement: { classList: { contains: () => false }, style: {} },
+  documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => "" } },
   visibilityState: "visible",
   activeElement: null
 };
@@ -82,7 +82,9 @@ sandbox.fetch = async (url, opts = {}) => {
 };
 sandbox.URL = URL;
 sandbox.Blob = class {};
-
+sandbox.Headers = Headers;
+sandbox.Request = Request;
+sandbox.Response = Response;
 const vueSrc = fs.readFileSync(path.join(IDE, "public/vendor/vue.global.prod.js"), "utf8");
 const context = vm.createContext(sandbox);
 vm.runInContext(vueSrc, context, { filename: "vue.js" });
@@ -94,16 +96,29 @@ const workspace = {
   projectName: { value: "demo" },
   projectOpen: { value: true },
   activeFileKey: { value: "a.js" },
+  activeFile: { value: { path: "a.js", content: "" } },
+  openTabs: { value: [{ path: "a.js" }] },
+  cursorLine: { value: 1 },
+  cursorCol: { value: 1 },
+  setupState: { execMode: "mbjs", targetOs: "auto", packages: [] },
   files: { value: { "a.js": { path: "a.js", content: "" } } },
   folders: { value: ["src"] },
   createNewFile: async () => true,
-  createNewFolder: async () => true
+  createNewFolder: async () => true,
+  closeTab: () => {}
 };
 const ctx = {
   workspace,
-  modals: { openModal: () => {} },
+  modals: { openModal: () => {}, activeModal: { value: null } },
   engine: {},
-  terminal: {},
+  terminal: {
+    isTerminalOpen: { value: false },
+    isTerminalMaximized: { value: false },
+    terminalHeight: { value: 0 },
+    activeTerminal: { value: null },
+    terminals: { value: [] }
+  },
+  mascots: { mascotMood: { value: "calm" }, bubbleBerry: { value: "" }, bubbleChan: { value: "" } },
   tab: { id: "t", title: "t" }
 };
 const { executeMochiCodeCommand } = sandbox.__MBB.require("services/mochicodeShell");

@@ -14,6 +14,7 @@ import { WORKSPACE_ROOT } from "./paths.js";
 import { logParam, noteGap, watchMissingApi } from "./debugLog.js";
 
 const activeHosts = new Map();
+const ACTIVATE_WAIT_MS = 8000;
 
 function fileExists(target) {
   try {
@@ -111,10 +112,13 @@ export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROO
   }
 
   const nodeCompat = createNodeBuiltinMap(workspaceRoot);
+  let packageJSON = null;
+  try { packageJSON = JSON.parse(readText(`${extRoot}/package.json`) || "null"); } catch { packageJSON = null; }
   const vscodeShim = createVscodeApiShim({
     extensionId: extId,
     extensionPath: extRoot,
-    workspaceRoot
+    workspaceRoot,
+    packageJSON
   });
 
   const resolvedModules = [];
@@ -231,10 +235,35 @@ export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROO
 
   const startedAt = Date.now();
   let extExports;
+  let stillActivating = false;
   try {
     extExports = loadCjsModule(entryFile);
     if (typeof extExports?.activate === "function") {
-      await extExports.activate(vscodeShim.context);
+      // VS Code does not hold the workbench while an extension activates. activate() may wait for
+      // an outside program (a language server that is not installed ...): after ACTIVATE_WAIT_MS
+      // the extension counts as active and the rest of activate() goes on in the background.
+      const pending = Promise.resolve(extExports.activate(vscodeShim.context));
+      let timer = null;
+      const waited = await Promise.race([
+        pending.then(() => "done"),
+        new Promise((resolve) => { timer = os.setTimeout(() => resolve("timeout"), ACTIVATE_WAIT_MS); })
+      ]);
+      if (timer !== null) os.clearTimeout(timer);
+      if (waited === "timeout") {
+        stillActivating = true;
+        pending.then(
+          () => {
+            const entry = activeHosts.get(extId);
+            if (entry) entry.state.stillActivating = false;
+            logParam("ext.activate.late", { id: extId, ms: Date.now() - startedAt });
+          },
+          (err) => {
+            const entry = activeHosts.get(extId);
+            if (entry) { entry.state.stillActivating = false; entry.state.lateError = String(err && err.message || err); }
+            logParam("ext.activate.lateFAIL", { id: extId, ms: Date.now() - startedAt, error: err });
+          }
+        );
+      }
     }
   } catch (err) {
     logParam("ext.activate.FAIL", {
@@ -254,6 +283,7 @@ export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROO
     declarativeOnly: false,
     activatedAt: new Date().toISOString(),
     durationMs,
+    stillActivating,
     resolvedModules: [...new Set(resolvedModules)].slice(0, 24),
     commands: telemetry.commands,
     notifications: telemetry.notifications,

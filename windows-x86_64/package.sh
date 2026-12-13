@@ -59,7 +59,7 @@ cp "$here/launcher/mochiide.ico" "$stage/mochiide.ico"
 cp "$here/MochiIDE.exe" "$stage/mbjs/"
 cp -r "$here/usr" "$stage/mbjs/usr"
 
-for d in src public lang themes templates; do
+for d in src public lang themes extensions templates; do
   if [ -d "$ide/$d" ]; then
     cp -r "$ide/$d" "$stage/mbjs/ide/$d"
   fi

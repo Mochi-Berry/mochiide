@@ -1,5 +1,7 @@
 window.__MBB.define("components/workbench/DebugSidebar", (_require, _exports, module) => {
   const { computed, defineComponent, reactive } = window.Vue;
+  const { execModeShort, EXEC_MODE_OPTIONS } = _require("constants/ideDefaults");
+  const modeLabel = (v) => ((EXEC_MODE_OPTIONS.find((o) => o.value === v) || {}).label || String(v || ""));
 
   /* Run and Debug, laid out like VS Code: a welcome view with the blue "Run and Debug" button,
    * then collapsible sections (launch profile, last run, variables, breakpoints). */
@@ -21,7 +23,7 @@ window.__MBB.define("components/workbench/DebugSidebar", (_require, _exports, mo
         const out = typeof r.output === "string" ? r.output : r.stdout || "";
         return String(out || r.stderr || r.error || "").slice(0, 600);
       });
-      return { open, lastOutput };
+      return { open, lastOutput, execModeShort, modeLabel };
     },
     template: `
       <aside class="sidebar-page debug-view" :class="{ 'open-drawer': isDrawerOpen }">
@@ -38,7 +40,7 @@ window.__MBB.define("components/workbench/DebugSidebar", (_require, _exports, mo
               <span class="ico-emoji" aria-hidden="true">{{ isRunning ? '⏳' : '▶' }}</span><i class="ico-code codicon" :class="isRunning ? 'codicon-loading codicon-modifier-spin' : 'codicon-debug-alt'" aria-hidden="true"></i>
               <span>{{ isRunning ? 'Running…' : 'Run and Debug' }}</span>
             </button>
-            <p class="vs-welcome-text">{{ 'Run the active file with mbjs (' + setupState.execMode + ' · ' + setupState.targetOs + '). Console output goes to the MOCHI panel below.' }}</p>
+            <p class="vs-welcome-text">{{ 'Run the active file with mbjs (' + execModeShort(setupState.execMode) + ' · ' + setupState.targetOs + '). Console output goes to the MOCHI panel below.' }}</p>
             <button type="button" class="vs-secondary-btn" @click="$emit('open-mbjs-launcher')">
               <span class="ico-emoji" aria-hidden="true">⚡</span><i class="ico-code codicon codicon-terminal" aria-hidden="true"></i>
               <span>Launch Interactive REPL</span>
@@ -57,7 +59,7 @@ window.__MBB.define("components/workbench/DebugSidebar", (_require, _exports, mo
             </div>
             <div v-if="open.profile" class="vs-section-body">
               <div class="vs-kv"><span>Entry</span><strong>{{ activeFile?.path || 'No file selected' }}</strong></div>
-              <div class="vs-kv"><span>Exec Mode</span><strong>{{ setupState.execMode }}</strong></div>
+              <div class="vs-kv"><span>Exec Mode</span><strong>{{ modeLabel(setupState.execMode) }}</strong></div>
               <div class="vs-kv"><span>Target OS</span><strong>{{ setupState.targetOs }}</strong></div>
             </div>
           </div>

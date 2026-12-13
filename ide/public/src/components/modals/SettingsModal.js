@@ -16,7 +16,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
     { value: "normal", label: "📝 Normal" },
     { value: "verbose", label: "🔬 Verbose (every movement)" }
   ];
-  const { defineComponent, ref, computed, onBeforeUnmount } = window.Vue;
+  const { defineComponent, ref, computed, onBeforeUnmount, watch } = window.Vue;
 
   /* VS Code Settings editor: table of contents + search keywords per section */
   const SETTINGS_TOC = [
@@ -52,7 +52,8 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
       panelStyleOverride: { type: String, default: "auto" },
       extBusy: { type: Boolean, default: false },
       extMessage: { type: String, default: "" },
-      extError: { type: String, default: "" }
+      extError: { type: String, default: "" },
+      initialSection: { type: String, default: "" }
     },
     emits: [
       "close",
@@ -82,6 +83,15 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
         const el = document.querySelector('.vs-settings-modal [data-setting="' + id + '"]');
         if (el) el.scrollIntoView({ block: "start", behavior: "smooth" });
       }
+      /* Deep link: Preferences: Open Settings (MCP / Backup / …) jumps to a section. */
+      watch(
+        () => _props.open,
+        (open) => {
+          if (!open || !_props.initialSection) return;
+          const target = _props.initialSection;
+          window.setTimeout(() => scrollToSection(target), 60);
+        }
+      );
       const extraKeysMode = ref(extraKeys.getMode());
       const stopWatchingMode = extraKeys.onModeChange((m) => { extraKeysMode.value = m; });
       onBeforeUnmount(stopWatchingMode);
@@ -819,7 +829,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
                 <button type="button" class="tool-pill pill-go" @click="copyMcp('cli')">📋 {{ mcpCopied === "cli" ? "Copied" : "Copy Claude Code command" }}</button>
                 <button type="button" class="tool-pill pill-view" @click="copyMcp('json')">📋 {{ mcpCopied === "json" ? "Copied" : "Copy JSON (.mcp.json)" }}</button>
               </div>
-              <p class="mbb-debug-note">Android dari PC: jalankan <code>adb forward tcp:3001 tcp:3001</code> dulu. Token adalah kunci akses penuh (shell, file): jangan dibagikan.</p>
+              <p class="mbb-debug-note">Android from a PC: run <code>adb forward tcp:3001 tcp:3001</code> first. The token is a full access key (shell, files): do not share it.</p>
             </template>
           </div>
         </div>
@@ -831,13 +841,13 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           </p>
           <div class="chip-row">
             <button type="button" class="tool-pill pill-new" :disabled="backupBusy" @click="exportBackup">
-              ⬇️ Export to File
+              ⬇️ Ekspor ke File
             </button>
             <button type="button" class="tool-pill pill-load" :disabled="backupBusy" @click="triggerPrefImport">
-              📁 Restore from File
+              📁 Pulihkan dari File
             </button>
             <button type="button" class="tool-pill pill-view" :disabled="backupBusy" @click="createSnapshot">
-              🕓 Local Snapshot
+              🕓 Snapshot Lokal
             </button>
             <label class="hs-check" style="margin-left:6px">
               <input v-model="includeSecrets" type="checkbox" /> Include agent API keys (secret)
@@ -845,7 +855,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           </div>
           <div class="mbb-debug-row" style="margin-top:6px">
             <input v-model="backupUrl" type="text" class="pastel-input" placeholder="https://…/mbbide-preferences.json" />
-            <button type="button" class="tool-pill pill-go" :disabled="backupBusy" @click="restoreFromUrl">🌐 Restore from URL</button>
+            <button type="button" class="tool-pill pill-go" :disabled="backupBusy" @click="restoreFromUrl">🌐 Pulihkan dari URL</button>
           </div>
           <p v-if="backupMsg" class="mbb-debug-note">{{ backupMsg }}</p>
           <p v-if="backupError" class="search-error-banner">{{ backupError }}</p>

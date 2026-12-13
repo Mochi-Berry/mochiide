@@ -121,7 +121,9 @@ export function runMochiCode(code, { mode = "JIT Fast", target = "UBerryNix" } =
     f.puts(source);
     f.close();
 
-    const result = exec(`"${binaryPath}" --std "${tmpPath}"`, {
+    // the mode of Mochi Setup: the classic-script mode runs it as a script, the others as mbjs autodetects
+    const flags = mode === "Interpreter" ? "--std --script" : "--std";
+    const result = exec(`"${binaryPath}" ${flags} "${tmpPath}"`, {
       mergeStderr: true
     });
     const durationMs = Date.now() - startedAt;

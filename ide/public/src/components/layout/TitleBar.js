@@ -38,7 +38,7 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
       const featureFlags = _require("services/featureFlags").flags;
       const saveAsTitle = _require("services/fileSave").hasAndroidSaveAs()
         ? "Save As… — pick a location in Files (DocumentsUI)"
-        : "Save As… — simpan salinan file ke lokasi lain";
+        : "Save As… — save a copy of the file elsewhere";
 
       function toggleExtraKeys() {
         extraKeys.togglePinned();
@@ -101,7 +101,6 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
         </div>
         <div ref="wrapRef" class="titlebar-layout-controls" role="toolbar" aria-label="Layout Controls">
           <button
-            v-if="xkeysMode !== 'off' || xkeysPinned"
             type="button"
             class="layout-btn xkeys-toggle"
             :class="{ active: xkeysPinned }"

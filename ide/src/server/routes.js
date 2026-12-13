@@ -69,7 +69,7 @@ import {
 } from "./preferencesService.js";
 import { firewallHint, urlsForPort } from "./hotspot/netinfo.js";
 import { LOGO_FILES } from "./logoAssets.js";
-import { IDE_ROOT, WORKSPACE_ROOT } from "./paths.js";
+import { IDE_ROOT, WORKSPACE_ROOT, IS_WINDOWS as IS_WINDOWS_HOST, SEVM_ROOT } from "./paths.js";
 
 function resolveUserHomeDir() {
   try {
@@ -444,7 +444,8 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     openFolderOnDisk,
     closeProject,
     cloneGitRepo,
-    recordRecent
+    recordRecent,
+    getSetupInfo
   } = ctx.workspace;
   const {
     status: replStatus,
@@ -670,7 +671,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
    * hotspot administration. A guest app answers 404 for all of them, so a guest
    * cannot read the owner's SSH config, ssh into docker, or manage the workspace. */
   if (!isOwner) {
-    const OWNER_ONLY = ["/api/remote", "/api/scm", "/api/extensions", "/api/themes", "/api/media", "/api/browser", "/api/hotspot/status", "/api/hotspot/devices", "/api/hotspot/enable"];
+    const OWNER_ONLY = ["/api/remote", "/api/scm", "/api/extensions", "/api/themes", "/api/media", "/api/browser", "/api/mochisetup/run", "/api/hotspot/status", "/api/hotspot/devices", "/api/hotspot/enable"];
     app.use((req, res, next) => {
       const path = String(req.path || "");
       if (OWNER_ONLY.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) {
@@ -826,6 +827,68 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     res.json(stopMbjsSession(body.sessionId || null));
   });
 
+  /* MochiBrowser (built-in extension): the page is fetched here with curl and handed to the client,
+   * which renders it natively (Shadow DOM, no iframe) or in a sandboxed srcdoc frame: sites that refuse
+   * to be framed (X-Frame-Options / CSP frame-ancestors) still open. The IDE's own server is never
+   * fetched (its API trusts this machine). */
+  const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36 MochiBrowser/0.1";
+  let browserSeq = 0;
+  app.get("/api/browser/fetch", async (req, res) => {
+    const raw = String(req.query?.url || "").trim();
+    const m = /^(https?):\/\/([^/?#\s]+)([^\s]*)$/i.exec(raw);
+    if (!m || /["\\\r\n]/.test(raw)) {
+      res.status(400).json({ ok: false, error: "Only http(s) URLs can be opened." });
+      return;
+    }
+    const host = m[2].toLowerCase().replace(/^[^@]*@/, "");
+    const self = String(req.headers.host || "").toLowerCase();
+    const hostName = host.replace(/:\d+$/, "");
+    const port = (/:(\d+)$/.exec(host) || [])[1] || (m[1].toLowerCase() === "https" ? "443" : "80");
+    const selfPort = (/:(\d+)$/.exec(self) || [])[1] || "80";
+    if (host === self || (/^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)$/.test(hostName) && port === selfPort)) {
+      res.status(403).json({ ok: false, error: "MochiBrowser does not open the IDE server itself." });
+      return;
+    }
+    const dir = IDE_ROOT + "/.ide";
+    try { os.mkdir(dir); } catch { /* exists */ }
+    const cfg = dir + "/browser-" + (++browserSeq % 8) + ".curl";
+    const MARK = "\u0001MBB\u0001";
+    const conf = [
+      'url = "' + raw + '"',
+      'user-agent = "' + BROWSER_UA + '"',
+      'header = "Accept: text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5"',
+      'header = "Accept-Language: ' + String(req.query?.lang || "en-US,en;q=0.8").replace(/[^A-Za-z0-9,;=.-]/g, "") + '"',
+      "silent", "show-error", "location", "compressed",
+      "max-redirs = 8", "max-time = 25", "max-filesize = 6000000",
+      'write-out = "' + MARK + '%{url_effective}' + MARK + '%{content_type}' + MARK + '%{http_code}"'
+    ].join("\n") + "\n";
+    try {
+      const f = std.open(cfg, "w");
+      f.puts(conf);
+      f.close();
+    } catch (err) {
+      res.status(500).json({ ok: false, error: "could not write the request: " + String(err && err.message ? err.message : err) });
+      return;
+    }
+    const cmd = `${IS_WINDOWS_HOST ? "curl.exe" : "curl"} -K "${cfg}"`;
+    let out = null;
+    try { out = await execBounded(cmd, { timeoutMs: 30000, maxBytes: 6 * 1024 * 1024 }); } catch { out = null; }
+    if (!out) out = exec(cmd, { mergeStderr: true });
+    const text = String((out && (out.output != null ? out.output : out.stdout)) || "");
+    const at = text.lastIndexOf(MARK.repeat(1));
+    const parts = text.split(MARK);
+    if (parts.length < 4) {
+      res.status(502).json({ ok: false, error: text.trim().slice(0, 400) || "The page could not be loaded." });
+      return;
+    }
+    const status = Number(parts.pop()) || 0;
+    const contentType = String(parts.pop() || "");
+    const finalUrl = String(parts.pop() || raw);
+    const body = parts.join(MARK);
+    void at;
+    res.json({ ok: status > 0 && status < 400, status, url: finalUrl, contentType, html: body, error: status >= 400 ? "HTTP " + status : undefined });
+  });
+
   app.post("/api/browser/zoom", (req, res) => {
     const body = readJsonBody(req);
     res.json(triggerChromeZoom(body.action || "reset"));
@@ -941,6 +1004,126 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   app.post("/api/workspace/setup", (req, res) => {
     const body = readJsonBody(req);
     res.json(applySetup(body));
+  });
+
+  /* ---- Mochi Setup: what is really installed, and running the project the way berry.json says ---- */
+  function listDirNames(dir) {
+    try {
+      const [names] = os.readdir(dir);
+      return (names || []).filter((n) => n !== "." && n !== "..");
+    } catch {
+      return [];
+    }
+  }
+  function setupTools() {
+    const mbjs = resolveMbjsPath();
+    const dir = mbjs.includes("/") ? mbjs.slice(0, mbjs.lastIndexOf("/")) : "";
+    const exe = IS_WINDOWS_HOST ? ".exe" : "";
+    const mbjsc = dir ? `${dir}/mbjsc${exe}` : "";
+    let version = "";
+    try {
+      const v = exec(`"${mbjs}" -v`, { mergeStderr: true });
+      version = String(v.stdout || "").split(/\r?\n/)[0].trim();
+    } catch { version = ""; }
+    // modules: <prefix>/lib/mochiberry/* next to the binary, and the sevm runtime's mochi_modules
+    const libDir = dir ? dir.replace(/\/bin$/, "") + "/lib/mochiberry" : "";
+    const modules = [];
+    const modId = (n) => {
+      if (/\.(json|md|txt|a|lib|pdb)$/i.test(n) || /^(lib|alias_)/i.test(n) || /_test$|^test/i.test(n.replace(/\.(dll|so)$/i, ""))) return "";
+      const base = n.replace(/\.(dll|so)$/i, "");
+      return "mochi:" + (base.startsWith("mochi") && base.length > 5 ? base.slice(5) : base);
+    };
+    const addMods = (dir, label) => {
+      for (const n of listDirNames(dir)) {
+        const id = modId(n);
+        if (id && !modules.some((m) => m.id === id)) modules.push({ id, source: label + n });
+      }
+    };
+    addMods(libDir, "lib/mochiberry/");
+    addMods(SEVM_ROOT + "/mochi_modules", "sevm/mochi_modules/");
+    const hostTarget = IS_WINDOWS_HOST ? "Windows" : (std.getenv("ANDROID_ROOT") || std.getenv("ANDROID_DATA") ? "Android" : "Linux");
+    return { mbjs, mbjsOk: statOk(mbjs), mbjsc, mbjscOk: statOk(mbjsc), version, modules, hostTarget, exe };
+  }
+  function statOk(path) {
+    if (!path) return false;
+    try { const [st, err] = os.stat(path); return !err && Boolean(st); } catch { return false; }
+  }
+  app.get("/api/mochisetup/info", (_req, res) => {
+    const info = typeof getSetupInfo === "function" ? getSetupInfo() : {};
+    res.json({ ok: true, ...info, tools: setupTools() });
+  });
+  app.post("/api/mochisetup/run", async (req, res) => {
+    const body = readJsonBody(req);
+    const info = typeof getSetupInfo === "function" ? getSetupInfo() : {};
+    if (!info.projectOpen || !info.root) {
+      res.status(400).json({ ok: false, error: "Open a project first." });
+      return;
+    }
+    const t = setupTools();
+    if (!t.mbjsOk) {
+      res.status(500).json({ ok: false, error: "mbjs was not found: " + t.mbjs });
+      return;
+    }
+    const berry = info.berry || {};
+    const mode = String(body.mode || berry.mode || "JIT Fast");
+    const target = String(body.target || berry.target || t.hostTarget);
+    const entry = String(body.entry || info.entry || "").replace(/\\/g, "/");
+    if (!entry || entry.includes("..") || /["\r\n]/.test(entry)) {
+      res.status(400).json({ ok: false, error: "No entry file (set \"entry\" in berry.json)." });
+      return;
+    }
+    const root = info.root;
+    if (!statOk(root + "/" + entry)) {
+      res.status(400).json({ ok: false, error: `The entry file does not exist: ${entry}` });
+      return;
+    }
+    const name = String(berry.name || info.projectName || "app").replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 60) || "app";
+    const ts = /\.(m|c)?tsx?$/.test(entry) ? " --superset=typescript" : "";
+    const q = (x) => '"' + x + '"';
+    const steps = [];
+    if (mode === "Native AOT") {
+      const host = t.hostTarget;
+      const wanted = target === "UBerryNix" ? host : target;
+      if (wanted !== host) {
+        res.json({ ok: false, mode, error: `Native AOT builds for this machine (${host}). Build for ${target} on that system (scripts/build.sh).` });
+        return;
+      }
+      try { os.mkdir(root + "/build"); } catch { /* exists */ }
+      const out = `build/${name}${t.exe}`;
+      steps.push({ label: "AOT compile", cmd: `${q(t.mbjs)}${ts} -c ${q(entry)} -o ${q(out)}` });
+      steps.push({ label: "Run", cmd: IS_WINDOWS_HOST ? q(root + "/" + out) : q("./" + out), artifact: out });
+    } else if (mode === "Bytecode .mbc") {
+      if (!t.mbjscOk) {
+        res.json({ ok: false, mode, error: "mbjsc was not found next to mbjs: " + t.mbjsc });
+        return;
+      }
+      try { os.mkdir(root + "/build"); } catch { /* exists */ }
+      const out = `build/${name}.mbc`;
+      steps.push({ label: "Bytecode compile", cmd: `${q(t.mbjsc)} -b -o ${q(out)} ${q(entry)}`, artifact: out });
+      steps.push({ label: "Run", cmd: `${q(t.mbjs)} --std${ts} ${q(entry)}` });
+    } else {
+      const flags = mode === "Interpreter" ? "--std --script" : "--std";
+      steps.push({ label: "Run", cmd: `${q(t.mbjs)} ${flags}${ts} ${q(entry)}` });
+    }
+    const results = [];
+    let ok = true;
+    for (const step of steps) {
+      const started = Date.now();
+      let r = null;
+      try { r = await execBounded(step.cmd, { cwd: root, timeoutMs: 60000, maxBytes: 512 * 1024 }); } catch { r = null; }
+      if (!r) {
+        const prefix = IS_WINDOWS_HOST ? `cd /d ${q(root)} && ` : `cd ${q(root)} && `;
+        const e = exec(prefix + step.cmd, { mergeStderr: true });
+        r = { ok: e.ok, exitCode: e.code, output: e.stdout };
+      }
+      let size = 0;
+      if (step.artifact) {
+        try { const [st] = os.stat(root + "/" + step.artifact); size = st ? st.size : 0; } catch { size = 0; }
+      }
+      results.push({ label: step.label, command: step.cmd, ok: Boolean(r.ok), exitCode: r.exitCode, output: String(r.output || "").slice(-64 * 1024), ms: Date.now() - started, artifact: step.artifact || "", size });
+      if (!r.ok) { ok = false; break; }
+    }
+    res.json({ ok, mode, target, entry, steps: results });
   });
 
   app.post("/api/workspace/project", (req, res) => {
@@ -1081,6 +1264,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     }
     const safeMsg = rawMsg.replace(/["`$\\]/g, "'");
     const commitAll = Boolean(body.all);
+    const amend = Boolean(body.amend);
     const repoRoot = getActiveGitRoot();
     try {
       const meta = readGitMetadata(repoRoot);
@@ -1094,14 +1278,14 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
           res.status(500).json({ ok: false, error: String(addOut.stderr || addOut.stdout || "git add failed") });
           return;
         }
-      } else if (!meta.staged.length) {
+      } else if (!meta.staged.length && !amend) {
         res.status(400).json({
           ok: false,
           error: "Nothing staged. Stage changes first or use Commit All."
         });
         return;
       }
-      const commitOut = exec(`git -C ${gitQuote(repoRoot)} commit -m ${gitQuote(safeMsg)}`, { mergeStderr: true });
+      const commitOut = exec(`git -C ${gitQuote(repoRoot)} commit${amend ? " --amend" : ""} -m ${gitQuote(safeMsg)}`, { mergeStderr: true });
       res.json({
         ok: commitOut.ok,
         repoRoot,
@@ -1233,6 +1417,64 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
         { mergeStderr: true }
       );
       res.json({ ok: Boolean(out.ok), diff: String(out.stdout || "").replace(/\r\n/g, "\n") });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  app.get("/api/scm/graph", (req, res) => {
+    if (!scmFolderOpen()) {
+      res.json({ ok: true, noFolder: true, upstream: "", incoming: [], commits: [] });
+      return;
+    }
+    const limit = Math.min(Math.max(Number(req.query?.limit) || 30, 1), 200);
+    const repoRoot = getActiveGitRoot();
+    const fmt = "--pretty=format:%h%x01%an%x01%ar%x01%s%x01%D%x01%p";
+    const parse = (out, flag) => String(out.stdout || "").split(/\r?\n/).filter(Boolean).map((line) => {
+      const [hash, author, date, subject, refs, parents] = line.split("\u0001");
+      return { hash, author, date, subject, refs: String(refs || "").split(",").map((r) => r.trim()).filter(Boolean), merge: String(parents || "").trim().split(/\s+/).length > 1, [flag]: true };
+    });
+    try {
+      const hasUp = exec(`git -C ${gitQuote(repoRoot)} rev-parse --abbrev-ref --symbolic-full-name @{u}`, { mergeStderr: true });
+      const upstream = hasUp.ok ? String(hasUp.stdout || "").trim() : "";
+      const incoming = upstream ? parse(exec(`git -C ${gitQuote(repoRoot)} log -n50 ${fmt} HEAD..@{u}`, { mergeStderr: true }), "incoming") : [];
+      const outgoingSet = new Set(upstream ? parse(exec(`git -C ${gitQuote(repoRoot)} log -n200 ${fmt} @{u}..HEAD`, { mergeStderr: true }), "outgoing").map((c) => c.hash) : []);
+      const out = exec(`git -C ${gitQuote(repoRoot)} log -n${limit} ${fmt} HEAD`, { mergeStderr: true });
+      if (!out.ok) {
+        res.json({ ok: false, commits: [], incoming: [], upstream, error: String(out.stderr || "").trim() });
+        return;
+      }
+      const commits = parse(out, "local").map((c) => ({ ...c, outgoing: outgoingSet.has(c.hash) }));
+      res.json({ ok: true, upstream, incoming, commits });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  app.post("/api/scm/stash", (req, res) => {
+    const body = readJsonBody(req);
+    const action = String(body.action || "push").toLowerCase();
+    const index = Math.max(0, Math.floor(Number(body.index) || 0));
+    const message = String(body.message || "").replace(/["`$\\]/g, "'").trim();
+    const repoRoot = getActiveGitRoot();
+    const ref = `stash@{${index}}`;
+    const cmds = {
+      push: `git -C ${gitQuote(repoRoot)} stash push --include-untracked${message ? " -m " + gitQuote(message) : ""}`,
+      pop: `git -C ${gitQuote(repoRoot)} stash pop ${gitQuote(ref)}`,
+      apply: `git -C ${gitQuote(repoRoot)} stash apply ${gitQuote(ref)}`,
+      drop: `git -C ${gitQuote(repoRoot)} stash drop ${gitQuote(ref)}`,
+      list: `git -C ${gitQuote(repoRoot)} stash list --pretty=format:%gd%x01%s%x01%cr`
+    };
+    if (!cmds[action]) {
+      res.status(400).json({ ok: false, error: "unknown stash action" });
+      return;
+    }
+    try {
+      const out = exec(cmds[action], { mergeStderr: true });
+      const stashes = action === "list" && out.ok
+        ? String(out.stdout || "").split(/\r?\n/).filter(Boolean).map((l) => { const [name, subject, date] = l.split("\u0001"); return { name, subject, date }; })
+        : undefined;
+      res.status(out.ok ? 200 : 400).json({ ok: out.ok, action, stashes, output: String(out.stdout || out.stderr || "").trim(), error: out.ok ? undefined : String(out.stderr || out.stdout || "git stash failed").trim(), scm: readGitMetadata(repoRoot) });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err && err.message ? err.message : err) });
     }

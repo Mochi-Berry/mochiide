@@ -1,0 +1,62 @@
+{
+  "name": "mochibrowser",
+  "displayName": "MochiBrowser",
+  "description": "Browse the web inside MochiBerry BundleIDE: a light native Reader that no site can refuse (no iframe), and a sandboxed Full mode for pages that need JavaScript.",
+  "version": "0.1.0",
+  "publisher": "mochi",
+  "license": "MIT",
+  "icon": "icon.svg",
+  "categories": ["Other", "Visualization"],
+  "keywords": ["browser", "web", "reader", "preview", "html", "markdown"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Mochi-Berry/mochibrowser-extide"
+  },
+  "homepage": "https://github.com/Mochi-Berry/mochibrowser-extide#readme",
+  "bugs": {
+    "url": "https://github.com/Mochi-Berry/mochibrowser-extide/issues"
+  },
+  "engines": {
+    "vscode": "^1.80.0",
+    "mbbide": ">=0.0.4"
+  },
+  "activationEvents": ["onCommand:mochibrowser.open"],
+  "contributes": {
+    "commands": [
+      { "command": "mochibrowser.open", "title": "Open URL...", "category": "MochiBrowser" },
+      { "command": "markdown.showPreview", "title": "Open Preview", "category": "Markdown" },
+      { "command": "markdown.showPreviewToSide", "title": "Open Preview to the Side", "category": "Markdown" },
+      { "command": "html.showPreview", "title": "Open Preview", "category": "HTML" }
+    ],
+    "keybindings": [
+      { "command": "markdown.showPreview", "key": "ctrl+shift+v", "when": "editorLangId == markdown" },
+      { "command": "markdown.showPreviewToSide", "key": "ctrl+k v", "when": "editorLangId == markdown" }
+    ],
+    "configuration": {
+      "title": "MochiBrowser",
+      "properties": {
+        "mochibrowser.mode": {
+          "type": "string",
+          "enum": ["reader", "full"],
+          "enumDescriptions": [
+            "Native render of the cleaned page: no scripts, no iframe, light on memory.",
+            "The page runs its own JavaScript inside a sandboxed frame."
+          ],
+          "default": "reader",
+          "description": "How MochiBrowser shows a page."
+        },
+        "mochibrowser.pageStyles": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep the page's own CSS in Reader mode (scoped to the page so it cannot restyle the IDE)."
+        }
+      }
+    }
+  },
+  "mbbide": {
+    "builtin": true,
+    "kind": "workbench",
+    "views": ["components/workbench/PreviewView"],
+    "routes": ["GET /api/browser/fetch"]
+  }
+}

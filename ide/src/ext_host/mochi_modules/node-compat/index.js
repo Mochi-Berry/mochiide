@@ -90,6 +90,8 @@ export function createPathModule() {
       return /^(?:[A-Za-z]:)?[\\/]/.test(String(p || ""));
     }
   };
+  pathMod.posix = pathMod;
+  pathMod.win32 = pathMod;
   return pathMod;
 }
 
@@ -478,7 +480,24 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
       }
     },
     format: (...args) => args.map(String).join(" "),
-    inspect: (v) => String(v)
+    inspect: (v) => String(v),
+    deprecate: (fn) => fn,
+    debuglog: () => () => {},
+    isDeepStrictEqual: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    TextEncoder: globalThis.TextEncoder,
+    TextDecoder: globalThis.TextDecoder,
+    types: {
+      isUint8Array: (v) => v instanceof Uint8Array,
+      isArrayBuffer: (v) => v instanceof ArrayBuffer,
+      isAnyArrayBuffer: (v) => v instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && v instanceof SharedArrayBuffer),
+      isTypedArray: (v) => ArrayBuffer.isView(v) && !(v instanceof DataView),
+      isDate: (v) => v instanceof Date,
+      isRegExp: (v) => v instanceof RegExp,
+      isPromise: (v) => v instanceof Promise,
+      isMap: (v) => v instanceof Map,
+      isSet: (v) => v instanceof Set,
+      isNativeError: (v) => v instanceof Error
+    }
   };
 
   const urlMod = {
@@ -521,16 +540,35 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
   assertMod.strictEqual = (a, b, msg) => assertMod(a === b, msg);
 
   const cryptoMod = {
-    randomBytes: (size = 16) => new Uint8Array(size),
+    randomBytes: (size = 16) => { const b = new Uint8Array(size); for (let i = 0; i < size; i++) b[i] = Math.floor(Math.random() * 256); return b; },
+    randomFillSync: (buf) => { for (let i = 0; i < buf.length; i++) buf[i] = Math.floor(Math.random() * 256); return buf; },
+    randomUUID: () => "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => { const r = Math.floor(Math.random() * 16); return (c === "x" ? r : (r & 3) | 8).toString(16); }),
+    randomInt: (a, b) => (b === undefined ? Math.floor(Math.random() * a) : a + Math.floor(Math.random() * (b - a))),
+    timingSafeEqual: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]),
+    webcrypto: globalThis.crypto,
     createHash: () => ({
       update() { return this; },
       digest: () => "0000000000000000"
     })
   };
 
+  const isIPv4 = (s) => /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(String(s));
+  const isIPv6 = (s) => /^[0-9a-fA-F:]+$/.test(String(s)) && String(s).includes(":");
   const netMod = {
+    isIPv4,
+    isIPv6,
+    isIP: (s) => (isIPv4(s) ? 4 : isIPv6(s) ? 6 : 0),
+    // no real sockets in the extension host: a server "listens" on port 0 and never gets a connection
+    Server: class Server extends eventsMod.EventEmitter {
+      listen(...args) { const cb = args.find((x) => typeof x === "function"); this._listening = true; if (cb) setTimeout(cb, 0); setTimeout(() => this.emit("listening"), 0); return this; }
+      close(cb) { this._listening = false; if (cb) setTimeout(cb, 0); return this; }
+      address() { return this._listening ? { port: 0, address: "127.0.0.1", family: "IPv4" } : null; }
+      unref() { return this; }
+      ref() { return this; }
+      get listening() { return !!this._listening; }
+    },
     Socket: BaseStream,
-    createServer: () => ({ listen: () => {}, close: () => {}, on: () => {} }),
+    createServer: (...args) => { const srv = new netMod.Server(); const cb = args.find((x) => typeof x === "function"); if (cb) srv.on("connection", cb); return srv; },
     connect: () => new BaseStream()
   };
 
@@ -555,6 +593,16 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     assert: assertMod,
     crypto: cryptoMod,
     net: netMod,
+    tls: { ...netMod, TLSSocket: BaseStream, createSecureContext: () => ({}), checkServerIdentity: () => undefined, DEFAULT_MIN_VERSION: "TLSv1.2" },
+    http2: { connect: () => new BaseStream(), createServer: netMod.createServer, constants: {} },
+    dns: { lookup: (_h, _o, cb) => { const f = typeof _o === "function" ? _o : cb; if (f) setTimeout(() => f(null, "127.0.0.1", 4), 0); }, promises: { lookup: async () => ({ address: "127.0.0.1", family: 4 }) } },
+    worker_threads: { isMainThread: true, parentPort: null, workerData: null, threadId: 0, Worker: class Worker { constructor() { throw new Error("worker_threads are not available in the MochiBerry extension host"); } } },
+    async_hooks: { AsyncLocalStorage: class AsyncLocalStorage { getStore() { return this._s; } run(s, fn, ...a) { const p = this._s; this._s = s; try { return fn(...a); } finally { this._s = p; } } enterWith(s) { this._s = s; } disable() {} }, createHook: () => ({ enable() { return this; }, disable() { return this; } }), executionAsyncId: () => 1 },
+    diagnostics_channel: { channel: () => ({ hasSubscribers: false, publish() {}, subscribe() {}, unsubscribe() {} }), subscribe() {}, unsubscribe() {} },
+    v8: { getHeapStatistics: () => ({ total_heap_size: 0, used_heap_size: 0, heap_size_limit: 0 }) },
+    vm: { runInThisContext: (code) => (0, eval)(code), Script: class Script { constructor(c) { this.c = c; } runInThisContext() { return (0, eval)(this.c); } } },
+    module: { builtinModules: [], createRequire: () => (id) => { throw new Error(`Cannot find module '${id}'`); } },
+    constants: {},
     http: httpStub,
     https: httpStub,
     zlib: { createGunzip: () => new BaseStream(), createGzip: () => new BaseStream() },

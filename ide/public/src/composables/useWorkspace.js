@@ -335,7 +335,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       const rootFiles = [];
 
       for (const [key, file] of Object.entries(files.value)) {
-        if (file?.isExtensionTab || file?.isGitDiff) continue; // diff editors are tabs, not files on disk
+        if (file?.isExtensionTab || file?.isGitDiff || file?.isPreviewTab) continue; // diff editors are tabs, not files on disk
         const cleanFilePath = normalizeCleanPath(file.path);
         const idx = cleanFilePath.lastIndexOf("/");
         if (idx > 0) {
@@ -724,6 +724,30 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       isExplorerDrawerOpen.value = false;
     }
 
+    /* README / Markdown preview, HTML preview (of a workspace file) and MochiBrowser tabs */
+    function openPreviewTab({ kind = "markdown", sourceKey = "", url = "" } = {}) {
+      const src = sourceKey ? files.value[sourceKey] : null;
+      if (kind !== "browser" && !src) return null;
+      const name = src ? String(src.path || "").split("/").pop() : "";
+      const key = kind === "browser" ? "__browser__" + Date.now().toString(36) : "__preview__" + kind + ":" + sourceKey;
+      if (!files.value[key]) {
+        files.value[key] = {
+          path: kind === "browser" ? "MochiBrowser" : "Preview " + name,
+          lang: kind === "browser" ? "WEB" : "PREVIEW",
+          badge: kind === "browser" ? "WEB" : "PRE",
+          isPreviewTab: true,
+          previewKind: kind,
+          sourceKey,
+          url,
+          content: ""
+        };
+      } else if (url) files.value[key].url = url;
+      if (!openTabKeys.value.includes(key)) openTabKeys.value.push(key);
+      activeFileKey.value = key;
+      isExplorerDrawerOpen.value = false;
+      return key;
+    }
+
     function openMultipleFilesByPath(pathList = []) {
       for (const p of pathList) {
         const clean = normalizeCleanPath(p);
@@ -929,7 +953,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       const idx = openTabKeys.value.indexOf(key);
       if (idx === -1) return;
       openTabKeys.value.splice(idx, 1);
-      if (files.value[key]?.isExtensionTab || files.value[key]?.isGitDiff) {
+      if (files.value[key]?.isExtensionTab || files.value[key]?.isGitDiff || files.value[key]?.isPreviewTab) {
         delete files.value[key];
       }
       if (activeFileKey.value === key) {
@@ -1000,7 +1024,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
     /** write one file to disk now; clears its unsaved mark (●) */
     async function saveFile(key) {
       const f = key && files.value[key];
-      if (!f || f.isGitDiff || f.isExtensionTab || f.lazyContent) return false;
+      if (!f || f.isGitDiff || f.isExtensionTab || f.isPreviewTab || f.lazyContent) return false;
       clearTimeout(saveTimers.get(key));
       saveTimers.delete(key);
       const content = f.content;
@@ -1042,7 +1066,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
     /** a copy of the active file outside the project (Android: DocumentsUI picker) */
     async function saveActiveAs() {
       const f = activeFile.value;
-      if (!f || f.isExtensionTab) return { ok: false, error: "No file open." };
+      if (!f || f.isExtensionTab || f.isPreviewTab) return { ok: false, error: "No file open." };
       if (f.lazyContent) await loadLazyFileContent(activeFileKey.value);
       const r = await require("services/fileSave").saveAsDocument({ name: f.path, content: files.value[activeFileKey.value].content || "" });
       if (r.ok) react("Saved as 💾", r.name);
@@ -1068,14 +1092,14 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
     function updateActiveContent(nextContent) {
       const key = activeFileKey.value;
       if (!key || !files.value[key]) return;
-      if (files.value[key].isGitDiff || files.value[key].isExtensionTab) return;
+      if (files.value[key].isGitDiff || files.value[key].isExtensionTab || files.value[key].isPreviewTab) return;
       if (files.value[key].lazyContent) return; // text not loaded yet: never overwrite the disk file
       contentChanged(key, nextContent, 350);
     }
 
     function updateFileContentByKey(key, nextContent) {
       if (!key || !files.value[key]) return;
-      if (files.value[key].isGitDiff || files.value[key].isExtensionTab) return;
+      if (files.value[key].isGitDiff || files.value[key].isExtensionTab || files.value[key].isPreviewTab) return;
       if (files.value[key].lazyContent) return; // text not loaded yet: never overwrite the disk file
       contentChanged(key, nextContent, 0);
     }
@@ -1410,30 +1434,33 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       react("Removed!", `${folderName}/`);
     }
 
-    async function applyMochiSetup({ execMode, targetOs, packages }) {
+    async function applyMochiSetup({ execMode, targetOs, packages, writeScripts = false }) {
       setupState.execMode = execMode;
       setupState.targetOs = targetOs;
       setupState.packages = [...packages];
-
-      if (files.value["berry.json"]) {
-        files.value["berry.json"].content = JSON.stringify(
-          {
-            name: projectName.value,
-            entry: "src/main.js",
-            mode: setupState.execMode,
-            target: setupState.targetOs,
-            renderer: "crystallium-bcf",
-            packages: setupState.packages
-          },
-          null,
-          2
-        );
-      }
-
       addSnapshot(`Updated Mochi Setup (${execMode} · ${targetOs}).`);
-      react("Saved! ★", targetOs);
-
-      apiClient.applyWorkspaceSetup({ execMode, targetOs, packages }).catch(() => {});
+      try {
+        // the server writes berry.json (and scripts/build.*) into the project folder
+        const res = await apiClient.applyWorkspaceSetup({ execMode, targetOs, packages, writeScripts });
+        const written = (res && res.setupWritten) || [];
+        for (const rel of written) {
+          const entry = Object.entries((res && res.files) || {}).find(([, f]) => f && f.path === rel);
+          if (!entry) continue;
+          const [key, file] = entry;
+          const local = Object.keys(files.value).find((k) => files.value[k] && files.value[k].path === rel);
+          if (local) files.value[local].content = file.content;
+          else files.value[key] = { ...file };
+          if (rel.includes("/")) {
+            const folder = rel.slice(0, rel.lastIndexOf("/"));
+            if (!folders.value.includes(folder)) folders.value = [...folders.value, folder];
+          }
+        }
+        react("Saved! ★", written.length ? written.join(", ") : targetOs);
+        return { ok: true, written, root: (res && res.setupRoot) || "" };
+      } catch (err) {
+        react("Not saved", String(err && err.message ? err.message : err).slice(0, 60));
+        return { ok: false, error: String(err && err.message ? err.message : err) };
+      }
     }
 
     function registerLocalProject(name, starterKit, source = `local://${name}`) {
@@ -1825,6 +1852,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       undoExplorer,
       redoExplorer,
       openExtensionTab,
+      openPreviewTab,
       openMultipleFilesByPath,
       deleteExplorerPaths,
       closeTab,

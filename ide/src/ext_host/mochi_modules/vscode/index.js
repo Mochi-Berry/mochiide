@@ -11,7 +11,8 @@ const { EventEmitter: NodeEmitter } = createEventsModule();
 export function createVscodeApiShim({
   extensionId = "unknown.extension",
   extensionPath = "",
-  workspaceRoot = WORKSPACE_ROOT
+  workspaceRoot = WORKSPACE_ROOT,
+  packageJSON = null
 } = {}) {
   const registeredCommands = new Map();
   const outputLogs = [];
@@ -248,7 +249,10 @@ export function createVscodeApiShim({
         // Commands of the VS Code workbench itself (workbench.*, setContext, vscode.open ...) are
         // not implemented here. Extensions often fire them without a catch, and an unhandled
         // rejection stops the mbjs server, so they resolve to undefined and are listed as a gap.
-        const builtin = /^(workbench|vscode|editor|setContext|cursor|default|notebook|search|git|github|markdown|list|explorer|terminal|debug|references-view|_)\b/.test(String(id));
+        // Only a command this extension declares itself (contributes.commands) is an error when it
+        // is missing; every other id belongs to VS Code or another extension (testing.*, workbench.* ...)
+        const ownCommands = ((packageJSON && packageJSON.contributes && packageJSON.contributes.commands) || []).map((c) => c && c.command);
+        const builtin = !ownCommands.includes(String(id));
         if (typeof globalThis.__mbbNoteGap === "function") {
           globalThis.__mbbNoteGap("vscode-command", String(id), { quiet: !builtin });
         }
@@ -329,13 +333,42 @@ export function createVscodeApiShim({
       readFile: async () => new Uint8Array(0),
       writeFile: async () => {}
     },
+    // settings come from the defaults the extension declares in contributes.configuration,
+    // overridden by values set at runtime through update()
     getConfiguration(section = "") {
-      return {
-        get: (_key, fallback) => fallback,
-        has: () => false,
-        inspect: () => undefined,
-        update: async () => {}
+      const full = (key) => (section && key ? `${section}.${key}` : section || key || "");
+      const lookup = (path) => {
+        if (Object.prototype.hasOwnProperty.call(configValues, path)) return { found: true, value: configValues[path] };
+        if (Object.prototype.hasOwnProperty.call(configDefaults, path)) return { found: true, value: configDefaults[path] };
+        // a parent key ("rubyLsp" for "rubyLsp.featureFlags.x") gathers its children into an object
+        const prefix = path ? `${path}.` : "";
+        const out = {};
+        let any = false;
+        for (const src of [configDefaults, configValues]) {
+          for (const k of Object.keys(src)) {
+            if (!k.startsWith(prefix)) continue;
+            any = true;
+            const parts = k.slice(prefix.length).split(".");
+            let cur = out;
+            parts.forEach((part, i) => {
+              if (i === parts.length - 1) cur[part] = src[k];
+              else cur = cur[part] && typeof cur[part] === "object" ? cur[part] : (cur[part] = {});
+            });
+          }
+        }
+        return any ? { found: true, value: out } : { found: false, value: undefined };
       };
+      const cfg = {
+        get: (key, fallback) => { const r = lookup(full(key)); return r.found && r.value !== undefined ? r.value : fallback; },
+        has: (key) => lookup(full(key)).found,
+        inspect: (key) => { const p = full(key); return { key: p, defaultValue: configDefaults[p], globalValue: configValues[p] }; },
+        update: async (key, value) => { configValues[full(key)] = value; }
+      };
+      const top = lookup(section);
+      if (top.found && top.value && typeof top.value === "object") {
+        for (const k of Object.keys(top.value)) if (!(k in cfg)) cfg[k] = top.value[k];
+      }
+      return cfg;
     },
     createFileSystemWatcher: () => ({
       onDidCreate: () => new Disposable(() => {}),
@@ -369,9 +402,31 @@ export function createVscodeApiShim({
     registerTaskProvider: () => new Disposable(() => {})
   };
 
+  const configDefaults = {};
+  const configValues = {};
+  {
+    const contrib = packageJSON && packageJSON.contributes && packageJSON.contributes.configuration;
+    for (const block of Array.isArray(contrib) ? contrib : contrib ? [contrib] : []) {
+      const props = (block && block.properties) || {};
+      for (const key of Object.keys(props)) {
+        if (props[key] && Object.prototype.hasOwnProperty.call(props[key], "default")) configDefaults[key] = props[key].default;
+      }
+    }
+  }
+  const selfExtension = {
+    id: extensionId,
+    extensionPath,
+    get extensionUri() { return Uri.file(extensionPath || workspaceRoot); },
+    packageJSON: packageJSON || { name: String(extensionId).split(".").pop(), version: "0.0.0" },
+    extensionKind: 2,
+    isActive: true,
+    exports: undefined,
+    activate: async () => undefined
+  };
   const extensions = {
-    getExtension: () => undefined,
-    all: [],
+    // the running extension can look itself up (vscode.extensions.getExtension(ownId).packageJSON)
+    getExtension: (id) => (String(id || "").toLowerCase() === String(extensionId).toLowerCase() ? selfExtension : undefined),
+    get all() { return [selfExtension]; },
     onDidChange: () => new Disposable(() => {})
   };
 
@@ -405,15 +460,204 @@ export function createVscodeApiShim({
     setLanguageConfiguration: () => new Disposable(() => {})
   };
 
+
+  /* ---- more of the vscode API surface: extensions built with esbuild/webpack copy the module with
+     __importStar (getOwnPropertyNames), so every class a library extends (vscode-languageclient:
+     "class X extends vscode.TypeHierarchyItem") has to exist as a real own property ---- */
+  function dataClass(name, fields) {
+    const C = class {
+      constructor(...args) { fields.forEach((f, i) => { if (args[i] !== undefined) this[f] = args[i]; }); }
+    };
+    Object.defineProperty(C, "name", { value: name });
+    return C;
+  }
+  const enumOf = (names, start = 0) => {
+    const o = {};
+    names.forEach((n, i) => { o[n] = i + start; o[i + start] = n; });
+    return o;
+  };
+  const extraClasses = {
+    TypeHierarchyItem: dataClass("TypeHierarchyItem", ["kind", "name", "detail", "uri", "range", "selectionRange"]),
+    CallHierarchyIncomingCall: dataClass("CallHierarchyIncomingCall", ["from", "fromRanges"]),
+    CallHierarchyOutgoingCall: dataClass("CallHierarchyOutgoingCall", ["to", "fromRanges"]),
+    InlayHint: dataClass("InlayHint", ["position", "label", "kind"]),
+    InlayHintLabelPart: dataClass("InlayHintLabelPart", ["value"]),
+    WorkspaceSymbol: dataClass("WorkspaceSymbol", ["name", "kind", "containerName", "location"]),
+    CompletionList: dataClass("CompletionList", ["items", "isIncomplete"]),
+    SignatureHelp: dataClass("SignatureHelp", []),
+    SignatureInformation: dataClass("SignatureInformation", ["label", "documentation"]),
+    ParameterInformation: dataClass("ParameterInformation", ["label", "documentation"]),
+    DocumentHighlight: dataClass("DocumentHighlight", ["range", "kind"]),
+    SelectionRange: dataClass("SelectionRange", ["range", "parent"]),
+    LinkedEditingRanges: dataClass("LinkedEditingRanges", ["ranges", "wordPattern"]),
+    SemanticTokens: dataClass("SemanticTokens", ["data", "resultId"]),
+    SemanticTokensEdit: dataClass("SemanticTokensEdit", ["start", "deleteCount", "data"]),
+    SemanticTokensEdits: dataClass("SemanticTokensEdits", ["edits", "resultId"]),
+    Color: dataClass("Color", ["red", "green", "blue", "alpha"]),
+    ColorInformation: dataClass("ColorInformation", ["range", "color"]),
+    ColorPresentation: dataClass("ColorPresentation", ["label"]),
+    DiagnosticRelatedInformation: dataClass("DiagnosticRelatedInformation", ["location", "message"]),
+    LocationLink: dataClass("LocationLink", []),
+    InlineValueText: dataClass("InlineValueText", ["range", "text"]),
+    InlineValueVariableLookup: dataClass("InlineValueVariableLookup", ["range", "variableName", "caseSensitiveLookup"]),
+    InlineValueEvaluatableExpression: dataClass("InlineValueEvaluatableExpression", ["range", "expression"]),
+    InlineCompletionItem: dataClass("InlineCompletionItem", ["insertText", "range", "command"]),
+    InlineCompletionList: dataClass("InlineCompletionList", ["items"]),
+    SnippetString: class SnippetString {
+      constructor(value = "") { this.value = String(value); }
+      appendText(t) { this.value += String(t); return this; }
+      appendTabstop(n = 0) { this.value += "$" + n; return this; }
+      appendPlaceholder(v, n = 1) { this.value += "${" + n + ":" + (typeof v === "function" ? "" : v) + "}"; return this; }
+      appendVariable(name, def = "") { this.value += "${" + name + ":" + def + "}"; return this; }
+    },
+    CodeActionTriggerKind: enumOf(["Invoke", "Automatic"], 1),
+    DocumentHighlightKind: enumOf(["Text", "Read", "Write"]),
+    InlayHintKind: enumOf(["Type", "Parameter"], 1),
+    CompletionItemTag: enumOf(["Deprecated"], 1),
+    CompletionTriggerKind: enumOf(["Invoke", "TriggerCharacter", "TriggerForIncompleteCompletions"]),
+    SignatureHelpTriggerKind: enumOf(["Invoke", "TriggerCharacter", "ContentChange"], 1),
+    DiagnosticTag: enumOf(["Unnecessary", "Deprecated"], 1),
+    SymbolTag: enumOf(["Deprecated"], 1),
+    FoldingRangeKind: enumOf(["Comment", "Imports", "Region"], 1),
+    TextDocumentSaveReason: enumOf(["Manual", "AfterDelay", "FocusOut"], 1),
+    TextDocumentChangeReason: enumOf(["Undo", "Redo"], 1),
+    EndOfLine: enumOf(["LF", "CRLF"], 1),
+    OverviewRulerLane: { Left: 1, Center: 2, Right: 4, Full: 7 },
+    DecorationRangeBehavior: enumOf(["OpenOpen", "ClosedClosed", "OpenClosed", "ClosedOpen"]),
+    TextEditorRevealType: enumOf(["Default", "InCenter", "InCenterIfOutsideViewport", "AtTop"]),
+    TextEditorCursorStyle: enumOf(["Line", "Block", "Underline", "LineThin", "BlockOutline", "UnderlineThin"], 1),
+    TextEditorLineNumbersStyle: enumOf(["Off", "On", "Relative"]),
+    IndentAction: enumOf(["None", "Indent", "IndentOutdent", "Outdent"]),
+    UIKind: enumOf(["Desktop", "Web"], 1),
+    LogLevel: enumOf(["Off", "Trace", "Debug", "Info", "Warning", "Error"]),
+    ColorThemeKind: enumOf(["Light", "Dark", "HighContrast", "HighContrastLight"], 1),
+    QuickPickItemKind: { Separator: -1, Default: 0 },
+    NotebookCellKind: enumOf(["Markup", "Code"], 1),
+    NotebookCellStatusBarAlignment: enumOf(["Left", "Right"], 1),
+    NotebookEditorRevealType: enumOf(["Default", "InCenter", "InCenterIfOutsideViewport", "AtTop"]),
+    TestRunProfileKind: enumOf(["Run", "Debug", "Coverage"], 1),
+    TaskRevealKind: enumOf(["Always", "Silent", "Never"], 1),
+    TaskPanelKind: enumOf(["Shared", "Dedicated", "New"], 1),
+    TaskScope: { Global: 1, Workspace: 2 },
+    ShellQuoting: enumOf(["Escape", "Strong", "Weak"], 1),
+    TreeItemCheckboxState: enumOf(["Unchecked", "Checked"]),
+    CommentMode: enumOf(["Editing", "Preview"]),
+    CommentThreadCollapsibleState: enumOf(["Collapsed", "Expanded"]),
+    LanguageStatusSeverity: enumOf(["Information", "Warning", "Error"]),
+    ExtensionKind: enumOf(["UI", "Workspace"], 1),
+    EnvironmentVariableMutatorType: enumOf(["Replace", "Append", "Prepend"], 1),
+    NotebookCellData: dataClass("NotebookCellData", ["kind", "value", "languageId"]),
+    NotebookData: dataClass("NotebookData", ["cells"]),
+    NotebookRange: dataClass("NotebookRange", ["start", "end"]),
+    NotebookCellOutput: dataClass("NotebookCellOutput", ["items", "metadata"]),
+    NotebookCellOutputItem: Object.assign(dataClass("NotebookCellOutputItem", ["data", "mime"]), {
+      text: (v, mime = "text/plain") => ({ data: v, mime }),
+      json: (v, mime = "application/json") => ({ data: JSON.stringify(v), mime }),
+      error: (e) => ({ data: String((e && e.message) || e), mime: "application/vnd.code.notebook.error" })
+    }),
+    NotebookEdit: dataClass("NotebookEdit", ["range", "newCells"]),
+    Task: dataClass("Task", ["definition", "scope", "name", "source", "execution", "problemMatchers"]),
+    ShellExecution: dataClass("ShellExecution", ["commandLine", "options"]),
+    ProcessExecution: dataClass("ProcessExecution", ["process", "args", "options"]),
+    CustomExecution: dataClass("CustomExecution", ["callback"]),
+    DebugAdapterExecutable: dataClass("DebugAdapterExecutable", ["command", "args", "options"]),
+    DebugAdapterServer: dataClass("DebugAdapterServer", ["port", "host"]),
+    DebugAdapterInlineImplementation: dataClass("DebugAdapterInlineImplementation", ["implementation"]),
+    Breakpoint: dataClass("Breakpoint", ["enabled", "condition", "hitCondition", "logMessage"]),
+    SourceBreakpoint: dataClass("SourceBreakpoint", ["location", "enabled", "condition", "hitCondition", "logMessage"]),
+    FunctionBreakpoint: dataClass("FunctionBreakpoint", ["functionName", "enabled", "condition", "hitCondition", "logMessage"]),
+    TestMessage: dataClass("TestMessage", ["message"]),
+    TestTag: dataClass("TestTag", ["id"]),
+    TestRunRequest: dataClass("TestRunRequest", ["include", "exclude", "profile"]),
+    DataTransfer: class DataTransfer {
+      constructor() { this._m = new Map(); }
+      get(m) { return this._m.get(m); }
+      set(m, v) { this._m.set(m, v); }
+      forEach(f) { this._m.forEach(f); }
+    },
+    DataTransferItem: dataClass("DataTransferItem", ["value"]),
+    TabInputText: dataClass("TabInputText", ["uri"]),
+    TabInputTextDiff: dataClass("TabInputTextDiff", ["original", "modified"]),
+    TabInputCustom: dataClass("TabInputCustom", ["uri", "viewType"]),
+    TabInputWebview: dataClass("TabInputWebview", ["viewType"]),
+    TabInputNotebook: dataClass("TabInputNotebook", ["uri", "notebookType"]),
+    TerminalLink: dataClass("TerminalLink", ["startIndex", "length", "tooltip"]),
+    TerminalProfile: dataClass("TerminalProfile", ["options"]),
+    LanguageStatusItem: dataClass("LanguageStatusItem", []),
+    CancellationError: class CancellationError extends Error {
+      constructor() { super("Canceled"); this.name = "Canceled"; }
+    },
+    EvaluatableExpression: dataClass("EvaluatableExpression", ["range", "expression"]),
+    DocumentDropEdit: dataClass("DocumentDropEdit", ["insertText"]),
+    ViewBadge: dataClass("ViewBadge", [])
+  };
+  // vscode.l10n: the shim has no translation bundle, so t() formats the English message
+  const l10n = {
+    bundle: undefined,
+    uri: undefined,
+    t(message, ...args) {
+      const msg = message && typeof message === "object" ? String(message.message || "") : String(message ?? "");
+      const params = args.length === 1 && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : args;
+      return msg.replace(/\{(\w+)\}/g, (m, k) => (params[k] !== undefined ? String(params[k]) : m));
+    }
+  };
+  const noopEvent = () => new Disposable(() => {});
+  const emptyCollection = () => ({ add() {}, delete() {}, replace() {}, get() { return undefined; }, forEach() {}, size: 0 });
+  const notebooks = {
+    createNotebookController: (id, type, label) => ({
+      id, notebookType: type, label, dispose() {},
+      createNotebookCellExecution: () => ({ start() {}, end() {}, replaceOutput: async () => {}, appendOutput: async () => {} }),
+      onDidChangeSelectedNotebooks: noopEvent
+    }),
+    registerNotebookCellStatusBarItemProvider: noopEvent,
+    createRendererMessaging: () => ({ onDidReceiveMessage: noopEvent, postMessage: async () => true })
+  };
+  const tests = {
+    createTestController: (id, label) => ({
+      id, label, items: emptyCollection(), dispose() {},
+      createRunProfile: () => ({ dispose() {} }),
+      createTestItem: (tid, tlabel, uri) => ({ id: tid, label: tlabel, uri, children: emptyCollection() }),
+      createTestRun: () => ({ started() {}, passed() {}, failed() {}, skipped() {}, errored() {}, appendOutput() {}, end() {} })
+    })
+  };
+  const scm = {
+    createSourceControl: (id, label) => ({
+      id, label, inputBox: { value: "" }, dispose() {},
+      createResourceGroup: (gid, glabel) => ({ id: gid, label: glabel, resourceStates: [], dispose() {} })
+    })
+  };
+  const comments = { createCommentController: (id, label) => ({ id, label, createCommentThread: () => ({ dispose() {} }), dispose() {} }) };
+  const authentication = { getSession: async () => undefined, onDidChangeSessions: noopEvent, registerAuthenticationProvider: noopEvent };
+
   const env = {
     appName: "MochiBerry BundleIDE",
     appHost: "desktop",
     language: "en",
-    machineId: "mbbide-host"
+    machineId: "mbbide-host",
+    sessionId: "mbbide-session",
+    uiKind: 1,
+    uriScheme: "vscode",
+    shell: "",
+    remoteName: undefined,
+    isTelemetryEnabled: false,
+    createTelemetryLogger: () => ({ logUsage() {}, logError() {}, dispose() {}, isUsageEnabled: false, isErrorsEnabled: false, onDidChangeEnableStates: () => new Disposable(() => {}) }),
+    onDidChangeTelemetryEnabled: () => new Disposable(() => {}),
+    clipboard: { readText: async () => "", writeText: async () => {} },
+    openExternal: async () => true,
+    asExternalUri: async (u) => u,
+    logLevel: 3,
+    onDidChangeLogLevel: () => new Disposable(() => {})
   };
 
   const context = {
     subscriptions: [],
+    extension: selfExtension,
+    storageUri: Uri.file(`${workspaceRoot}/ide/.ide/storage/${extensionId}`),
+    storagePath: `${workspaceRoot}/ide/.ide/storage/${extensionId}`,
+    globalStoragePath: `${workspaceRoot}/ide/.ide/storage`,
+    logPath: `${workspaceRoot}/ide/.ide/logs`,
+    environmentVariableCollection: { persistent: true, description: "", replace() {}, append() {}, prepend() {}, get() { return undefined; }, forEach() {}, delete() {}, clear() {}, getScoped() { return this; } },
+    languageModelAccessInformation: { onDidChange: () => new Disposable(() => {}), canSendRequest: () => false },
     extensionMode: ExtensionMode.Production,
     extensionPath,
     extensionUri: Uri.file(extensionPath || workspaceRoot),
@@ -473,7 +717,18 @@ export function createVscodeApiShim({
     debug,
     tasks,
     extensions,
-    env
+    env,
+    ...extraClasses,
+    l10n,
+    notebooks,
+    tests,
+    scm,
+    comments,
+    authentication,
+    // chat / language-model namespaces: present so feature checks pass; their functions are logged stand-ins
+    chat: {},
+    lm: { onDidChangeChatModels: () => new Disposable(() => {}), selectChatModels: async () => [], tools: [] },
+    interactive: {}
   };
 
   return {

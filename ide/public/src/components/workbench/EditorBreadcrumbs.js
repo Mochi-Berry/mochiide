@@ -1,5 +1,5 @@
 window.__MBB.define("components/workbench/EditorBreadcrumbs", (require, _exports, module) => {
-  const { FILE_ICON_MAP, vsFileIcon } = require("constants/ideDefaults");
+  const { FILE_ICON_MAP, vsFileIcon, execModeShort } = require("constants/ideDefaults");
   const { computed, defineComponent, onBeforeUnmount, reactive, ref } = window.Vue;
 
   const clean = (p) => String(p || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
@@ -142,7 +142,8 @@ window.__MBB.define("components/workbench/EditorBreadcrumbs", (require, _exports
       const vsIcon = (path) => vsFileIcon(path);
       const isLast = (i) => i === props.segments.length - 1 && i > 0;
 
-      return { rootRef, openIdx, pickerPos, pickerRows, pickerFilter, expanded, openPicker, closePicker, onRow, isCurrent, emojiFor, vsIcon, isLast, pathForSegment };
+      const execModeLabel = window.Vue.computed(() => execModeShort(props.execMode));
+      return { execModeLabel, rootRef, openIdx, pickerPos, pickerRows, pickerFilter, expanded, openPicker, closePicker, onRow, isCurrent, emojiFor, vsIcon, isLast, pathForSegment };
     },
     template: `
       <div ref="rootRef" class="vscode-breadcrumbs" @keydown.esc="closePicker">
@@ -237,7 +238,7 @@ window.__MBB.define("components/workbench/EditorBreadcrumbs", (require, _exports
             class="setup-chip-inline"
             @click="$emit('open-setup')"
           >
-            🎀 Mode: {{ execMode }} · Target: {{ targetOs }}
+            🎀 Mode: {{ execModeLabel }} · Target: {{ targetOs }}
           </button>
         </div>
       </div>

@@ -1724,12 +1724,13 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
 
     const prepared = rewriteLeadingBinding(trimmed);
 
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     try {
       let fn;
       try {
-        fn = new Function("__scope__", `with (__scope__) { return (${prepared}); }`);
+        fn = new AsyncFunction("__scope__", `with (__scope__) { return (${prepared}); }`);
       } catch {
-        fn = new Function("__scope__", `with (__scope__) { ${prepared} }`);
+        fn = new AsyncFunction("__scope__", `with (__scope__) { ${prepared} }`);
       }
 
       let result = fn(scope);

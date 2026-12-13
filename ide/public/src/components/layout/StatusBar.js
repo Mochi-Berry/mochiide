@@ -1,5 +1,6 @@
 window.__MBB.define("components/layout/StatusBar", (require, _exports, module) => {
   const { apiClient } = require("services/apiClient");
+  const { execModeShort } = require("constants/ideDefaults");
   const { notifications } = require("services/notifications");
   const GIT_POLL_MS = 15000;
   const { computed, defineComponent, nextTick, ref, watch, onMounted, onBeforeUnmount } = window.Vue;
@@ -260,7 +261,7 @@ window.__MBB.define("components/layout/StatusBar", (require, _exports, module) =
       }
       const moreRows = computed(() => {
         const rows = [
-          { id: "setup", emoji: "🎀", codicon: "settings", label: "Mochi Setup", value: `${props.setupState.execMode} (${props.setupState.targetOs})`, run: () => emit("open-modal", "mochiSetup") },
+          { id: "setup", emoji: "🎀", codicon: "settings", label: "Mochi Setup", value: `${execModeShort(props.setupState.execMode)} (${props.setupState.targetOs})`, run: () => emit("open-modal", "mochiSetup") },
           { id: "engine", emoji: props.engineStatus.available ? "⚡" : "○", codicon: props.engineStatus.available ? "zap" : "circle-slash", label: "mbjs.exe", value: props.engineStatus.available ? "ready" : "offline", run: () => emit("open-modal", "runOutput") },
           { id: "terminal", emoji: "💻", codicon: "terminal", label: "Terminal", value: `${props.terminalCount} · ${props.terminalOpen ? "shown" : "hidden"}`, run: () => emit("toggle-terminal") }
         ];
@@ -310,6 +311,7 @@ window.__MBB.define("components/layout/StatusBar", (require, _exports, module) =
       });
 
       return {
+        execModeShort,
         version, buildId, flushing, steps, staleBuild, deleteCache, androidHost, isFullscreen, toggleFullscreen, git, refreshGit,
         notes, bellIcon, bellTitle,
         barRef, trackRef, mode, canLeft, canRight, updateArrows, scrollTrack, moreOpen, moreStyle, toggleMore, moreRows, pickRow
@@ -342,7 +344,7 @@ window.__MBB.define("components/layout/StatusBar", (require, _exports, module) =
             <i class="ico-code codicon codicon-warning" aria-hidden="true"></i><span class="status-problems-warn">0</span>
           </button>
           <button type="button" class="status-pill status-setup-pill sb-c" @click="$emit('open-modal', 'mochiSetup')">
-            🎀 Mochi Setup: {{ setupState.execMode }} ({{ setupState.targetOs }})
+            🎀 Mochi Setup: {{ execModeShort(setupState.execMode) }} ({{ setupState.targetOs }})
           </button>
           <button
             type="button"

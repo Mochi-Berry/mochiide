@@ -137,26 +137,37 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
         tabsCanLeft.value = t.scrollLeft > 2;
         tabsCanRight.value = t.scrollLeft + t.clientWidth < t.scrollWidth - 2;
       }
+      // the tab the strip was last scrolled to: the strip only jumps to the active tab when the
+      // active tab changed, never while the user is swiping it (that pulled it back on phones)
+      let tabsRevealedFor = "";
       async function relayoutTabs() {
         if (tabsBusy) return;
         tabsBusy = true;
         try {
-          tabsMode.value = "fit";
-          await nextTick();
+          const t0 = tabsRef.value;
+          const keepLeft = t0 ? t0.scrollLeft : 0;
+          const wasMode = tabsMode.value;
+          // "menu" hides the other tabs, so their width can only be measured in "fit"; in
+          // "scroll" the strip's scrollWidth already is the full width: no flip, no jump
+          if (wasMode === "menu") { tabsMode.value = "fit"; await nextTick(); }
           const t = tabsRef.value;
           const wrap = tabsWrapRef.value;
           if (!t || !wrap) return;
-          if (t.scrollWidth <= t.clientWidth + 1) tabsMode.value = "fit";
-          else tabsMode.value = wrap.clientWidth >= NARROW_TABS_PX ? "scroll" : "menu";
-          if (tabsMode.value === "fit") viewsMenuOpen.value = false;
-          await nextTick();
-          updateTabArrows();
+          const navs = wasMode === "scroll" ? Array.from(wrap.querySelectorAll(".panel-tabs-nav")).reduce((n, b) => n + b.offsetWidth + 2, 0) : 0;
+          let next;
+          if (t.scrollWidth <= t.clientWidth + navs + 1) next = "fit";
+          else next = wrap.clientWidth >= NARROW_TABS_PX ? "scroll" : "menu";
+          if (next !== tabsMode.value) { tabsMode.value = next; await nextTick(); }
+          if (next === "fit") viewsMenuOpen.value = false;
           const tr = tabsRef.value;
-          const el = tr && tr.querySelector(".panel-tab.active");
-          if (tabsMode.value === "scroll" && el) {
+          if (!tr) return;
+          if (next === "scroll" && wasMode === "scroll") tr.scrollLeft = keepLeft;
+          const el = tr.querySelector(".panel-tab.active");
+          if (next === "scroll" && el && tabsRevealedFor !== panelTab.value) {
             if (el.offsetLeft < tr.scrollLeft || el.offsetLeft + el.offsetWidth > tr.scrollLeft + tr.clientWidth) tr.scrollLeft = Math.max(0, el.offsetLeft - 24);
-            updateTabArrows();
           }
+          tabsRevealedFor = panelTab.value;
+          updateTabArrows();
         } finally {
           tabsBusy = false;
         }
@@ -1297,7 +1308,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
         ></div>
 
         <div class="terminal-panel-inner">
-          <div ref="headerRef" class="terminal-header" @pointerleave="scheduleRelayout(120)">
+          <div ref="headerRef" class="terminal-header" @pointerleave="$event.pointerType === 'mouse' && scheduleRelayout(120)">
             <div class="terminal-tabs-area">
               <div ref="tabsWrapRef" class="panel-tabs-wrap" :class="'pt-mode-' + tabsMode">
               <button v-if="tabsMode === 'scroll'" type="button" class="panel-tabs-nav" :disabled="!tabsCanLeft" title="Scroll Left" aria-label="Scroll Left" @click="scrollTabs(-1)"><span class="ico-emoji" aria-hidden="true">‹</span><i class="ico-code codicon codicon-chevron-left" aria-hidden="true"></i></button>

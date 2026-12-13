@@ -1,5 +1,6 @@
 window.__MBB.define("components/workbench/ExtensionsSidebar", (_require, _exports, module) => {
   const { computed, defineComponent, onMounted, ref } = window.Vue;
+  const builtin = _require("services/builtinExtensions");
 
   module.exports = defineComponent({
     name: "ExtensionsSidebar",
@@ -33,6 +34,7 @@ window.__MBB.define("components/workbench/ExtensionsSidebar", (_require, _export
       "select-extension"
     ],
     setup(props, { emit }) {
+      const builtinOpen = ref(localStorage.getItem("mbbide_ext_builtin_open") !== "0");
       const searchQuery = ref("");
       const filterMode = ref("installed"); // installed | openvsx
       const showInstaller = ref(true);
@@ -45,6 +47,13 @@ window.__MBB.define("components/workbench/ExtensionsSidebar", (_require, _export
         emit("load-extensions");
       });
 
+      const visibleBuiltin = computed(() => {
+        const q = searchQuery.value.trim().toLowerCase();
+        return builtin.list.filter((e) => !q ||
+          String(e.name || "").toLowerCase().includes(q) ||
+          String(e.description || "").toLowerCase().includes(q) ||
+          String(e.id || "").toLowerCase().includes(q));
+      });
       const visibleExtensions = computed(() => {
         if (filterMode.value === "openvsx") {
           return props.marketplaceResults || [];
@@ -126,7 +135,10 @@ window.__MBB.define("components/workbench/ExtensionsSidebar", (_require, _export
         onExtFilePicked,
         toggleVersionPicker,
         filteredVersionsFor,
-        pickVersion
+        pickVersion,
+        visibleBuiltin,
+        builtinOpen,
+        openBuiltin: (e) => { if (builtin.isInstalled(e.key)) window.dispatchEvent(new CustomEvent("mbbide:preview", { detail: { type: "open-browser", value: "" } })); }
       };
     },
     template: `
@@ -145,21 +157,25 @@ window.__MBB.define("components/workbench/ExtensionsSidebar", (_require, _export
             <button
               type="button"
               class="mini-icon-btn ext-install-btn"
-              title="Install .vsix or .zip Extension from File"
+              title="Install from VSIX... (.vsix / .zip)"
+              aria-label="Install from VSIX"
               @click="triggerExtFilePicker"
-            >+VSIX</button>
+            ><span class="ico-emoji" aria-hidden="true">📦</span><i class="ico-code codicon codicon-desktop-download" aria-hidden="true"></i><span class="ico-label">VSIX</span></button>
             <button
               type="button"
               class="mini-icon-btn"
-              title="Toggle Path Installer"
+              title="Install from Path..."
+              aria-label="Install from Path"
+              :class="{ active: showInstaller }"
               @click="showInstaller = !showInstaller"
-            >{{ showInstaller ? '▴' : '▾' }}</button>
+            ><span class="ico-emoji" aria-hidden="true">{{ showInstaller ? '▴' : '▾' }}</span><i class="ico-code codicon codicon-folder-opened" aria-hidden="true"></i></button>
             <button
               type="button"
               class="mini-icon-btn"
-              title="Refresh Installed Extensions"
+              title="Refresh"
+              aria-label="Refresh"
               @click="$emit('load-extensions')"
-            >↻</button>
+            ><span class="ico-emoji" aria-hidden="true">↻</span><i class="ico-code codicon codicon-refresh" aria-hidden="true"></i></button>
           </div>
         </div>
 
@@ -220,6 +236,47 @@ window.__MBB.define("components/workbench/ExtensionsSidebar", (_require, _export
         <div v-if="extMessage" class="search-status-banner">{{ extMessage }}</div>
 
         <div class="sidebar-scroll">
+          <div v-if="filterMode === 'installed'" class="ext-builtin-group">
+            <div class="ext-builtin-head" role="button" tabindex="0" @click="builtinOpen = !builtinOpen">
+              <span class="ico-emoji" aria-hidden="true">{{ builtinOpen ? '▾' : '▸' }}</span><i class="ico-code codicon" :class="builtinOpen ? 'codicon-chevron-down' : 'codicon-chevron-right'" aria-hidden="true"></i>
+              <span>BUILT-IN</span>
+              <span class="ext-builtin-count">{{ visibleBuiltin.length }}</span>
+            </div>
+            <template v-if="builtinOpen">
+              <div
+                v-for="e in visibleBuiltin"
+                :key="e.id"
+                class="ext-card ext-builtin-item"
+                :class="{ selected: selectedExtId === e.id, disabled: e.installed && !e.enabled }"
+                @click="$emit('select-extension', e.id); $emit('open-extension-preview', e)"
+              >
+                <div class="ext-card-top">
+                  <span class="ext-icon-badge">
+                    <img v-if="e.iconUrl" :src="e.iconUrl" :alt="e.name" class="ext-icon-img" />
+                    <template v-else>{{ e.icon || '🧩' }}</template>
+                  </span>
+                  <div class="ext-meta">
+                    <div class="ext-title-row">
+                      <strong>{{ e.name }}</strong>
+                      <span class="ext-ver">v{{ e.version }}</span>
+                      <span v-if="e.hostState" class="ext-state-badge on">Active</span>
+                      <span v-else-if="e.installed && !e.enabled" class="ext-state-badge off">Disabled</span>
+                    </div>
+                    <div class="ext-pub">{{ e.publisher }} · built-in</div>
+                  </div>
+                </div>
+                <p class="ext-desc">{{ e.description }}</p>
+                <div class="ext-actions" @click.stop>
+                  <template v-if="e.installed">
+                    <button v-if="e.enabled && e.key === 'mochibrowser'" type="button" class="mini-icon-btn ext-install-btn" @click="openBuiltin(e)">Open</button>
+                    <button type="button" class="mini-icon-btn" :disabled="extBusy" @click="$emit('toggle-enable', e.id)">{{ e.enabled ? 'Disable' : 'Enable' }}</button>
+                    <button type="button" class="mini-icon-btn" style="color:#9e2249" :disabled="extBusy" @click="$emit('toggle-install', e.id)">Uninstall</button>
+                  </template>
+                  <button v-else type="button" class="mini-icon-btn ext-install-btn" :disabled="extBusy" @click="$emit('toggle-install', e.id)">Install</button>
+                </div>
+              </div>
+            </template>
+          </div>
           <div v-if="!visibleExtensions.length && filterMode === 'installed'" class="launcher-card">
             <div class="launcher-title">🧩 No Extensions Installed</div>
             <p class="launcher-desc">
@@ -255,6 +312,8 @@ window.__MBB.define("components/workbench/ExtensionsSidebar", (_require, _export
                 <div class="ext-title-row">
                   <strong>{{ ext.name }}</strong>
                   <span class="ext-ver">v{{ ext.version }}</span>
+                  <span v-if="ext.installed && ext.hostState" class="ext-state-badge on">{{ ext.hostState.stillActivating ? 'Activating' : 'Active' }}</span>
+                  <span v-else-if="ext.installed && !ext.enabled" class="ext-state-badge off">Disabled</span>
                 </div>
                 <div class="ext-pub">
                   {{ ext.publisher }}

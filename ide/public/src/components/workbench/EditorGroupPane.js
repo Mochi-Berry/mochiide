@@ -27,7 +27,7 @@ window.__MBB.define("components/workbench/EditorGroupPane", (require, _exports, 
    * NotebookSpread; this pane renders any other group with its own tabs. */
   module.exports = defineComponent({
     name: "EditorGroupPane",
-    components: { EditorTabs, EditorBreadcrumbs, CodeEditor, GitDiffView, MediaViewer },
+    components: { EditorTabs, EditorBreadcrumbs, CodeEditor, GitDiffView, MediaViewer, PreviewView: require("components/workbench/PreviewView") },
     props: {
       group: { type: Object, required: true },
       files: { type: Object, default: () => ({}) },
@@ -134,7 +134,7 @@ window.__MBB.define("components/workbench/EditorGroupPane", (require, _exports, 
         </div>
 
         <EditorBreadcrumbs
-          v-if="bcSegments.length && !activeFile.isGitDiff && !activeFile.isExtensionTab"
+          v-if="bcSegments.length && !activeFile.isGitDiff && !activeFile.isExtensionTab && !activeFile.isPreviewTab"
           :segments="bcSegments"
           :files="files"
           :active-file-key="group.activeKey"
@@ -160,6 +160,7 @@ window.__MBB.define("components/workbench/EditorGroupPane", (require, _exports, 
             @zoom-out="zoomOut"
             @zoom-fit="fitMode = true"
           />
+          <PreviewView v-else-if="activeFile && activeFile.isPreviewTab" :key="group.activeKey" :file="activeFile" :files="files" />
           <div v-else-if="activeFile && activeFile.isExtensionTab" class="editor-group-placeholder">
             Extension details open in the main editor group.
           </div>

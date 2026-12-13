@@ -31,7 +31,11 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
       const stagedOpen = ref(true);
       const changesOpen = ref(true);
       const remotesOpen = ref(false);
-      const logOpen = ref(false);
+      const logOpen = ref(localStorage.getItem("mbbide_scm_graph_open") !== "0");
+      const incoming = ref([]);
+      const moreMenuOpen = ref(false);
+      const commitMenuOpen = ref(false);
+      const stashes = ref([]);
       const remoteName = ref("origin");
       const remoteUrl = ref("");
       const quickPullUrl = ref("");
@@ -95,13 +99,104 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
         }
       }
 
-      async function loadLog(limit = 15) {
+      // Source Control Graph: local history + incoming (upstream only) / outgoing (not pushed)
+      async function loadLog(limit = 30) {
         try {
-          const data = await apiClient.getScmLog(limit);
+          const data = await apiClient.getScmGraph(limit);
           commits.value = Array.isArray(data.commits) ? data.commits : [];
+          incoming.value = Array.isArray(data.incoming) ? data.incoming : [];
         } catch {
-          commits.value = [];
+          try {
+            const data = await apiClient.getScmLog(limit);
+            commits.value = Array.isArray(data.commits) ? data.commits : [];
+          } catch { commits.value = []; }
+          incoming.value = [];
         }
+      }
+      const refLabel = (r) => String(r || "").replace(/^HEAD -> /, "").replace(/^tag: /, "🏷 ");
+      const refClass = (r) => /^HEAD -> /.test(r) ? "ref-head" : /^tag: /.test(r) ? "ref-tag" : /\//.test(r) ? "ref-remote" : "ref-local";
+
+      /* VS Code's primary button: Commit when there is something to commit, else Publish Branch
+         (no upstream yet) or Sync Changes n↓ m↑ */
+      const primaryAction = computed(() => {
+        const any = stagedChanges.value.length + totalChanges.value;
+        if (any > 0) return "commit";
+        if (!upstream.value && remotes.value.length) return "publish";
+        if (upstream.value && (ahead.value || behind.value)) return "sync";
+        return "commit";
+      });
+      async function runPrimary() {
+        commitMenuOpen.value = false;
+        if (primaryAction.value === "publish") return syncRepo("push");
+        if (primaryAction.value === "sync") return syncChanges();
+        return commitChanges(stagedChanges.value.length === 0);
+      }
+      async function syncChanges() {
+        await syncRepo("pull");
+        if (!/fail|error/i.test(feedback.value)) await syncRepo("push");
+      }
+      async function commitThen(mode) {
+        commitMenuOpen.value = false;
+        moreMenuOpen.value = false;
+        const all = stagedChanges.value.length === 0;
+        if (mode === "amend") return commitChanges(all, { amend: true });
+        if (mode === "staged") return commitChanges(false);
+        if (mode === "all") return commitChanges(true);
+        const ok = await commitChanges(all);
+        if (!ok) return;
+        if (mode === "push") await syncRepo("push");
+        if (mode === "sync") await syncChanges();
+      }
+      function toggleGraph() {
+        logOpen.value = !logOpen.value;
+        try { localStorage.setItem("mbbide_scm_graph_open", logOpen.value ? "1" : "0"); } catch (_e) { /* private mode */ }
+        if (logOpen.value) loadLog();
+      }
+      function menuDo(fn) {
+        moreMenuOpen.value = false;
+        commitMenuOpen.value = false;
+        return fn();
+      }
+      async function loadStashes() {
+        try {
+          const res = await apiClient.stashScm("list");
+          stashes.value = (res && res.stashes) || [];
+        } catch { stashes.value = []; }
+      }
+      async function stashAction(action, index = 0) {
+        moreMenuOpen.value = false;
+        loading.value = true;
+        feedback.value = "";
+        try {
+          const message = action === "push" ? commitMessage.value.trim() : "";
+          const res = await apiClient.stashScm(action, { index, message });
+          feedback.value = res && res.ok === false ? (res.error || "git stash failed") : ((res && res.output) || "Stash " + action + " done.");
+          if (action !== "push") window.dispatchEvent(new CustomEvent("mbbide:workspace-reload", { detail: { freshOpen: false } }));
+          await refreshStatus();
+          await loadStashes();
+        } catch (err) {
+          feedback.value = String(err && err.message ? err.message : "git stash failed");
+        } finally {
+          loading.value = false;
+        }
+      }
+      // the ··· menu is fixed to the viewport: the side bar would clip it
+      const moreMenuStyle = ref({});
+      function toggleMoreMenu(e) {
+        commitMenuOpen.value = false;
+        moreMenuOpen.value = !moreMenuOpen.value;
+        if (!moreMenuOpen.value) return;
+        loadStashes();
+        const r = e.currentTarget.getBoundingClientRect();
+        const width = Math.min(260, window.innerWidth - 16);
+        const left = Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8));
+        moreMenuStyle.value = { position: "fixed", left: left + "px", top: r.bottom + 4 + "px", right: "auto", width: width + "px", maxHeight: Math.max(160, window.innerHeight - r.bottom - 12) + "px" };
+      }
+      function onDocDown(e) {
+        const t = e.target;
+        if (t && t.closest && t.closest(".scm-pop-wrap")) return;
+        moreMenuOpen.value = false;
+        commitMenuOpen.value = false;
       }
 
       async function loadDiff(path, staged) {
@@ -143,22 +238,25 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
         }
       }
 
-      async function commitChanges(all = false) {
+      async function commitChanges(all = false, { amend = false } = {}) {
         if (!commitMessage.value.trim()) {
           feedback.value = "Enter a commit message first.";
-          return;
+          return false;
         }
         loading.value = true;
         feedback.value = "";
         try {
-          const res = await apiClient.commitScmChanges(commitMessage.value.trim(), all);
+          const res = await apiClient.commitScmChanges(commitMessage.value.trim(), all, amend);
+          if (res && res.ok === false) { feedback.value = res.error || res.output || "Commit failed."; return false; }
           commitMessage.value = "";
           feedback.value = res.output || "Changes committed!";
           closeDiff();
           await refreshStatus();
           await loadLog();
+          return true;
         } catch (err) {
           feedback.value = String(err && err.message ? err.message : "Commit failed.");
+          return false;
         } finally {
           loading.value = false;
         }
@@ -320,20 +418,37 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
         if (logOpen.value) await loadLog();
       }
 
+      const refreshAll = async () => { await refreshStatus(); if (logOpen.value) await loadLog(); };
       onMounted(() => {
-        refreshStatus();
-        if (typeof window !== "undefined") {
-          window.addEventListener("mbbide:scm-refresh", refreshStatus);
-        }
+        refreshAll();
+        loadStashes();
+        window.addEventListener("mbbide:scm-refresh", refreshAll);
+        document.addEventListener("pointerdown", onDocDown, true);
       });
 
       onBeforeUnmount(() => {
-        if (typeof window !== "undefined") {
-          window.removeEventListener("mbbide:scm-refresh", refreshStatus);
-        }
+        window.removeEventListener("mbbide:scm-refresh", refreshAll);
+        document.removeEventListener("pointerdown", onDocDown, true);
       });
 
       return {
+        moreMenuStyle,
+        toggleMoreMenu,
+        incoming,
+        moreMenuOpen,
+        commitMenuOpen,
+        stashes,
+        refLabel,
+        refClass,
+        primaryAction,
+        runPrimary,
+        syncChanges,
+        commitThen,
+        toggleGraph,
+        menuDo,
+        stashAction,
+        loadStashes,
+        refreshAll,
         loading,
         initialized,
         branch,
@@ -397,8 +512,34 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
           <span class="explorer-title">SOURCE CONTROL</span>
           <div class="explorer-mini-actions">
             <button v-if="initialized" type="button" class="mini-icon-btn vs-action" title="Commit" aria-label="Commit" :disabled="loading || !canCommit" @click="commitChanges(stagedChanges.length === 0)"><span class="ico-emoji" aria-hidden="true">✓</span><i class="ico-code codicon codicon-check" aria-hidden="true"></i></button>
-            <button type="button" class="mini-icon-btn vs-action" title="Refresh" aria-label="Refresh" @click="refreshStatus"><span class="ico-emoji" aria-hidden="true">↻</span><i class="ico-code codicon codicon-refresh" aria-hidden="true"></i></button>
-            <button type="button" class="mini-icon-btn vs-action" title="Clone Repository" aria-label="Clone Repository" @click="$emit('open-modal', 'gitClone')"><span class="ico-emoji" aria-hidden="true">⇄</span><i class="ico-code codicon codicon-repo-clone" aria-hidden="true"></i></button>
+            <button type="button" class="mini-icon-btn vs-action" title="Refresh" aria-label="Refresh" @click="refreshAll"><span class="ico-emoji" aria-hidden="true">↻</span><i class="ico-code codicon codicon-refresh" aria-hidden="true"></i></button>
+            <div class="scm-pop-wrap">
+              <button type="button" class="mini-icon-btn vs-action" :class="{ active: moreMenuOpen }" title="More Actions..." aria-label="More Actions..." aria-haspopup="menu" @click="toggleMoreMenu($event)"><span class="ico-emoji" aria-hidden="true">⋯</span><i class="ico-code codicon codicon-ellipsis" aria-hidden="true"></i></button>
+              <div v-if="moreMenuOpen" class="scm-menu pastel-popup-menu" :style="moreMenuStyle" role="menu">
+                <template v-if="initialized">
+                  <button type="button" class="scm-menu-item" role="menuitem" @click="menuDo(() => syncRepo('pull'))"><span class="ico-emoji" aria-hidden="true">↓</span><i class="ico-code codicon codicon-arrow-down" aria-hidden="true"></i><span>Pull</span></button>
+                  <button type="button" class="scm-menu-item" role="menuitem" @click="menuDo(() => syncRepo('push'))"><span class="ico-emoji" aria-hidden="true">↑</span><i class="ico-code codicon codicon-arrow-up" aria-hidden="true"></i><span>Push</span></button>
+                  <button type="button" class="scm-menu-item" role="menuitem" @click="menuDo(syncChanges)"><span class="ico-emoji" aria-hidden="true">⟳</span><i class="ico-code codicon codicon-sync" aria-hidden="true"></i><span>Sync</span></button>
+                  <button type="button" class="scm-menu-item" role="menuitem" @click="menuDo(() => syncRepo('fetch'))"><span class="ico-emoji" aria-hidden="true">⇓</span><i class="ico-code codicon codicon-repo-fetch" aria-hidden="true"></i><span>Fetch</span></button>
+                  <div class="scm-menu-sep"></div>
+                  <button type="button" class="scm-menu-item" role="menuitem" @click="menuDo(() => { branchMenuOpen = true; })"><span class="ico-emoji" aria-hidden="true">🌿</span><i class="ico-code codicon codicon-git-branch" aria-hidden="true"></i><span>Checkout to...</span></button>
+                  <button type="button" class="scm-menu-item" role="menuitem" @click="menuDo(() => { branchMenuOpen = true; })"><span class="ico-emoji" aria-hidden="true">＋</span><i class="ico-code codicon codicon-git-branch-create" aria-hidden="true"></i><span>Create Branch...</span></button>
+                  <div class="scm-menu-sep"></div>
+                  <div class="scm-menu-label">Commit</div>
+                  <button type="button" class="scm-menu-item" role="menuitem" :disabled="!stagedChanges.length || !commitMessage.trim()" @click="commitThen('staged')"><span class="ico-emoji" aria-hidden="true">✓</span><i class="ico-code codicon codicon-check" aria-hidden="true"></i><span>Commit Staged</span></button>
+                  <button type="button" class="scm-menu-item" role="menuitem" :disabled="!commitMessage.trim()" @click="commitThen('all')"><span class="ico-emoji" aria-hidden="true">✓</span><i class="ico-code codicon codicon-check-all" aria-hidden="true"></i><span>Commit All</span></button>
+                  <button type="button" class="scm-menu-item" role="menuitem" :disabled="!commitMessage.trim() || !commits.length" @click="commitThen('amend')"><span class="ico-emoji" aria-hidden="true">✎</span><i class="ico-code codicon codicon-edit" aria-hidden="true"></i><span>Commit (Amend)</span></button>
+                  <div class="scm-menu-sep"></div>
+                  <div class="scm-menu-label">Stash</div>
+                  <button type="button" class="scm-menu-item" role="menuitem" :disabled="!(stagedChanges.length + totalChanges)" @click="stashAction('push')"><span class="ico-emoji" aria-hidden="true">📥</span><i class="ico-code codicon codicon-archive" aria-hidden="true"></i><span>Stash (Include Untracked)</span></button>
+                  <button type="button" class="scm-menu-item" role="menuitem" :disabled="!stashes.length" @click="stashAction('pop', 0)"><span class="ico-emoji" aria-hidden="true">📤</span><i class="ico-code codicon codicon-inbox" aria-hidden="true"></i><span>Pop Latest Stash</span></button>
+                  <button v-for="(st, si) in stashes.slice(0, 5)" :key="st.name" type="button" class="scm-menu-item scm-menu-sub" role="menuitem" :title="st.subject + ' · ' + st.date" @click="stashAction('apply', si)"><span class="ico-emoji" aria-hidden="true">•</span><i class="ico-code codicon codicon-git-stash-apply" aria-hidden="true"></i><span>Apply {{ st.name }} — {{ st.subject }}</span></button>
+                  <div class="scm-menu-sep"></div>
+                  <button type="button" class="scm-menu-item" role="menuitem" @click="menuDo(() => { remotesOpen = !remotesOpen; })"><span class="ico-emoji" aria-hidden="true">☁️</span><i class="ico-code codicon codicon-remote" aria-hidden="true"></i><span>Remote</span><span class="scm-menu-hint">{{ remotes.length }}</span></button>
+                </template>
+                <button type="button" class="scm-menu-item" role="menuitem" @click="menuDo(() => $emit('open-modal', 'gitClone'))"><span class="ico-emoji" aria-hidden="true">⇄</span><i class="ico-code codicon codicon-repo-clone" aria-hidden="true"></i><span>Clone</span></button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -429,24 +570,8 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
 
           <template v-else>
             <div class="scm-repo">
-              <div class="scm-branch-row">
-                <button type="button" class="scm-branch-pill" :title="'Checkout Branch… (current: ' + branch + ')'" @click="branchMenuOpen = !branchMenuOpen">
-                  <span class="ico-emoji" aria-hidden="true">🌿</span><i class="ico-code codicon codicon-git-branch" aria-hidden="true"></i>
-                  <span class="scm-branch-name">{{ branch }}</span>
-                  <span class="scm-branch-caret" aria-hidden="true"><span class="ico-emoji">{{ branchMenuOpen ? '▴' : '▾' }}</span><i class="ico-code codicon" :class="branchMenuOpen ? 'codicon-chevron-up' : 'codicon-chevron-down'"></i></span>
-                </button>
-                <span class="scm-sync-info" :title="upstream ? 'Upstream: ' + upstream : 'No upstream branch'">
-                  <template v-if="ahead || behind"><span v-if="behind">{{ behind }}↓</span> <span v-if="ahead">{{ ahead }}↑</span></template>
-                  <template v-else-if="upstream"><i class="ico-code codicon codicon-check" aria-hidden="true"></i><span class="ico-emoji" aria-hidden="true">✔</span></template>
-                </span>
-                <div class="scm-row-actions">
-                  <button type="button" class="vs-action" title="Pull" aria-label="Pull" @click="syncRepo('pull')"><span class="ico-emoji" aria-hidden="true">↓</span><i class="ico-code codicon codicon-arrow-down" aria-hidden="true"></i></button>
-                  <button type="button" class="vs-action" title="Push" aria-label="Push" @click="syncRepo('push')"><span class="ico-emoji" aria-hidden="true">↑</span><i class="ico-code codicon codicon-arrow-up" aria-hidden="true"></i></button>
-                  <button type="button" class="vs-action" title="Fetch" aria-label="Fetch" @click="syncRepo('fetch')"><span class="ico-emoji" aria-hidden="true">⇓</span><i class="ico-code codicon codicon-repo-fetch" aria-hidden="true"></i></button>
-                </div>
-              </div>
-
               <div v-if="branchMenuOpen" class="scm-branch-menu">
+                <div class="scm-branch-menu-head"><span>Checkout to... (current: {{ branch }})</span><button type="button" class="vs-action" title="Close" aria-label="Close" @click="branchMenuOpen = false"><span class="ico-emoji" aria-hidden="true">✕</span><i class="ico-code codicon codicon-close" aria-hidden="true"></i></button></div>
                 <input
                   v-model="newBranchName"
                   class="scm-input"
@@ -478,15 +603,26 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
                 @keydown.meta.enter.prevent="commitChanges(stagedChanges.length === 0)"
               ></textarea>
 
-              <button
-                type="button"
-                class="scm-commit-btn scm-primary-btn"
-                :disabled="loading || !canCommit"
-                @click="commitChanges(stagedChanges.length === 0)"
-              >
-                <span class="ico-emoji" aria-hidden="true">✓</span><i class="ico-code codicon codicon-check" aria-hidden="true"></i>
-                <span class="ico-label">Commit{{ stagedChanges.length ? '' : ' All' }}</span>
-              </button>
+              <div class="scm-commit-split scm-pop-wrap">
+                <button
+                  type="button"
+                  class="scm-commit-btn scm-primary-btn"
+                  :disabled="loading || (primaryAction === 'commit' && !canCommit)"
+                  :title="primaryAction === 'publish' ? 'Publish Branch' : primaryAction === 'sync' ? 'Sync Changes' : 'Commit'"
+                  @click="runPrimary"
+                >
+                  <template v-if="primaryAction === 'publish'"><span class="ico-emoji" aria-hidden="true">☁</span><i class="ico-code codicon codicon-cloud-upload" aria-hidden="true"></i><span class="ico-label">Publish Branch</span></template>
+                  <template v-else-if="primaryAction === 'sync'"><span class="ico-emoji" aria-hidden="true">⟳</span><i class="ico-code codicon codicon-sync" aria-hidden="true"></i><span class="ico-label">Sync Changes</span><span class="scm-sync-count"><template v-if="behind"> {{ behind }}↓</template><template v-if="ahead"> {{ ahead }}↑</template></span></template>
+                  <template v-else><span class="ico-emoji" aria-hidden="true">✓</span><i class="ico-code codicon codicon-check" aria-hidden="true"></i><span class="ico-label">Commit</span></template>
+                </button>
+                <button type="button" class="scm-primary-btn scm-commit-drop" :class="{ open: commitMenuOpen }" title="More Commit Actions" aria-label="More Commit Actions" aria-haspopup="menu" :disabled="loading" @click="commitMenuOpen = !commitMenuOpen; moreMenuOpen = false"><span class="ico-emoji" aria-hidden="true">▾</span><i class="ico-code codicon codicon-chevron-down" aria-hidden="true"></i></button>
+                <div v-if="commitMenuOpen" class="scm-menu scm-commit-menu pastel-popup-menu" role="menu">
+                  <button type="button" class="scm-menu-item" role="menuitem" :disabled="!canCommit" @click="commitThen('commit')"><span class="ico-emoji" aria-hidden="true">✓</span><i class="ico-code codicon codicon-check" aria-hidden="true"></i><span>Commit</span></button>
+                  <button type="button" class="scm-menu-item" role="menuitem" :disabled="!commitMessage.trim() || !commits.length" @click="commitThen('amend')"><span class="ico-emoji" aria-hidden="true">✎</span><i class="ico-code codicon codicon-edit" aria-hidden="true"></i><span>Commit (Amend)</span></button>
+                  <button type="button" class="scm-menu-item" role="menuitem" :disabled="!canCommit" @click="commitThen('push')"><span class="ico-emoji" aria-hidden="true">↑</span><i class="ico-code codicon codicon-arrow-up" aria-hidden="true"></i><span>Commit &amp; Push</span></button>
+                  <button type="button" class="scm-menu-item" role="menuitem" :disabled="!canCommit" @click="commitThen('sync')"><span class="ico-emoji" aria-hidden="true">⟳</span><i class="ico-code codicon codicon-sync" aria-hidden="true"></i><span>Commit &amp; Sync</span></button>
+                </div>
+              </div>
             </div>
 
             <div v-if="stagedChanges.length" class="scm-group">
@@ -549,7 +685,7 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
               </template>
             </div>
 
-            <div class="scm-group">
+            <div v-if="remotesOpen" class="scm-group">
               <div class="scm-group-head scm-section-head" @click="remotesOpen = !remotesOpen">
                 <span class="scm-group-caret" aria-hidden="true"><span class="ico-emoji">{{ remotesOpen ? '▾' : '▸' }}</span><i class="ico-code codicon" :class="remotesOpen ? 'codicon-chevron-down' : 'codicon-chevron-right'"></i></span>
                 <span class="scm-group-title">REMOTES</span>
@@ -574,16 +710,32 @@ window.__MBB.define("components/workbench/ScmSidebar", (require, _exports, modul
             </div>
 
             <div class="scm-group">
-              <div class="scm-group-head scm-section-head" @click="toggleLog">
+              <div class="scm-group-head scm-section-head" @click="toggleGraph">
                 <span class="scm-group-caret" aria-hidden="true"><span class="ico-emoji">{{ logOpen ? '▾' : '▸' }}</span><i class="ico-code codicon" :class="logOpen ? 'codicon-chevron-down' : 'codicon-chevron-right'"></i></span>
                 <span class="scm-group-title">GRAPH</span>
+                <span class="scm-row-actions" @click.stop>
+                  <button type="button" class="vs-action" title="Fetch" aria-label="Fetch" @click="syncRepo('fetch')"><span class="ico-emoji" aria-hidden="true">⇓</span><i class="ico-code codicon codicon-repo-fetch" aria-hidden="true"></i></button>
+                  <button type="button" class="vs-action" title="Pull" aria-label="Pull" @click="syncRepo('pull')"><span class="ico-emoji" aria-hidden="true">↓</span><i class="ico-code codicon codicon-repo-pull" aria-hidden="true"></i></button>
+                  <button type="button" class="vs-action" title="Push" aria-label="Push" @click="syncRepo('push')"><span class="ico-emoji" aria-hidden="true">↑</span><i class="ico-code codicon codicon-repo-push" aria-hidden="true"></i></button>
+                  <button type="button" class="vs-action" title="Refresh" aria-label="Refresh" @click="loadLog()"><span class="ico-emoji" aria-hidden="true">↻</span><i class="ico-code codicon codicon-refresh" aria-hidden="true"></i></button>
+                </span>
                 <span class="scm-group-count">{{ commits.length }}</span>
               </div>
               <template v-if="logOpen">
                 <div v-if="!commits.length" class="search-empty-hint">No commits yet.</div>
-                <div v-for="(c, ci) in commits" :key="c.hash" class="scm-commit-item" :title="c.hash + ' — ' + c.author + ' · ' + c.date">
-                  <span class="scm-graph-dot" :class="{ head: ci === 0 }" aria-hidden="true"></span>
+                <div v-if="incoming.length" class="scm-graph-sep"><span class="ico-emoji" aria-hidden="true">↓</span><i class="ico-code codicon codicon-cloud-download" aria-hidden="true"></i><span>Incoming Changes</span><span class="scm-group-count">{{ incoming.length }}</span></div>
+                <div v-for="c in incoming" :key="'in-' + c.hash" class="scm-commit-item incoming" :title="c.hash + ' — ' + c.author + ' · ' + c.date">
+                  <span class="scm-graph-dot incoming" aria-hidden="true"></span>
                   <span class="scm-commit-subject">{{ c.subject }}</span>
+                  <span v-for="r in c.refs" :key="r" class="scm-ref" :class="refClass(r)">{{ refLabel(r) }}</span>
+                  <span class="scm-commit-meta">{{ c.author }}</span>
+                </div>
+                <div v-if="incoming.length && commits.length" class="scm-graph-sep"><span class="ico-emoji" aria-hidden="true">●</span><i class="ico-code codicon codicon-git-commit" aria-hidden="true"></i><span>Local</span></div>
+                <div v-for="(c, ci) in commits" :key="c.hash" class="scm-commit-item" :class="{ outgoing: c.outgoing }" :title="c.hash + ' — ' + c.author + ' · ' + c.date + (c.outgoing ? ' · not pushed yet' : '')">
+                  <span class="scm-graph-dot" :class="{ head: ci === 0, outgoing: c.outgoing, merge: c.merge }" aria-hidden="true"></span>
+                  <span class="scm-commit-subject">{{ c.subject }}</span>
+                  <span v-if="c.outgoing" class="scm-ref ref-out" title="Outgoing: not pushed yet">↑</span>
+                  <span v-for="r in (c.refs || [])" :key="r" class="scm-ref" :class="refClass(r)">{{ refLabel(r) }}</span>
                   <span class="scm-commit-meta">{{ c.author }}</span>
                   <span class="scm-commit-hash">{{ c.hash }}</span>
                 </div>

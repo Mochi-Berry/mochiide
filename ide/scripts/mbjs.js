@@ -116,7 +116,9 @@ function run(command, args, extraEnv = {}) {
   const child = spawn(command, args, {
     cwd: IDE_ROOT,
     stdio: "inherit",
-    env: { ...process.env, ...extraEnv }
+    // the IDE server keeps running when an extension leaves a promise rejection unhandled
+    // (the Windows launcher and the Android/desktop hosts set the same variable)
+    env: { MBJS_NO_EXIT_ON_REJECTION: "1", ...process.env, ...extraEnv }
   });
   let stopping = false;
   const forward = (signal) => {

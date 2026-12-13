@@ -474,7 +474,7 @@ export function createMcpCore(deps) {
     },
     {
       name: "ide_ui_wait",
-      description: "Wait for a CSS selector to appear in the workbench (or for N ms with no selector). Use after a click that opens a modal or menu before scraping it with ide_ui_inspect/ide_inspector.",
+      description: "Wait for a CSS selector to appear in the workbench (or for N ms with no selector). Use after a click that opens a modal or menu before reading it with ide_ui_state/ide_inspector.",
       inputSchema: {
         type: "object",
         properties: {

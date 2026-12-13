@@ -151,6 +151,14 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
       });
     },
 
+    getMochiSetupInfo() {
+      return request("/api/mochisetup/info");
+    },
+
+    runMochiSetup(payload = {}) {
+      return request("/api/mochisetup/run", { method: "POST", body: JSON.stringify(payload) });
+    },
+
     applyWorkspaceSetup(setup) {
       return request("/api/workspace/setup", {
         method: "POST",
@@ -214,10 +222,10 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
       });
     },
 
-    commitScmChanges(message, all = false) {
+    commitScmChanges(message, all = false, amend = false) {
       return request("/api/scm/commit", {
         method: "POST",
-        body: JSON.stringify({ message, all })
+        body: JSON.stringify({ message, all, amend })
       });
     },
 
@@ -251,6 +259,20 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
 
     getScmLog(limit = 20) {
       return request(`/api/scm/log?limit=${limit}`);
+    },
+
+    /* Source Control Graph: commits with refs + incoming / outgoing against the upstream */
+    getScmGraph(limit = 30) {
+      return request(`/api/scm/graph?limit=${limit}`);
+    },
+
+    /* MochiBrowser: the server fetches the page (no CORS, no frame refusal) */
+    browserFetch(url, lang = "") {
+      return request(`/api/browser/fetch?url=${encodeURIComponent(url)}&lang=${encodeURIComponent(lang)}`);
+    },
+
+    stashScm(action, { index = 0, message = "" } = {}) {
+      return request("/api/scm/stash", { method: "POST", body: JSON.stringify({ action, index, message }) });
     },
 
     /* Timeline: one file's Git history, and one commit's change to it */

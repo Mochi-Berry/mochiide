@@ -444,6 +444,18 @@ window.__MBB.define("App", (require, _exports, module) => {
           case "settings":
             modals.openModal("settings");
             break;
+          case "newMochicodeTab":
+            terminal.createTerminalTab("mochicode");
+            break;
+          case "openMcpSettings":
+            modals.openModal("settings", { section: "mcp" });
+            break;
+          case "openInspectorSettings":
+            modals.openModal("settings", { section: "mcp" });
+            break;
+          case "openBackupSettings":
+            modals.openModal("settings", { section: "backup" });
+            break;
           case "colorTheme":
             // Settings opens on the Theme Studio gallery
             modals.openModal("settings");
@@ -689,8 +701,160 @@ window.__MBB.define("App", (require, _exports, module) => {
         { id: "zoomReset", icon: "🔍", title: "View: Reset Zoom", category: "View", shortcut: "Ctrl+0" },
         { id: "history", icon: "🕒", title: "History: Open Recent Activity", category: "History", shortcut: "" },
         { id: "mochiSetup", icon: "🎀", title: "Mochi: Setup", category: "Mochi", shortcut: "" },
-        { id: "webSearch", icon: "🌐", title: "Web: Search the Internet", category: "Web", shortcut: "" }
+        { id: "newMochicodeTab", icon: "🍓", title: "Terminal: New MochiCode Shell", category: "Mochi", shortcut: "" },
+        { id: "openMcpSettings", icon: "🔌", title: "Mochi: Open MCP & Agent Bridge Settings", category: "Mochi", shortcut: "" },
+        { id: "openInspectorSettings", icon: "🔎", title: "Mochi: Open Inspector", category: "Mochi", shortcut: "" },
+        { id: "openBackupSettings", icon: "💾", title: "Preferences: Backup & Restore", category: "Preferences", shortcut: "" },
+        { id: "webSearch", icon: "🌐", title: "Web: Search the Internet", category: "Web", shortcut: "" },
+        // VS Code workbench commands (workbench.action.*)
+        { id: "toggleFullScreen", icon: "⛶", title: "View: Toggle Full Screen", category: "View", shortcut: "F11" },
+        { id: "toggleKeyboard", icon: "⌨", title: "View: Toggle Keyboard (Extra Keys)", category: "View", shortcut: "" },
+        { id: "toggleZenMode", icon: "🧘", title: "View: Toggle Zen Mode", category: "View", shortcut: "Ctrl+K Z" },
+        { id: "togglePrimarySidebar", icon: "◧", title: "View: Toggle Primary Side Bar Visibility", category: "View", shortcut: "Ctrl+B" },
+        { id: "togglePanel", icon: "⬓", title: "View: Toggle Panel Visibility", category: "View", shortcut: "Ctrl+J" },
+        { id: "showExplorer", icon: "📂", title: "View: Show Explorer", category: "View", shortcut: "Ctrl+Shift+E" },
+        { id: "showSearch", icon: "🔍", title: "View: Show Search", category: "View", shortcut: "Ctrl+Shift+F" },
+        { id: "showScm", icon: "🌿", title: "View: Show Source Control", category: "View", shortcut: "Ctrl+Shift+G" },
+        { id: "showDebug", icon: "🐞", title: "View: Show Run and Debug", category: "View", shortcut: "Ctrl+Shift+D" },
+        { id: "showExtensions", icon: "🧩", title: "View: Show Extensions", category: "View", shortcut: "Ctrl+Shift+X" },
+        { id: "showRemote", icon: "🖥️", title: "View: Show Remote Explorer", category: "View", shortcut: "" },
+        { id: "showProblems", icon: "⚠", title: "View: Toggle Problems", category: "View", shortcut: "Ctrl+Shift+M" },
+        { id: "showDebugConsole", icon: "🐛", title: "View: Toggle Debug Console", category: "View", shortcut: "Ctrl+Shift+Y" },
+        { id: "showPorts", icon: "📡", title: "View: Show Ports", category: "View", shortcut: "" },
+        { id: "gotoLine", icon: "↧", title: "Go to Line/Column...", category: "Go", shortcut: "Ctrl+G" },
+        { id: "gotoSymbol", icon: "ƒ", title: "Go to Symbol in Editor...", category: "Go", shortcut: "Ctrl+Shift+O" },
+        { id: "quickOpen", icon: "📄", title: "Go to File...", category: "Go", shortcut: "Ctrl+P" },
+        { id: "showShortcuts", icon: "⌨", title: "Help: Keyboard Shortcuts Reference", category: "Help", shortcut: "Ctrl+K Ctrl+R" },
+        { id: "reloadWindow", icon: "🔄", title: "Developer: Reload Window", category: "Developer", shortcut: "Ctrl+R" },
+        { id: "showNotifications", icon: "🔔", title: "Notifications: Show Notifications", category: "Notifications", shortcut: "" },
+        { id: "clearNotifications", icon: "🧹", title: "Notifications: Clear All Notifications", category: "Notifications", shortcut: "" },
+        { id: "toggleDnd", icon: "🔕", title: "Notifications: Toggle Do Not Disturb Mode", category: "Notifications", shortcut: "" },
+        { id: "markdownPreview", icon: "📖", title: "Markdown: Open Preview", category: "Markdown", shortcut: "Ctrl+Shift+V" },
+        { id: "markdownPreviewSide", icon: "📖", title: "Markdown: Open Preview to the Side", category: "Markdown", shortcut: "Ctrl+K V" },
+        { id: "htmlPreview", icon: "🧾", title: "HTML: Open Preview", category: "HTML", shortcut: "" },
+        { id: "browserOpen", icon: "🌐", title: "MochiBrowser: Open URL...", category: "MochiBrowser", shortcut: "" }
       ]);
+
+      /* README / Markdown + HTML preview of the active file, MochiBrowser tabs */
+      const builtinExt = require("services/builtinExtensions");
+      function previewKindFor(file) {
+        const p = String((file && file.path) || "").toLowerCase();
+        if (/\.(md|markdown|mdx)$/.test(p)) return "markdown";
+        if (/\.(html?|xhtml|svg)$/.test(p)) return "html";
+        return "";
+      }
+      function openPreview(kindWanted, toSide = false) {
+        const key = workspace.activeFileKey.value;
+        const file = key && workspace.files.value[key];
+        if (file && file.isPreviewTab) return;
+        const kind = kindWanted || previewKindFor(file);
+        if (!file || !kind || (kindWanted && previewKindFor(file) && previewKindFor(file) !== kindWanted)) {
+          notify({ message: "Open a Markdown or HTML file first.", severity: "info", source: "Preview" });
+          return;
+        }
+        if (toSide) editorGroups.splitRight();
+        workspace.openPreviewTab({ kind, sourceKey: key });
+      }
+      function openBrowser(url = "") {
+        if (!builtinExt.isInstalled("mochibrowser")) {
+          if (url && /^https?:/i.test(url)) { window.open(url, "_blank", "noopener"); return; }
+          notify({ message: "MochiBrowser is not installed.", detail: "Install it from the Extensions view (built-in).", severity: "info", source: "MochiBrowser", actions: [{ label: "Install", run: async () => { await builtinExt.install("mochibrowser"); openBrowser(url); } }] });
+          return;
+        }
+        workspace.openPreviewTab({ kind: "browser", url });
+      }
+      function onPreviewAction(e) {
+        const d = (e && e.detail) || {};
+        if (d.type === "open-browser") openBrowser(String(d.value || ""));
+        else if (d.type === "install-browser") { builtinExt.install("mochibrowser"); }
+        else if (d.type === "open-source" && d.value && workspace.files.value[d.value]) workspace.selectFile(d.value);
+        else if (d.type === "open-path" && d.value) {
+          const clean = String(d.value).replace(/^\.?\//, "");
+          const hit = Object.entries(workspace.files.value).find(([, f]) => f && !f.isPreviewTab && String(f.path || "") === clean);
+          if (hit) workspace.selectFile(hit[0]);
+          else workspace.openDiskFile({ path: clean });
+        }
+      }
+
+      /* View: Toggle Full Screen (F11): the Android host's immersive mode, the Fullscreen API elsewhere */
+      function toggleFullScreen() {
+        if (typeof window.MochiAndroid !== "undefined" && window.MochiAndroid.toggleFullscreen) {
+          window.MochiAndroid.toggleFullscreen();
+          return;
+        }
+        const d = document;
+        if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+        else {
+          const el = d.documentElement;
+          const req = el.requestFullscreen || el.webkitRequestFullscreen;
+          if (req) Promise.resolve(req.call(el)).catch(() => {});
+        }
+      }
+      /* View: Toggle Zen Mode: hides the side bars, the panel and the status bar; again restores them */
+      let zenSaved = null;
+      function toggleZenMode() {
+        if (zenSaved) {
+          const s = zenSaved;
+          zenSaved = null;
+          primarySidebarVisible.value = s.side;
+          rightPanelOpen.value = s.right;
+          workspace.statusBarVisible.value = s.status;
+          if (s.panel && !terminal.isTerminalOpen.value) terminal.toggleTerminal();
+          document.body.classList.remove("zen-mode");
+          return;
+        }
+        zenSaved = { side: primarySidebarVisible.value, right: rightPanelOpen.value, status: workspace.statusBarVisible.value, panel: terminal.isTerminalOpen.value };
+        primarySidebarVisible.value = false;
+        rightPanelOpen.value = false;
+        workspace.statusBarVisible.value = false;
+        if (terminal.isTerminalOpen.value) terminal.toggleTerminal();
+        document.body.classList.add("zen-mode");
+      }
+      function showSidebarView(view) {
+        modals.closeModal();
+        activeSidebarView.value = view;
+        primarySidebarVisible.value = true;
+        if (window.innerWidth <= 900) workspace.isExplorerDrawerOpen.value = true;
+      }
+      function showPanelView(id, toggle) {
+        const open = terminal.isTerminalOpen.value;
+        const current = (() => { try { return localStorage.getItem("mbbide_panel_tab"); } catch (_e) { return ""; } })();
+        if (toggle && open && current === id) { terminal.toggleTerminal(); return; }
+        if (!open) terminal.toggleTerminal();
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent("mbbide:panel-view", { detail: id })), 0);
+      }
+      function runWorkbenchCommand(id) {
+        const notes = require("services/notifications");
+        switch (id) {
+          case "toggleFullScreen": toggleFullScreen(); return true;
+          case "toggleKeyboard": require("services/mobileExtraKeys").togglePinned(); return true;
+          case "toggleZenMode": toggleZenMode(); return true;
+          case "togglePrimarySidebar": togglePrimarySidebar(); return true;
+          case "togglePanel": toggleBottomPanel(); return true;
+          case "showExplorer": showSidebarView("explorer"); return true;
+          case "showSearch": showSidebarView("search"); return true;
+          case "showScm": showSidebarView("scm"); return true;
+          case "showDebug": showSidebarView("debug"); return true;
+          case "showExtensions": showSidebarView("extensions"); return true;
+          case "showRemote": showSidebarView("remote"); return true;
+          case "showProblems": showPanelView("problems", true); return true;
+          case "showDebugConsole": showPanelView("debug", true); return true;
+          case "showPorts": showPanelView("ports", false); return true;
+          case "gotoLine": window.setTimeout(() => openPalette("goto"), 0); return true;
+          case "gotoSymbol": window.setTimeout(() => openPalette("symbol"), 0); return true;
+          case "quickOpen": window.setTimeout(() => openPalette("file"), 0); return true;
+          case "showShortcuts": window.setTimeout(() => openPalette("help"), 0); return true;
+          case "reloadWindow": window.location.reload(); return true;
+          case "showNotifications": notes.openCenter(true); return true;
+          case "clearNotifications": notes.clearAll(); return true;
+          case "toggleDnd": notes.toggleDnd(); return true;
+          case "markdownPreview": openPreview("markdown"); return true;
+          case "markdownPreviewSide": openPreview("markdown", true); return true;
+          case "htmlPreview": openPreview("html"); return true;
+          case "browserOpen": openBrowser(""); return true;
+          default: return false;
+        }
+      }
 
       const paletteHelpItems = [
         { label: "Command Palette", shortcut: "F1 / Ctrl+Shift+P" },
@@ -735,6 +899,7 @@ window.__MBB.define("App", (require, _exports, module) => {
           openPalette("file");
           return;
         }
+        if (runWorkbenchCommand(id)) return;
         if (id === "splitRight") {
           editorGroups.splitRight();
           return;
@@ -774,6 +939,18 @@ window.__MBB.define("App", (require, _exports, module) => {
         }
       }
 
+      function goToLineInPalette(target) {
+        if (!target) return;
+        const editor = getEditorComponent();
+        if (!editor?.revealRange) return;
+        const content = workspace.activeFile.value?.content || "";
+        const lines = content.split("\n");
+        const line = Math.max(1, Math.min(Number(target.line) || 1, lines.length));
+        const col = Math.max(1, Number(target.col) || 1);
+        const before = lines.slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0);
+        editor.revealRange(before + col - 1, 0);
+      }
+
       function searchWebFromPalette(queryText) {
         const q = String(queryText || "").trim();
         if (!q) return;
@@ -806,6 +983,14 @@ window.__MBB.define("App", (require, _exports, module) => {
               ]
             : []),
           { icon: "📄", label: "Open in Editor", action: () => workspace.selectFile(file.key) },
+          ...(previewKindFor(file)
+            ? [{
+                icon: previewKindFor(file) === "markdown" ? "📖" : "🧾",
+                label: "Open Preview",
+                shortcut: "Ctrl+Shift+V",
+                action: () => { workspace.selectFile(file.key); openPreview(previewKindFor(file)); }
+              }]
+            : []),
           { icon: "📄", label: "New File...", action: () => explorerNew("file", folderOfFile || "") },
           { divider: true },
           { icon: "✂️", label: "Cut", shortcut: "Ctrl+X", action: () => workspace.cutFileToClipboard(file.key) },
@@ -1076,7 +1261,40 @@ window.__MBB.define("App", (require, _exports, module) => {
       }
 
       let chordK = 0;
+      // panels outside App (the agent panel) open a Settings section: detail = section id or ""
+      function handleOpenSettingsEvent(e) {
+        const section = e && e.detail;
+        if (section) modals.openModal("settings", { section });
+        else modals.openModal("settings");
+      }
       function handleKeyDown(event) {
+        const ctrl = event.ctrlKey || event.metaKey;
+        const inXterm = Boolean(event.target && event.target.closest && event.target.closest(".xterm"));
+        // F11 full screen (the Android host's F11 is handled by the status bar)
+        if (event.key === "F11" && typeof window.MochiAndroid === "undefined") {
+          event.preventDefault();
+          toggleFullScreen();
+          return;
+        }
+        // VS Code chord Ctrl+K Z (Zen Mode), Ctrl+K Ctrl+R (shortcuts reference)
+        if (chordK && Date.now() - chordK < 1500 && !event.altKey && !event.shiftKey && !["Control", "Meta"].includes(event.key)) {
+          const k = event.key.toLowerCase();
+          if (k === "z" && !ctrl) { chordK = 0; event.preventDefault(); toggleZenMode(); return; }
+          if (k === "r" && ctrl) { chordK = 0; event.preventDefault(); openPalette("help"); return; }
+          if (k === "v" && !ctrl) { chordK = 0; event.preventDefault(); openPreview("", true); return; }
+        }
+        // VS Code view shortcuts (Ctrl+Shift+E/G/D/X/M/Y/O, Ctrl+G, Ctrl+J)
+        if (ctrl && event.shiftKey && !event.altKey && !inXterm) {
+          if (event.key.toLowerCase() === "v") { event.preventDefault(); openPreview(""); return; }
+          const map = { e: "showExplorer", g: "showScm", d: "showDebug", x: "showExtensions", m: "showProblems", y: "showDebugConsole", o: "gotoSymbol" };
+          const cmd = map[event.key.toLowerCase()];
+          if (cmd) { event.preventDefault(); runWorkbenchCommand(cmd); return; }
+        }
+        if (ctrl && !event.shiftKey && !event.altKey && !inXterm) {
+          const k = event.key.toLowerCase();
+          if (k === "g") { event.preventDefault(); openPalette("goto"); return; }
+          if (k === "j") { event.preventDefault(); toggleBottomPanel(); return; }
+        }
         // VS Code: F1 / Ctrl+Shift+P -> Command Palette, Ctrl+P -> Go to File
         if (event.key === "F1" || ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "p")) {
           event.preventDefault();
@@ -1196,6 +1414,8 @@ window.__MBB.define("App", (require, _exports, module) => {
         window.addEventListener("keydown", handleKeyDown);
         window.addEventListener("click", handleGlobalClick);
         window.addEventListener("mbbide:workspace-reload", handleWorkspaceReload);
+        window.addEventListener("mbbide:open-settings", handleOpenSettingsEvent);
+        window.addEventListener("mbbide:preview", onPreviewAction);
         if (!window.__MBBIDE_BOOTSTRAP__) {
           workspace.loadFromServer();
           engine.refreshEngineStatus();
@@ -1211,6 +1431,8 @@ window.__MBB.define("App", (require, _exports, module) => {
         window.removeEventListener("keydown", handleKeyDown);
         window.removeEventListener("click", handleGlobalClick);
         window.removeEventListener("mbbide:workspace-reload", handleWorkspaceReload);
+        window.removeEventListener("mbbide:open-settings", handleOpenSettingsEvent);
+        window.removeEventListener("mbbide:preview", onPreviewAction);
       });
 
       return {
@@ -1283,6 +1505,7 @@ window.__MBB.define("App", (require, _exports, module) => {
         runPaletteCommand,
         openPaletteFile,
         openPaletteSymbol,
+        goToLineInPalette,
         searchWebFromPalette,
         openFileContextMenu,
         openFolderContextMenu,
@@ -1531,6 +1754,7 @@ window.__MBB.define("App", (require, _exports, module) => {
           @open-file="openPaletteFile"
           @run-command="runPaletteCommand"
           @open-symbol="openPaletteSymbol"
+          @goto-line="goToLineInPalette"
           @search-web="searchWebFromPalette"
         />
 
@@ -1597,6 +1821,7 @@ window.__MBB.define("App", (require, _exports, module) => {
 
         <SettingsModal
           :open="isModalOpen('settings')"
+          :initial-section="modalPayload && modalPayload.section ? modalPayload.section : ''"
           :font-size="editorFontSize"
           :mascot-mood="mascotMood"
           :available-themes="availableThemes"

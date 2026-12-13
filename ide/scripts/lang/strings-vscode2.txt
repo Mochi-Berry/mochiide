@@ -1,0 +1,235 @@
+# key || English || Indonesian    ("-" key = derived from the English text)
+# Command Palette additions, Preview / MochiBrowser, Mochi Setup (real), agent panel pop-ups, SCM menus.
+- || View: Toggle Full Screen || Tampilan: Alihkan Layar Penuh
+- || View: Toggle On-Screen Keyboard Bar || Tampilan: Alihkan Bilah Keyboard Layar
+- || View: Toggle Zen Mode || Tampilan: Alihkan Mode Zen
+- || View: Toggle Primary Side Bar Visibility || Tampilan: Alihkan Bilah Samping Utama
+- || View: Toggle Panel Visibility || Tampilan: Alihkan Panel
+- || View: Show Explorer || Tampilan: Tampilkan Explorer
+- || View: Show Search || Tampilan: Tampilkan Pencarian
+- || View: Show Source Control || Tampilan: Tampilkan Kontrol Sumber
+- || View: Show Run and Debug || Tampilan: Tampilkan Jalankan dan Debug
+- || View: Show Extensions || Tampilan: Tampilkan Ekstensi
+- || View: Show Remote Explorer || Tampilan: Tampilkan Remote Explorer
+- || View: Show Problems || Tampilan: Tampilkan Masalah
+- || View: Show Debug Console || Tampilan: Tampilkan Konsol Debug
+- || View: Show Ports || Tampilan: Tampilkan Port
+- || Go to Line/Column... || Buka Baris/Kolom...
+- || Go to Symbol in Editor... || Buka Simbol di Editor...
+- || Go to File... || Buka File...
+- || Preferences: Keyboard Shortcuts || Preferensi: Pintasan Keyboard
+- || Developer: Reload Window || Pengembang: Muat Ulang Jendela
+- || Notifications: Show Notifications || Notifikasi: Tampilkan Notifikasi
+- || Notifications: Clear All Notifications || Notifikasi: Hapus Semua Notifikasi
+- || Notifications: Toggle Do Not Disturb Mode || Notifikasi: Alihkan Mode Jangan Ganggu
+- || Markdown: Open Preview || Markdown: Buka Pratinjau
+- || Markdown: Open Preview to the Side || Markdown: Buka Pratinjau di Samping
+- || HTML: Open Preview || HTML: Buka Pratinjau
+- || MochiBrowser: Open URL... || MochiBrowser: Buka URL...
+- || Command Palette || Palet Perintah
+- || Find in Files || Cari di File
+- || Zoom In / Out || Perbesar / Perkecil
+- || Terminal: New Terminal || Terminal: Terminal Baru
+- || Preferences: Backup & Restore || Preferensi: Cadangkan & Pulihkan
+- || Mochi: Open MCP & Agent Bridge Settings || Mochi: Buka Pengaturan MCP & Agent Bridge
+- || Mochi: Open Inspector || Mochi: Buka Inspector
+- || No file selected || Tidak ada file yang dipilih
+- || Split top/left || Pisah atas/kiri
+- || {count} selected || {count} dipilih
+- || {count}m ago || {count} mnt lalu
+- || {count}h ago || {count} jam lalu
+- || {count}d ago || {count} hr lalu
+- || {count} msg || {count} pesan
+- || Mode: {mode} ▾ || Mode: {mode} ▾
+- || 💻 Terminal ({count}) ▾ || 💻 Terminal ({count}) ▾
+- || 🎀 Mochi Setup: {mode} ({target}) || 🎀 Mochi Setup: {mode} ({target})
+# Preview / MochiBrowser
+- || Preview {name} || Pratinjau {name}
+- || Open Preview || Buka Pratinjau
+- || Open Source || Buka Sumber
+- || Page styles || Gaya halaman
+- || HTML preview || Pratinjau HTML
+- || Run scripts (sandboxed) || Jalankan skrip (sandbox)
+- || Scripts run in a sandbox (click to turn off) || Skrip berjalan di sandbox (klik untuk mematikan)
+- || Back || Kembali
+- || Forward || Maju
+- || Reload || Muat ulang
+- || Search or type a URL || Cari atau ketik URL
+- || Address || Alamat
+- || Render mode || Mode render
+- || Reader: native, light, no scripts || Reader: native, ringan, tanpa skrip
+- || Full: page scripts run in a sandbox || Full: skrip halaman berjalan di sandbox
+- || Open in System Browser || Buka di Browser Sistem
+- || MochiBrowser page || Halaman MochiBrowser
+- || The source file is closed. || File sumber sudah ditutup.
+- || MochiBrowser is not installed || MochiBrowser belum terpasang
+- || MochiBrowser is not installed. || MochiBrowser belum terpasang.
+- || MochiBrowser is a built-in extension: install it from the Extensions view. || MochiBrowser adalah ekstensi bawaan: pasang dari tampilan Ekstensi.
+- || Install it from the Extensions view (built-in). || Pasang dari tampilan Ekstensi (bawaan).
+- || Install MochiBrowser || Pasang MochiBrowser
+- || Type an address or a search above. Pages open inside the IDE, without the system browser. || Ketik alamat atau kata kunci di atas. Halaman dibuka di dalam IDE, tanpa browser sistem.
+- || The page could not be loaded. || Halaman tidak dapat dimuat.
+- || This form sends data (POST): open the page in the system browser to use it. || Formulir ini mengirim data (POST): buka halaman di browser sistem untuk memakainya.
+- || Open a Markdown or HTML file first. || Buka file Markdown atau HTML terlebih dahulu.
+- || BUILT-IN || BAWAAN
+- || Install || Pasang
+- || Uninstall || Copot
+- || Open || Buka
+- || Browse the web inside the IDE: a light native Reader (no iframe, sites cannot refuse it) and a sandboxed Full mode for pages that need JavaScript. || Jelajahi web di dalam IDE: Reader native yang ringan (tanpa iframe, situs tidak bisa menolaknya) dan mode Full ber-sandbox untuk halaman yang butuh JavaScript.
+# Mochi Setup
+- || 🎀 Mochi Setup — berry.json, Engine & Modules || 🎀 Mochi Setup — berry.json, Engine & Modul
+- || Engine || Engine
+- || Compiler || Kompiler
+- || This machine || Mesin ini
+- || found || ada
+- || missing || tidak ada
+- || will be created || akan dibuat
+- || no project open || tidak ada proyek terbuka
+- || entry: {path} || entri: {path}
+- || 1. EXECUTION MODE || 1. MODE EKSEKUSI
+- || 2. TARGET PLATFORM || 2. PLATFORM TARGET
+- || 3. MOCHI MODULES (saved in berry.json) || 3. MODUL MOCHI (disimpan di berry.json)
+- || ● installed on this engine || ● terpasang di engine ini
+- || Not installed on this engine || Tidak terpasang di engine ini
+- || Also write build scripts (scripts/build.sh + scripts/build.cmd) for this mode || Tulis juga skrip build (scripts/build.sh + scripts/build.cmd) untuk mode ini
+- || ▶ Save & Run || ▶ Simpan & Jalankan
+- || ✨ Save to berry.json || ✨ Simpan ke berry.json
+- || Running… || Menjalankan…
+- || Open a project first. || Buka proyek terlebih dahulu.
+- || ⚡ Run (mbjs --std) || ⚡ Jalankan (mbjs --std)
+- || 📦 Bytecode .mbc (mbjsc -b) || 📦 Bytecode .mbc (mbjsc -b)
+- || 🚀 Native AOT (mbjs -c) || 🚀 Native AOT (mbjs -c)
+- || 🍓 Classic script (mbjs --script) || 🍓 Skrip klasik (mbjs --script)
+- || Runs the entry with mbjs; ES module or script is detected. || Menjalankan entri dengan mbjs; modul ES atau skrip dideteksi otomatis.
+- || Compiles build/<name>.mbc with mbjsc, then runs the entry. || Mengompilasi build/<name>.mbc dengan mbjsc, lalu menjalankan entri.
+- || Builds a standalone executable in build/ and runs it (for this machine). || Membangun executable mandiri di build/ lalu menjalankannya (untuk mesin ini).
+- || Runs the entry as a classic (non-module) script. || Menjalankan entri sebagai skrip klasik (bukan modul).
+# Agent panel
+- || AI Agent || Agen AI
+- || Agent Settings || Pengaturan Agen
+- || Sandbox || Sandbox
+- || Ask before every command || Tanya sebelum setiap perintah
+- || Ask for risky commands || Tanya untuk perintah berisiko
+- || Full access || Akses penuh
+- || Every shell command and file write waits for your OK. || Setiap perintah shell dan penulisan file menunggu persetujuan Anda.
+- || Dangerous commands (rm -rf, format, force push…) and sensitive files need your OK. || Perintah berbahaya (rm -rf, format, force push…) dan file sensitif butuh persetujuan Anda.
+- || Run everything except hard-blocked commands without asking. || Jalankan semuanya tanpa bertanya, kecuali perintah yang diblokir keras.
+- || Hard-blocked commands (rm -rf /, disk format, fork bombs…) never run. || Perintah yang diblokir keras (rm -rf /, format disk, fork bomb…) tidak pernah dijalankan.
+- || Read-only workspace (block file writes) || Workspace hanya-baca (blokir penulisan file)
+- || Reasoning effort || Tingkat penalaran
+- || Default || Bawaan
+- || Off || Mati
+- || Low || Rendah
+- || Medium || Sedang
+- || High || Tinggi
+- || Models, providers & system prompt… || Model, provider & system prompt…
+- || Setup providers & gateway… || Atur provider & gateway…
+- || MCP & Agent Bridge… || MCP & Agent Bridge…
+- || Open Settings || Buka Pengaturan
+- || Open Agent Diary || Buka Buku Harian Agen
+- || Commands || Perintah
+- || Allow once || Izinkan sekali
+- || Allow for this chat || Izinkan untuk chat ini
+- || Deny || Tolak
+- || Skip || Lewati
+- || ↷ Skipped || ↷ Dilewati
+- || ⏱ Expired (page reloaded) || ⏱ Kedaluwarsa (halaman dimuat ulang)
+- || Send answer || Kirim jawaban
+- || Other answer… || Jawaban lain…
+- || Type your answer… || Ketik jawaban Anda…
+- || Or tell the agent what to do instead… || Atau beri tahu agen apa yang harus dilakukan…
+- || Pin a file, folder, path or URL || Sematkan file, folder, path, atau URL
+- || Pin this URL || Sematkan URL ini
+- || Pin a URL… (type https://…) || Sematkan URL… (ketik https://…)
+- || Pin this path || Sematkan path ini
+- || Pin this folder || Sematkan folder ini
+- || Attach (Explorer or device Files) || Lampirkan (Explorer atau Files perangkat)
+- || From the workspace (Explorer)… || Dari workspace (Explorer)…
+- || From the device (Files)… || Dari perangkat (Files)…
+- || Pin a URL, folder or path… || Sematkan URL, folder, atau path…
+- || Open folder || Buka folder
+- || Show the commands || Tampilkan perintah
+- || Start a new chat || Mulai chat baru
+- || Clear this conversation || Bersihkan percakapan ini
+- || Send the last message again || Kirim ulang pesan terakhir
+- || Remove the last exchange || Hapus percakapan terakhir
+- || Stop the running answer || Hentikan jawaban yang berjalan
+- || Pick the model || Pilih model
+- || Set up providers & gateway || Atur provider & gateway
+- || Switch the agent || Ganti agen
+- || Set the reasoning effort || Atur tingkat penalaran
+- || Set the sandbox level || Atur tingkat sandbox
+- || List the agent's tools || Daftar alat agen
+- || Show the task list || Tampilkan daftar tugas
+- || Rename this chat || Ganti nama chat ini
+- || Open the chat history || Buka riwayat chat
+- || Open the agent diary || Buka buku harian agen
+- || Show the Git working tree || Tampilkan working tree Git
+- || Open the agent settings || Buka pengaturan agen
+- || LLM agent with tools (terminal, files, search, todo, clarify) || Agen LLM dengan alat (terminal, file, pencarian, todo, klarifikasi)
+- || Run shell commands on this machine || Jalankan perintah shell di mesin ini
+- || Tips and quick commands, no model || Tips dan perintah cepat, tanpa model
+# Source Control
+- || Checkout to... || Checkout ke...
+- || Create Branch... || Buat Branch...
+- || Delete Branch || Hapus Branch
+- || Commit Staged || Commit yang Di-stage
+- || Commit All || Commit Semua
+- || Commit (Amend) || Commit (Amend)
+- || Commit & Push || Commit & Push
+- || Commit & Sync || Commit & Sinkronkan
+- || More Commit Actions || Aksi Commit Lainnya
+- || Stash || Stash
+- || Pop Latest Stash || Pop Stash Terbaru
+- || Remote || Remote
+- || Publish Branch || Terbitkan Branch
+- || Sync Changes || Sinkronkan Perubahan
+- || Incoming Changes || Perubahan Masuk
+- || Outgoing: not pushed yet || Keluar: belum di-push
+- || Local || Lokal
+- || No changes. || Tidak ada perubahan.
+- || Stage All Changes || Stage Semua Perubahan
+- || Unstage All Changes || Batalkan Stage Semua Perubahan
+- || Stage Changes || Stage Perubahan
+- || Unstage Changes || Batalkan Stage Perubahan
+- || Discard Changes || Buang Perubahan
+# more palette titles
+- || Terminal: New MochiBerry Terminal || Terminal: Terminal MochiBerry Baru
+- || Terminal: Clear Terminal || Terminal: Bersihkan Terminal
+- || Terminal: New MochiCode Shell || Terminal: Shell MochiCode Baru
+- || View: Toggle Keyboard (Extra Keys) || Tampilan: Alihkan Keyboard (Tombol Ekstra)
+- || View: Toggle Problems || Tampilan: Alihkan Masalah
+- || View: Toggle Debug Console || Tampilan: Alihkan Konsol Debug
+- || Help: Keyboard Shortcuts Reference || Bantuan: Referensi Pintasan Keyboard
+- || View || Tampilan
+- || Go || Buka
+- || Help || Bantuan
+- || Developer || Pengembang
+- || Notifications || Notifikasi
+- || Markdown || Markdown
+- || HTML || HTML
+- || API & Terminal (mochicode · shell) || API & Terminal (mochicode · shell)
+- || Hey! ♪ || Hai! ♪
+- || Run the active file with mbjs ({mode} · {target}). Console output goes to the MOCHI panel below. || Jalankan file aktif dengan mbjs ({mode} · {target}). Output konsol tampil di panel MOCHI di bawah.
+- || Activating || Mengaktifkan
+- || Disable || Nonaktifkan
+- || Source || Sumber
+- || Download || Unduhan
+- || Built-in || Bawaan
+- || built-in || bawaan
+- || Not installed || Belum terpasang
+- || + Install (built-in) || + Pasang (bawaan)
+- || 🌐 Open MochiBrowser || 🌐 Buka MochiBrowser
+- || None (ships with the IDE) || Tidak ada (ikut bersama IDE)
+- || Install from VSIX... (.vsix / .zip) || Pasang dari VSIX... (.vsix / .zip)
+- || Install from VSIX || Pasang dari VSIX
+- || Install from Path... || Pasang dari Path...
+- || Install from Path || Pasang dari Path
+- || Installed {name} || {name} terpasang
+- || Uninstalled {name} || {name} dilepas
+- || Enabled {name} || {name} diaktifkan
+- || Disabled {name} || {name} dinonaktifkan
+- || View: Toggle Keyboard (Extra Keys) || Tampilan: Alihkan Keyboard (Tombol Tambahan)
+- || Activated {id} in {ms}ms || {id} diaktifkan dalam {ms}ms
+- || Restarted Extension Host for {id} ({ms}ms) || Extension Host untuk {id} dimulai ulang ({ms}ms)
+- || {publisher} · built-in || {publisher} · bawaan

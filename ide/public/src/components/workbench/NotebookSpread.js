@@ -12,6 +12,7 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
   const GitDiffView = require("components/workbench/GitDiffView");
   const MediaViewer = require("components/workbench/MediaViewer");
   const ExtensionDetailView = require("components/workbench/ExtensionDetailView");
+  const PreviewView = require("components/workbench/PreviewView");
   const EmptyEditorWelcome = require("components/workbench/EmptyEditorWelcome");
   const EditorGroupPane = require("components/workbench/EditorGroupPane");
   const { FILE_ICON_MAP } = require("constants/ideDefaults");
@@ -36,6 +37,7 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
       GitDiffView,
       MediaViewer,
       ExtensionDetailView,
+      PreviewView,
       EmptyEditorWelcome,
       EditorGroupPane
     },
@@ -618,6 +620,7 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
             </div>
 
             <EditorBreadcrumbs
+              v-if="!activeFile.isPreviewTab"
               :segments="breadcrumbSegments"
               :files="files"
               :active-file-key="activeFileKey"
@@ -639,8 +642,14 @@ window.__MBB.define("components/workbench/NotebookSpread", (require, _exports, m
               @toggle-svg-mode="toggleSvgMode"
             />
 
+            <PreviewView
+              v-if="activeFile.isPreviewTab"
+              :key="activeFileKey"
+              :file="activeFile"
+              :files="files"
+            />
             <ExtensionDetailView
-              v-if="activeFile.isExtensionTab && activePreviewExt"
+              v-else-if="activeFile.isExtensionTab && activePreviewExt"
               :ext="activePreviewExt"
               :ext-busy="extBusy"
               :loading-details="loadingPreviewDetails"

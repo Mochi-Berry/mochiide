@@ -99,7 +99,7 @@ window.__MBB.define("components/modals/CommandPalette", (_require, _exports, mod
       quickItems: { type: Array, default: () => [] },
       quickPlaceholder: { type: String, default: "Select an option to open a Remote Window" }
     },
-    emits: ["close", "open-file", "run-command", "open-symbol", "search-web"],
+    emits: ["close", "open-file", "run-command", "open-symbol", "search-web", "goto-line"],
     setup(props, { emit }) {
       const query = ref("");
       const sel = ref(0);
@@ -110,7 +110,7 @@ window.__MBB.define("components/modals/CommandPalette", (_require, _exports, mod
         () => props.open,
         (open) => {
           if (!open) return;
-          query.value = props.mode === "command" ? ">" : "";
+          query.value = ({ command: ">", goto: ":", symbol: "@", help: "?" })[props.mode] || "";
           sel.value = 0;
           nextTick(() => {
             const el = inputRef.value;
@@ -124,7 +124,7 @@ window.__MBB.define("components/modals/CommandPalette", (_require, _exports, mod
 
       const prefix = computed(() => {
         const first = String(query.value || "").trimStart()[0] || "";
-        return [">", "@", "#", "?"].includes(first) ? first : "";
+        return [">", "@", "#", "?", ":"].includes(first) ? first : "";
       });
       const term = computed(() => {
         const q = String(query.value || "");
@@ -136,6 +136,7 @@ window.__MBB.define("components/modals/CommandPalette", (_require, _exports, mod
         if (prefix.value === "@") return "symbol-file";
         if (prefix.value === "#") return "symbol-workspace";
         if (prefix.value === "?") return "help";
+        if (prefix.value === ":") return "goto-line";
         if (props.mode === "quick") return "quick";
         return "file";
       });
@@ -175,6 +176,14 @@ window.__MBB.define("components/modals/CommandPalette", (_require, _exports, mod
             });
           }
           rows.sort((a, b) => b.sort - a.sort);
+        } else if (activeMode.value === "goto-line") {
+          const m = /^(\d+)(?::(\d+))?$/.exec(t);
+          if (m) {
+            const line = parseInt(m[1], 10);
+            const col = m[2] ? parseInt(m[2], 10) : 1;
+            const label = col > 1 ? `Go to Line ${line}, Column ${col}` : `Go to Line ${line}`;
+            rows.push({ kind: "goto", icon: "→", label, desc: "current file", hl: escapeHtml(label), ref: { line, col } });
+          }
         } else if (activeMode.value === "help") {
           for (const item of props.helpItems) {
             const hit = t ? fuzzy(`${item.label} ${item.shortcut || ""}`, t) : { score: 1, indexes: [] };
@@ -241,6 +250,7 @@ window.__MBB.define("components/modals/CommandPalette", (_require, _exports, mod
         if (row.kind === "command") emit("run-command", row.ref.id);
         else if (row.kind === "file") emit("open-file", row.ref);
         else if (row.kind === "symbol") emit("open-symbol", row.ref);
+        else if (row.kind === "goto") emit("goto-line", row.ref);
         else if (row.kind === "web") emit("search-web", row.ref.q);
         emit("close");
       }
@@ -280,6 +290,7 @@ window.__MBB.define("components/modals/CommandPalette", (_require, _exports, mod
           case "symbol-file": return "Symbols in file";
           case "symbol-workspace": return "Symbols in workspace";
           case "help": return "Shortcuts";
+          case "goto-line": return "Go to Line";
           case "quick": return "Remote";
           default: return "Files";
         }
@@ -290,6 +301,7 @@ window.__MBB.define("components/modals/CommandPalette", (_require, _exports, mod
           case "symbol-file": return "@";
           case "symbol-workspace": return "#";
           case "help": return "?";
+          case "goto-line": return ":";
           case "quick": return "><";
           default: return "🔎";
         }
@@ -300,6 +312,7 @@ window.__MBB.define("components/modals/CommandPalette", (_require, _exports, mod
           case "symbol-file": return "symbol in the open file (@)";
           case "symbol-workspace": return "symbol in the workspace (#)";
           case "help": return "type to filter shortcuts (?)";
+          case "goto-line": return "line or line:column (:)";
           case "quick": return props.quickPlaceholder;
           default: return "search files by path, or the internet";
         }
@@ -353,6 +366,7 @@ window.__MBB.define("components/modals/CommandPalette", (_require, _exports, mod
             <span>@ symbols (file)</span>
             <span># symbols (workspace)</span>
             <span>? shortcuts</span>
+            <span>: line</span>
           </div>
         </div>
       </div>

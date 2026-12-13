@@ -578,9 +578,39 @@ const SKIP_PROPS = new Set(["then", "toJSON", "constructor", "prototype", "__esM
  * (e.g. "window.createWebviewPanel" used by ms-python.python), so missing host features
  * show up in the summary instead of as an obscure "undefined is not a function".
  */
+function makeApiStub(label) {
+  const fn = function () { return makeApiStub(`${label}()`); };
+  const own = Object.create(null); // values the extension assigns (item.name = "Ruby Version")
+  return new Proxy(fn, {
+    get(t, prop) {
+      if (prop in own) return own[prop];
+      if (prop === "prototype") return t.prototype;
+      if (prop === "then") return undefined; // never look like a Promise
+      if (prop === Symbol.toPrimitive) return () => "";
+      if (prop === Symbol.iterator) return function* () {};
+      if (prop === "toString" || prop === "toJSON") return () => "";
+      if (prop === "dispose") return () => {};
+      if (prop === "__mbbStub") return label;
+      if (typeof prop === "string" && /^on[A-Z]/.test(prop)) return () => ({ dispose() {} });
+      return makeApiStub(`${label}.${String(prop)}`);
+    },
+    set(_t, prop, value) { own[prop] = value; return true; },
+    construct() { return makeApiStub(`new ${label}`); }
+  });
+}
+
 export function watchMissingApi(api, { extensionId = "", root = "vscode", depth = 2 } = {}) {
   if (!api || typeof api !== "object" || typeof Proxy !== "function") return api;
   const stubs = new Map();
+  const isPlainObject = (v) => !!v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype;
+  const tolerant = (obj, label) => new Proxy(obj, {
+    get(t, prop, receiver) {
+      if (typeof prop !== "string" || prop in t || SKIP_PROPS.has(prop) || prop.startsWith("_")) return Reflect.get(t, prop, receiver);
+      noteGap("vscode-api", `${label}.${prop}`, { extension: extensionId });
+      if (/^on[A-Z]/.test(prop)) return () => ({ dispose() {} });
+      return makeApiStub(`${label}.${prop}`);
+    }
+  });
   const wrap =(target, path, level) => new Proxy(target, {
     get(t, prop, receiver) {
       const value = Reflect.get(t, prop, receiver);
@@ -605,9 +635,20 @@ export function watchMissingApi(api, { extensionId = "", root = "vscode", depth 
         if (/^on[A-Z]/.test(prop)) {
           return () => ({ dispose() {} });
         }
+        // a missing function inside a namespace (vscode.languages.createLanguageStatusItem ...):
+        // hand out a do-nothing stand-in whose results accept any property read, write or call
+        if (level >= 2) return makeApiStub(`${path}.${prop}`);
         return undefined;
       }
       if (level < depth && value && typeof value === "object" && !Array.isArray(value)) return wrap(value, `${path}.${prop}`, level + 1);
+      // objects a namespace function hands back (createTreeView(), createLanguageStatusItem() ...)
+      // get the same tolerance: a member the shim lacks becomes a logged do-nothing stand-in
+      if (level >= 2 && typeof value === "function" && !/^[A-Z]/.test(prop)) {
+        return function (...args) {
+          const result = Reflect.apply(value, t, args);
+          return isPlainObject(result) ? tolerant(result, `${path}.${prop}()`) : result;
+        };
+      }
       return value;
     }
   });

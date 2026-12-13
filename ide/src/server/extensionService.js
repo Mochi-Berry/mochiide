@@ -75,6 +75,10 @@ const THEMES_STORE_DIR = `${IDE_DIR}/themes`;
 /** themes shipped with the IDE (ide/themes): Mochi themes + VS Code's own built-in themes, read-only */
 const BUILTIN_THEMES_DIR = `${IDE_ROOT}/themes`;
 const EXT_REGISTRY_FILE = `${IDE_DIR}/extensions.json`;
+/** built-in extensions: shipped with the IDE (ide/extensions/default) and the user's own
+ *  (.ide/extensions/default). They are never downloaded; Install only switches them on. */
+const BUILTIN_EXT_SUBDIR = "default";
+const BUILTIN_EXT_DIRS = [`${IDE_ROOT}/extensions/${BUILTIN_EXT_SUBDIR}`, `${EXT_STORE_DIR}/${BUILTIN_EXT_SUBDIR}`];
 const DOWNLOAD_TMP_DIR = `${IDE_DIR}/tmp`;
 const MOCHI_MODULES_DIR = `${IDE_DIR}/mochi_modules`;
 const NODE_MODULES_DIR = `${IDE_DIR}/node_modules`;
@@ -882,8 +886,8 @@ function dirSizeBytes(dir, budget = { n: 4000 }) {
   return total;
 }
 
-function inspectInstalledExtensionDir(dirName, regMeta = {}) {
-  const fullDir = `${EXT_STORE_DIR}/${dirName}`;
+function inspectInstalledExtensionDir(dirName, regMeta = {}, baseDir = EXT_STORE_DIR) {
+  const fullDir = `${baseDir}/${dirName}`;
   const located = locateManifestRoot(fullDir, false);
   if (!located) return null;
 
@@ -995,6 +999,7 @@ export function listAllExtensions() {
   const installedList = [];
 
   for (const dirName of listDirSafe(EXT_STORE_DIR)) {
+    if (dirName === BUILTIN_EXT_SUBDIR) continue;
     const meta = Object.values(reg.extensions).find((e) => e.dirName === dirName) || reg.extensions[dirName] || {};
     const inspected = inspectInstalledExtensionDir(dirName, meta);
     if (inspected) {
@@ -1005,8 +1010,68 @@ export function listAllExtensions() {
   return {
     host: detectHostPlatform(),
     storeDir: EXT_STORE_DIR,
-    extensions: installedList
+    extensions: installedList,
+    builtin: listBuiltinExtensions(reg)
   };
+}
+
+/** Built-in extensions, read from their folders like any installed extension (manifest, README,
+ *  CHANGELOG, icon, contributes). reg.builtin[id] = { installed, enabled }. */
+export function listBuiltinExtensions(reg = loadRegistryState()) {
+  const out = [];
+  const seen = new Set();
+  const states = (reg && reg.builtin) || {};
+  for (const base of BUILTIN_EXT_DIRS) {
+    for (const dirName of listDirSafe(base)) {
+      let inspected = null;
+      try { inspected = inspectInstalledExtensionDir(dirName, {}, base); } catch { inspected = null; }
+      if (!inspected || seen.has(inspected.id)) continue;
+      seen.add(inspected.id);
+      const st = states[inspected.id] || {};
+      const installed = st.installed === true;
+      out.push({
+        ...inspected,
+        builtin: true,
+        builtinSource: base === BUILTIN_EXT_DIRS[0] ? "ide" : "user",
+        format: "built-in",
+        installed,
+        enabled: installed && st.enabled !== false,
+        trusted: true,
+        hostState: installed ? inspected.hostState : null,
+        moreInfo: {
+          ...inspected.moreInfo,
+          marketplaceUrl: "",
+          installedAt: st.installedAt || "",
+          sizeBytes: dirSizeBytes(inspected.extRoot),
+          builtinPath: inspected.extRoot
+        }
+      });
+    }
+  }
+  return out;
+}
+
+function findBuiltin(id, reg) {
+  return listBuiltinExtensions(reg).find((e) => e.id === id) || null;
+}
+
+/** Install / uninstall / enable / disable a built-in extension (files are never touched). */
+export function setBuiltinExtensionState({ id, installed, enabled }) {
+  ensureStoreDirs();
+  const reg = loadRegistryState();
+  if (!findBuiltin(id, reg)) throw new Error(`Built-in extension '${id}' not found.`);
+  reg.builtin = reg.builtin || {};
+  const cur = reg.builtin[id] || {};
+  const next = { ...cur };
+  if (installed !== undefined) {
+    next.installed = Boolean(installed);
+    if (next.installed && !cur.installed) { next.installedAt = new Date().toISOString(); next.enabled = true; }
+  }
+  if (enabled !== undefined) next.enabled = Boolean(enabled);
+  if (next.installed === false || next.enabled === false) deactivateExtension(id);
+  reg.builtin[id] = next;
+  saveRegistryState(reg);
+  return listAllExtensions();
 }
 
 export function searchOpenVsxMarketplace(query = "", limit = 12) {
@@ -1051,7 +1116,9 @@ export function searchOpenVsxMarketplace(query = "", limit = 12) {
 }
 
 export function getExtensionDetails({ id = "", namespace = "", name = "" } = {}) {
-  const { extensions } = listAllExtensions();
+  const { extensions, builtin } = listAllExtensions();
+  const builtinMatch = builtin.find((e) => e.id === id);
+  if (builtinMatch) return { ok: true, details: builtinMatch };
   const localMatch = extensions.find((e) => e.id === id);
   if (localMatch) {
     const moreInfo = { ...(localMatch.moreInfo || {}), sizeBytes: localMatch.extRoot ? dirSizeBytes(localMatch.extRoot) : 0 };
@@ -1293,9 +1360,10 @@ export function installFromOpenVsx({ namespace, name, version = "" }) {
   });
 }
 
-export function toggleExtensionState({ id, enabled, autoUpdate, trusted }) {
+export function toggleExtensionState({ id, enabled, autoUpdate, trusted, installed }) {
   ensureStoreDirs();
   const reg = loadRegistryState();
+  if (findBuiltin(id, reg)) return setBuiltinExtensionState({ id, installed, enabled });
   const cur = reg.extensions[id] || {};
   reg.extensions[id] = {
     ...cur,
@@ -1314,6 +1382,7 @@ export function toggleExtensionState({ id, enabled, autoUpdate, trusted }) {
 export function uninstallExtension(id) {
   deactivateExtension(id);
   const reg = loadRegistryState();
+  if (findBuiltin(id, reg)) return setBuiltinExtensionState({ id, installed: false });
   const meta = reg.extensions[id];
   if (meta?.dirName) {
     removeDirRecursive(`${EXT_STORE_DIR}/${meta.dirName}`, EXT_STORE_DIR);
@@ -1331,8 +1400,8 @@ export function uninstallExtension(id) {
 }
 
 export async function activateInstalledExtension(id) {
-  const { extensions } = listAllExtensions();
-  const target = extensions.find((e) => e.id === id);
+  const { extensions, builtin } = listAllExtensions();
+  const target = extensions.find((e) => e.id === id) || builtin.find((e) => e.id === id && e.installed);
   if (!target) throw new Error(`Extension '${id}' not found on disk.`);
   if (!target.enabled) throw new Error(`Extension '${id}' is disabled.`);
   return await activateExtension(target, WORKSPACE_ROOT);

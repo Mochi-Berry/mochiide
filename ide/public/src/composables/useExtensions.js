@@ -1,6 +1,7 @@
 window.__MBB.define("composables/useExtensions", (require, exports) => {
   const { computed, reactive, ref } = window.Vue;
   const { apiClient } = require("services/apiClient");
+  const builtinExt = require("services/builtinExtensions");
   const { Y2K_PASTEL_THEME, applyThemeToDocument, migrateThemeId, DEFAULT_THEME_ID } = require("services/vscodeThemeEngine");
 
   function readFileAsBase64(file) {
@@ -83,6 +84,13 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
       // install responses carry the new extension: its theme gets applied
       scheduleThemeRefresh(data.extension && data.extension.id ? data.extension.id : "");
       if (data.host) hostInfo.value = data.host;
+      // built-in extensions (ide/extensions/default): same record shape, kept apart from the store
+      if (Array.isArray(data.builtin)) {
+        builtinExt.sync(data.builtin);
+        for (const ext of data.builtin) {
+          previewExtMap[ext.id] = { ...(previewExtMap[ext.id] || {}), ...ext };
+        }
+      }
       if (Array.isArray(data.extensions)) {
         extensions.value = data.extensions;
         for (const ext of extensions.value) {
@@ -90,6 +98,8 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
         }
         // Mark uninstalled previews cleanly if removed from disk
         const liveIds = new Set(extensions.value.map((e) => e.id));
+        // built-ins live in data.builtin, not in the store list: never mark them as removed here
+        for (const b of builtinExt.list) liveIds.add(b.id);
         for (const cachedId of Object.keys(previewExtMap)) {
           if (!liveIds.has(cachedId) && previewExtMap[cachedId]?.installed) {
             previewExtMap[cachedId] = {
@@ -305,6 +315,12 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
 
     async function toggleInstall(idOrObj) {
       const id = typeof idOrObj === "string" ? idOrObj : idOrObj?.id;
+      const builtinTarget = builtinExt.find(id);
+      if (builtinTarget) {
+        await runBuiltin(builtinTarget, { installed: !builtinTarget.installed },
+          builtinTarget.installed ? `Uninstalled ${builtinTarget.name}` : `Installed ${builtinTarget.name}`);
+        return;
+      }
       const target =
         extensions.value.find((e) => e.id === id) ||
         marketplaceResults.value.find((e) => e.id === id);
@@ -328,7 +344,33 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
       }
     }
 
+    async function runBuiltin(target, patch, okMessage) {
+      extBusy.value = true;
+      extError.value = "";
+      try {
+        const data = await apiClient.toggleExtensionState({ id: target.id, ...patch });
+        hydrateExtensionPayload(data);
+        extMessage.value = okMessage;
+      } catch (err) {
+        extError.value = String(err && err.message ? err.message : "Request failed");
+      } finally {
+        extBusy.value = false;
+      }
+    }
+
+    // a built-in changed from elsewhere (Install action of a notification, MochiBrowser page)
+    window.addEventListener("mbbide:builtin-ext", (e) => {
+      const payload = e && e.detail && e.detail.payload;
+      if (payload) hydrateExtensionPayload(payload);
+    });
+
     async function toggleEnable(id) {
+      const builtinTarget = builtinExt.find(id);
+      if (builtinTarget) {
+        await runBuiltin(builtinTarget, { enabled: !builtinTarget.enabled },
+          `${!builtinTarget.enabled ? "Enabled" : "Disabled"} ${builtinTarget.name}`);
+        return;
+      }
       const target = extensions.value.find((e) => e.id === id);
       if (!target) return;
       extBusy.value = true;

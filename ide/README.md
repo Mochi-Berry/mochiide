@@ -9,6 +9,37 @@ back to disk.
 
 Release history lives in [`CHANGELOG.md`](CHANGELOG.md).
 
+### Unreleased (after v0.0.4_alpha)
+
+- **Command Palette** gains the VS Code view commands: Toggle Full Screen (`F11`), Toggle Keyboard (extra keys),
+  Zen Mode (`Ctrl+K Z`), sidebar/panel toggles, Show Explorer/Search/SCM/Debug/Extensions, Problems (`Ctrl+Shift+M`),
+  Debug Console (`Ctrl+Shift+Y`), Go to Line (`Ctrl+G`) / Symbol (`Ctrl+Shift+O`), Reload Window, notifications.
+- **Preview editor**: Markdown / README preview (`Ctrl+Shift+V`, `Ctrl+K V` to the side), HTML preview rendered
+  natively in a Shadow DOM (scripts only on request, in a sandboxed frame), both from the palette and the Explorer menu.
+- **Built-in extensions** are real extension folders in `ide/extensions/default/` (shipped with the IDE) and
+  `.ide/extensions/default/` (your own). The Extensions view reads their manifest, README, CHANGELOG and icon like a
+  marketplace extension; Install / Enable / Disable is stored on the server (`.ide/extensions.json`), so every device sees
+  the same state. MochiBrowser lives in `ide/extensions/default/mochibrowser-extide`, also published as its own repository
+  [Mochi-Berry/mochibrowser-extide](https://github.com/Mochi-Berry/mochibrowser-extide).
+- **Extension host**: the `vscode` shim gained the classes, enums and namespaces that language-client extensions extend
+  (`TypeHierarchyItem`, `InlayHint`, `l10n`, `tests`, `notebooks`, `chat`, ...), `getConfiguration()` returns the
+  extension's declared defaults, missing namespace functions become logged no-op stand-ins, and `activate()` is awaited
+  for at most 8 s (the rest goes on in the background). Live Preview and Ruby LSP now activate. Extension cards show an
+  Active / Disabled badge.
+- **Title bar** keeps the ⌨ extra-keys button on every device (also in the palette: *View: Toggle Keyboard*).
+- **MochiBrowser** (built-in extension, Extensions › BUILT-IN): pages are fetched by the server
+  (`GET /api/browser/fetch`) and drawn natively (Reader) or in a sandboxed srcdoc frame (Full); links, GET forms,
+  back/forward and search (Bing, falling back to Brave / DuckDuckGo) stay inside the IDE.
+- **Mochi Setup** writes `berry.json` to disk, lists the installed `mochi_modules`, can generate
+  `scripts/build.sh` + `scripts/build.cmd`, and *Save & Run* runs the real command of each mode
+  (`/api/mochisetup/info`, `/api/mochisetup/run`).
+- **Source Control** works like VS Code: Commit / Sync Changes / Publish Branch button with a dropdown
+  (Amend, Commit & Push, Commit & Sync), `···` menu, stash, and a Graph with incoming/outgoing commits and ref badges.
+- **Mochi Agent**: agent picker, sandbox levels, agent settings, `/` commands, `@` pins (file, folder, path, URL),
+  `+` attach from Explorer or device files, and in-bubble answer / approval cards (`clarify` tool).
+- The terminal panel's tab strip no longer snaps or jumps back while you scroll it on a phone.
+- More of the UI follows the English ↔ Indonesian switch (`scripts/lang/strings-vscode2.txt`).
+
 ### New in v0.0.4_alpha
 
 - **Stack renamed to HRVM**: **H**onoJS + **R**spack + **V**ueJS 3 + **M**ochiBerry. The old
@@ -21,7 +52,7 @@ Release history lives in [`CHANGELOG.md`](CHANGELOG.md).
 
 - **One repository layout**: the Gradle hosts (`androidApp`, `desktopApp`, `iosApp`, `shared`,
   `server`, `mini-linux`) sit at the repository root next to `ide/`; there is no `kmp/` folder any
-  more. CI lives in the root `.github/workflows/` (`build.yml`, `mochiberry.yml`).
+  more. CI lives in the root `.github/workflows/build.yml` (the MochiBerry matrix is a job in it).
 - **Android works 100% offline**: the APK's Alpine image carries MochiBerry (`mbjs`, and `node` =
   MochiBerry's Node layer) with no Node.js and no download. The IDE bundle ships the pure-JS
   `hono` it imports, native modules are found in `/usr/lib/mochiberry`, and the serve loop no
@@ -56,7 +87,7 @@ The project uses the **HRVM stack**:
 - **Load Folder** in the New Project dialog, plus an **Open Folder** toolbar button.
 - Server-side folder picker that browses the machine running the UI server.
 - Automatic save with debounce, plus explicit save with `Ctrl+S`.
-- Quick Open (`Ctrl+P`), shortcuts help (`F1`), and VS Code-style workspace keys.
+- Quick Open (`Ctrl+P`), Command Palette (`F1` / `Ctrl+Shift+P`), and VS Code-style workspace keys.
 - Starter projects written to disk under `MBBIDE_PROJECTS_ROOT`.
 - MochiBerry engine status and sample execution through `mbjs`.
 - Optional hotspot/remote-workspace mode hosted by the embedded mbjs server.
@@ -150,7 +181,13 @@ browser machine. The picker is intended for local or trusted remote access.
 | Focus explorer | `Ctrl+Shift+E` |
 | Refresh workspace tree | `Ctrl+Shift+R` |
 | Close active tab | `Ctrl+W` |
-| Show keyboard shortcuts | `F1` |
+| Command Palette | `F1` / `Ctrl+Shift+P` |
+| Keyboard shortcuts reference | `Ctrl+K Ctrl+R` |
+| Toggle full screen | `F11` |
+| Toggle Zen Mode | `Ctrl+K Z` |
+| Toggle panel | `Ctrl+J` |
+| Go to line | `Ctrl+G` |
+| Markdown preview | `Ctrl+Shift+V` (`Ctrl+K V` to the side) |
 | Close dialog or drawer | `Esc` |
 
 `Cmd` works in place of `Ctrl` on macOS. Full details: [docs/SHORTCUTS.md](docs/SHORTCUTS.md).
@@ -197,7 +234,12 @@ Rspack runs on MochiBerry through the Node layer (`mochi_modules/node`, launched
 | `POST` | `/api/workspace/project` | Create a starter project on disk |
 | `POST` | `/api/workspace/project/load` | Load a known/saved project |
 | `POST` | `/api/workspace/project/close` | Close the current project |
-| `POST` | `/api/workspace/setup` | Update Mochi Setup and `berry.json` |
+| `POST` | `/api/workspace/setup` | Update Mochi Setup; writes `berry.json` (and `scripts/build.*` with `writeScripts`) |
+| `GET` | `/api/mochisetup/info` | `berry.json`, entry file, `mbjs`/`mbjsc` and installed modules |
+| `POST` | `/api/mochisetup/run` | Run the project with the real command of its mode (owner only) |
+| `GET` | `/api/browser/fetch?url=...` | MochiBrowser page fetch (owner only; never the IDE server itself) |
+| `GET` | `/api/scm/graph?limit=...` | Commit graph with refs, incoming and outgoing commits |
+| `POST` | `/api/scm/stash` | Stash `push` / `pop` / `apply` / `drop` / `list` |
 | `GET` | `/api/engine/status` | MochiBerry engine availability |
 | `POST` | `/api/engine/run` | Run code through `mbjs` |
 | `GET` | `/healthz` | UI server health and stack name |

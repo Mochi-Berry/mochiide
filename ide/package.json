@@ -6,6 +6,7 @@
   "type": "module",
   "main": "src/server.js",
   "scripts": {
+    "test": "node scripts/test.mjs",
     "start": "node scripts/mbjs.js mbjs -m src/server.js",
     "start:mochiberry": "node scripts/mbjs.js mbjs -m src/server.js",
     "start:mbjs": "node scripts/mbjs.js mbjs -m src/server.js",
@@ -21,7 +22,8 @@
   "dependencies": {
     "@hono/node-server": "^2.1.11",
     "hono": "^5.0.0",
-    "vue": "^3.5.13"
+    "vue": "^3.5.13",
+    "vue-router": "^4.6.5"
   },
   "devDependencies": {
     "@rspack/cli": "^2.3.6",

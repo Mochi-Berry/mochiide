@@ -41,6 +41,17 @@ The server speaks plain JSON over POST (no SSE stream). Methods:
 `ide_missing_features`, `ide_debug_summary`, `ide_debug_gaps`, `ide_debug_search`,
 `ide_debug_report`, `ide_read_log` (`boot|ide|parameter|gaps`), `ide_debug_summary`,
 `ide_mark_log`, `ide_api` (escape hatch for any `/api/*` route).
+`ide_workspace_fingerprint` (cheap hash of the on-disk tree: call twice to see if files changed outside the IDE),
+`ide_extensions` (list / details / activate installed VS Code extensions).
+
+### Preferences
+`ide_prefs_export` (portable bundle: theme, layout, language, flags, agent settings), `ide_prefs_import`
+(restore a bundle, per-key fallback), `ide_prefs_snapshots` (list / restore the last 20 backups in
+`.ide/preferences/backups`; owner only).
+
+### DevTools (over CDP; needs a reachable browser debugging port)
+`ide_devtools_network` (network waterfall with timings), `ide_devtools_profile` (start/stop a V8 CPU profile),
+`ide_devtools_heap` (heap snapshot with retainers).
 
 ### Live UI control (workbench must be open & visible)
 `ide_ui_click`, `ide_ui_fill`, `ide_ui_hotkey`, `ide_ui_wait`, `ide_ui_state`,

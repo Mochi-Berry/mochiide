@@ -20,7 +20,14 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
   }
 
   /** IDE tools exposed to Hermes (names/params follow Hermes' own tool names). */
-  function buildIdeTools() {
+  /**
+   * ctx.gateCommand(command) -> Promise<{ ok, reason }>: the sandbox decides (and may ask the user)
+   * ctx.gateWrite(path)      -> Promise<{ ok, reason }>
+   * ctx.askUser({ question, choices, multi }) -> Promise<string>: an answer box inside the chat bubble
+   */
+  function buildIdeTools(ctx = {}) {
+    const gateCommand = ctx.gateCommand || (async () => ({ ok: true }));
+    const gateWrite = ctx.gateWrite || (async () => ({ ok: true }));
     async function findKeyByPath(path) {
       const ws = await apiClient.getWorkspace();
       const clean = String(path || "").replace(/\\/g, "/").replace(/^\/+/, "");
@@ -33,6 +40,8 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         description: "Run a shell command (cmd.exe) in the workspace root and return its output.",
         parameters: { type: "object", properties: { command: { type: "string", description: "Command line to run" } }, required: ["command"] },
         handler: async ({ command }) => {
+          const gate = await gateCommand(String(command || ""));
+          if (!gate.ok) return `Error: command not run — ${gate.reason || "denied by the user"}`;
           const res = await apiClient.execTerminalCommand({ command: String(command || ""), shellMode: "cmd" });
           return clip(`exit_code: ${res && res.exitCode}\n${(res && (res.output || res.stderr || res.error)) || ""}`);
         }
@@ -51,6 +60,8 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         description: "Create or overwrite a text file in the workspace with the given content.",
         parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] },
         handler: async ({ path, content }) => {
+          const gate = await gateWrite(String(path || ""));
+          if (!gate.ok) return `Error: file not written — ${gate.reason || "denied by the user"}`;
           let key = await findKeyByPath(path);
           if (!key) {
             const created = await apiClient.createWorkspaceFile(String(path || ""));
@@ -71,9 +82,70 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
           const files = (res && (res.files || res.results)) || [];
           return clip(files.map((x) => x.path || x.name || JSON.stringify(x)).join("\n") || "No matches.");
         }
-      }
+      },
+      ...(ctx.askUser ? [{
+        // Hermes Agent's clarify tool (also Claude Code's AskUserQuestion / opencode's question):
+        // the question shows in the chat with its choices and a free-text answer box
+        name: "clarify",
+        description: "Ask the user a clarifying question when the request is ambiguous or a decision is theirs. Give 2-4 short choices when they exist; the user can also type their own answer. Returns the user's answer.",
+        parameters: {
+          type: "object",
+          properties: {
+            question: { type: "string", description: "The question, one or two sentences" },
+            choices: { type: "array", items: { type: "string" }, description: "Optional suggested answers (2-4)" },
+            multi: { type: "boolean", description: "Allow picking several choices" }
+          },
+          required: ["question"]
+        },
+        handler: async ({ question, choices, multi }) => {
+          const answer = await ctx.askUser({
+            question: String(question || ""),
+            choices: Array.isArray(choices) ? choices.map(String).filter(Boolean).slice(0, 6) : [],
+            multi: Boolean(multi)
+          });
+          return answer ? `User answered: ${answer}` : "The user did not answer.";
+        }
+      }] : [])
     ];
   }
+
+  /* sandbox levels for the agent's shell commands and file writes */
+  const SANDBOX_KEY = "mbbide_agent_sandbox_v1";
+  const SANDBOX_LEVELS = [
+    { id: "strict", icon: "🔒", label: "Ask before every command", desc: "Every shell command and file write waits for your OK." },
+    { id: "ask", icon: "🛡", label: "Ask for risky commands", desc: "Dangerous commands (rm -rf, format, force push…) and sensitive files need your OK." },
+    { id: "full", icon: "⚡", label: "Full access", desc: "Run everything except hard-blocked commands without asking." }
+  ];
+  function loadSandbox() {
+    try {
+      const v = JSON.parse(window.localStorage.getItem(SANDBOX_KEY) || "{}");
+      return { level: SANDBOX_LEVELS.some((l) => l.id === v.level) ? v.level : "ask", readOnly: Boolean(v.readOnly) };
+    } catch (_e) {
+      return { level: "ask", readOnly: false };
+    }
+  }
+
+  /* Hermes-style slash commands (typed at the start of the composer) */
+  const SLASH_COMMANDS = [
+    { cmd: "/help", desc: "Show the commands" },
+    { cmd: "/new", desc: "Start a new chat" },
+    { cmd: "/clear", desc: "Clear this conversation" },
+    { cmd: "/retry", desc: "Send the last message again" },
+    { cmd: "/undo", desc: "Remove the last exchange" },
+    { cmd: "/stop", desc: "Stop the running answer" },
+    { cmd: "/model", desc: "Pick the model" },
+    { cmd: "/provider", desc: "Set up providers & gateway" },
+    { cmd: "/agent", arg: "host|hermes|assistant", desc: "Switch the agent" },
+    { cmd: "/think", arg: "default|off|low|medium|high", desc: "Set the reasoning effort" },
+    { cmd: "/sandbox", arg: "strict|ask|full", desc: "Set the sandbox level" },
+    { cmd: "/tools", desc: "List the agent's tools" },
+    { cmd: "/todo", desc: "Show the task list" },
+    { cmd: "/title", arg: "name", desc: "Rename this chat" },
+    { cmd: "/history", desc: "Open the chat history" },
+    { cmd: "/diary", desc: "Open the agent diary" },
+    { cmd: "/scm", desc: "Show the Git working tree" },
+    { cmd: "/settings", desc: "Open the agent settings" }
+  ];
 
   const CHAT_STORAGE_KEY = "mbbide_agent_chats_v1";
   const WIDTH_STORAGE_KEY = "mbbide_right_panel_width_v1";
@@ -251,13 +323,19 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         const items = list.slice(0, 50).map((f) => ({ ...f, id: f.type + ":" + f.path }));
         if (mentionMode.value === "mention") {
           const typed = mentionQuery.value.trim();
-          const isUrl = /^https?:\/\/\S+$/i.test(typed);
-          items.unshift({
-            id: "url",
-            type: "url",
-            path: typed,
-            label: isUrl ? "🔗 Mention this URL" : "🔗 Attach URL…"
-          });
+          const isUrl = /^(https?:\/\/|www\.)\S+$/i.test(typed);
+          const looksPath = !isUrl && /^(~|\/|[A-Za-z]:[\\/]|\.{1,2}[\\/])|[\\/]/.test(typed);
+          const head = [];
+          if (isUrl) head.push({ id: "url", type: "url", path: /^www\./i.test(typed) ? "https://" + typed : typed, label: trText("Pin this URL") + ": " + typed });
+          else head.push({ id: "url", type: "url", path: "", label: trText("Pin a URL… (type https://…)") });
+          if (looksPath && !items.some((f) => f.path === typed.replace(/\/+$/, ""))) {
+            head.push({ id: "path", type: "path", path: typed, label: trText("Pin this path") + ": " + typed });
+          }
+          // the folder being browsed (query ends with "/") can be pinned itself
+          if (/\/$/.test(typed) && workspaceFiles.value.some((f) => f.type === "folder" && f.path === typed.replace(/\/+$/, ""))) {
+            head.push({ id: "this-folder", type: "pin-folder", path: typed.replace(/\/+$/, ""), label: trText("Pin this folder") + ": " + typed });
+          }
+          items.unshift(...head);
         }
         return items;
       });
@@ -327,20 +405,35 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
       function chooseMention(item) {
         if (!item) return;
         if (item.type === "url") {
-          let url = String(item.path || "").trim();
+          const url = String(item.path || "").trim();
           if (!/^https?:\/\//i.test(url)) {
-            url = String(window.prompt("URL to mention (https://...)") || "").trim();
-          }
-          if (!/^https?:\/\//i.test(url)) {
-            mentionOpen.value = false;
+            // no URL typed yet: put "https://" after the @ so the user types it in place
+            replaceMentionToken("@https://");
+            nextTick(() => {
+              const el = composerInputRef.value;
+              if (!el) return;
+              const pos = el.value.trimEnd().length;
+              composerText.value = el.value.trimEnd();
+              nextTick(() => { el.setSelectionRange(pos, pos); onComposerInput(); });
+            });
             return;
           }
           replaceMentionToken("@" + url);
           return;
         }
+        if (item.type === "path" || item.type === "pin-folder") {
+          const p = String(item.path || "").trim();
+          replaceMentionToken(/[\s"]/.test(p) ? '@"' + p + '"' : "@" + p + (item.type === "pin-folder" ? "/" : ""));
+          return;
+        }
         if (item.type === "folder") {
-          mentionQuery.value = String(item.path || "").replace(/\/+$/, "") + "/";
-          mentionIndex.value = 0;
+          if (item.browse) {
+            mentionQuery.value = String(item.path || "").replace(/\/+$/, "") + "/";
+            mentionIndex.value = 0;
+            return;
+          }
+          const p = String(item.path || "").replace(/\/+$/, "") + "/";
+          replaceMentionToken(/[\s"]/.test(p) ? '@"' + p + '"' : "@" + p);
           return;
         }
         if (mentionMode.value === "attach") {
@@ -459,14 +552,26 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             blocks.push("<url>" + token + "</url>");
             continue;
           }
-          if (folders.has(token.replace(/\/+$/, ""))) continue;
-          if (seen.has(token)) continue;
-          seen.add(token);
+          const bare = token.replace(/\/+$/, "");
+          if (seen.has(bare)) continue;
+          seen.add(bare);
+          // a pinned folder: its file list (the agent reads what it needs with read_file)
+          const inside = workspaceFiles.value.filter((f) => f.type === "file" && f.path.startsWith(bare + "/")).map((f) => f.path);
+          if (folders.has(bare) || token.endsWith("/") || inside.length) {
+            blocks.push('<folder path="' + bare + '">\n' + (inside.slice(0, 200).join("\n") || "(no files known in the workspace; list it with the terminal tool)") + (inside.length > 200 ? "\n… " + (inside.length - 200) + " more" : "") + "\n</folder>");
+            continue;
+          }
           blocks.push(await readAttachmentBlock(token));
         }
         for (const att of fileList || []) {
           if (!att || !att.path || seen.has(att.path)) continue;
           seen.add(att.path);
+          if (att.device) {
+            blocks.push(att.inline != null
+              ? '<file path="' + att.name + '" source="device">\n' + clip(String(att.inline), 16000) + "\n</file>"
+              : "[device file] " + att.name + (att.note ? " — " + att.note : ""));
+            continue;
+          }
           blocks.push(await readAttachmentBlock(att.path));
         }
         if (!blocks.length) return text;
@@ -538,6 +643,289 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         const target = session || activeSession.value;
         const ctl = target ? hermesAborts.get(`${target.id}:${pane}`) : null;
         if (ctl) ctl.abort();
+        // a question waiting for an answer in that pane is dropped too
+        for (const [id, pending] of askResolvers) {
+          if (target && pending.key === `${target.id}:${pane}`) answerAsk(pending.msg, "", true);
+        }
+      }
+
+      /* ---- questions inside the chat bubble (clarify tool + sandbox approvals) ---- */
+      const askResolvers = new Map(); // message id -> { resolve, msg, key }
+      function askInPane(session, pane, { question, choices = [], multi = false, kind = "clarify", detail = "" }) {
+        const list = pane === "main" ? session.messages : (session.sideMessages || (session.sideMessages = []));
+        const msg = {
+          id: makeId("ask"),
+          role: "assistant",
+          text: "",
+          ask: { kind, question, detail, choices, multi, picked: [], draft: "", answer: null, skipped: false },
+          ts: Date.now()
+        };
+        list.push(msg);
+        const live = list[list.length - 1]; // the reactive copy
+        persistSessions();
+        scrollMessages(pane === "main" ? messagesRef : sideMessagesRef);
+        return new Promise((resolve) => askResolvers.set(live.id, { resolve, msg: live, key: `${session.id}:${pane}` }));
+      }
+      function answerAsk(msg, answer, skipped = false) {
+        if (!msg || !msg.ask || msg.ask.answer !== null) return;
+        msg.ask.answer = String(answer || "");
+        msg.ask.skipped = Boolean(skipped);
+        const pending = askResolvers.get(msg.id);
+        askResolvers.delete(msg.id);
+        persistSessions();
+        if (pending) pending.resolve(msg.ask.answer);
+      }
+      function toggleAskChoice(msg, choice) {
+        if (!msg.ask || msg.ask.answer !== null) return;
+        if (!msg.ask.multi) { answerAsk(msg, choice); return; }
+        const i = msg.ask.picked.indexOf(choice);
+        if (i >= 0) msg.ask.picked.splice(i, 1);
+        else msg.ask.picked.push(choice);
+      }
+      function submitAsk(msg) {
+        if (!msg.ask || msg.ask.answer !== null) return;
+        const parts = [...(msg.ask.multi ? msg.ask.picked : []), String(msg.ask.draft || "").trim()].filter(Boolean);
+        if (!parts.length) return;
+        answerAsk(msg, parts.join("; "));
+      }
+      function onAskKeydown(e, msg) {
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submitAsk(msg); }
+      }
+
+      /* ---- sandbox: who decides before the agent runs a command / writes a file ---- */
+      const sandbox = ref(loadSandbox());
+      const sandboxMenuOpen = ref(false);
+      const sessionAllowAll = new Set(); // session ids where the user chose "Allow for this chat"
+      function setSandbox(patch) {
+        sandbox.value = { ...sandbox.value, ...patch };
+        try { window.localStorage.setItem(SANDBOX_KEY, JSON.stringify(sandbox.value)); } catch (_e) { /* private mode */ }
+      }
+      const sandboxLevel = computed(() => SANDBOX_LEVELS.find((l) => l.id === sandbox.value.level) || SANDBOX_LEVELS[1]);
+      const ALLOW_ONCE = "Allow once";
+      const ALLOW_CHAT = "Allow for this chat";
+      const DENY = "Deny";
+      async function approve(session, pane, question, detail) {
+        if (sessionAllowAll.has(session.id)) return { ok: true };
+        const answer = await askInPane(session, pane, { kind: "approval", question, detail, choices: [ALLOW_ONCE, ALLOW_CHAT, DENY] });
+        if (answer === ALLOW_CHAT) { sessionAllowAll.add(session.id); return { ok: true }; }
+        if (answer === ALLOW_ONCE) return { ok: true };
+        if (!answer) return { ok: false, reason: "the user did not answer" };
+        if (answer === DENY) return { ok: false, reason: "denied by the user" };
+        return { ok: false, reason: "the user said: " + answer };
+      }
+      function agentToolCtx(session, pane) {
+        return {
+          gateCommand: async (command) => {
+            const verdict = hermesjs.assessCommand(command, { sandboxed: sandbox.value.level === "strict" });
+            if (verdict.tier === "hardline") return { ok: false, reason: "blocked (" + (verdict.description || verdict.patternKey) + ")" };
+            if (sandbox.value.level === "full") return { ok: true };
+            if (verdict.tier === "safe") return { ok: true };
+            return approve(session, pane, trText("Run this command?"), command + (verdict.description && sandbox.value.level !== "strict" ? "\n⚠ " + verdict.description : ""));
+          },
+          gateWrite: async (path) => {
+            if (sandbox.value.readOnly) return { ok: false, reason: "the sandbox is read-only" };
+            const sensitive = hermesjs.isSensitiveWritePath(path);
+            if (sandbox.value.level === "full" && !sensitive) return { ok: true };
+            if (sandbox.value.level === "ask" && !sensitive) return { ok: true };
+            return approve(session, pane, trText("Write this file?"), path + (sensitive ? "\n⚠ sensitive file" : ""));
+          },
+          askUser: ({ question, choices, multi }) => askInPane(session, pane, { question, choices, multi })
+        };
+      }
+
+      /* ---- agent picker + agent settings (top bar) ---- */
+      const agentMenuOpen = ref(false);
+      const settingsMenuOpen = ref(false);
+      const AGENTS = [
+        { id: "hermes", icon: "☤", label: "Hermes Agent", desc: "LLM agent with tools (terminal, files, search, todo, clarify)" },
+        { id: "host", icon: "⌘", label: "Host Exec", desc: "Run shell commands on this machine" },
+        { id: "assistant", icon: "✦", label: "Assistant", desc: "Tips and quick commands, no model" }
+      ];
+      const currentAgent = computed(() => AGENTS.find((a) => a.id === composerMode.value) || AGENTS[1]);
+      function pickAgent(id) {
+        selectMode(id);
+        agentMenuOpen.value = false;
+      }
+      function closeTopMenus() {
+        agentMenuOpen.value = false;
+        settingsMenuOpen.value = false;
+        sandboxMenuOpen.value = false;
+      }
+      // the pop-ups are fixed to the viewport (the panel clips anything that leaves it)
+      const topPopStyle = ref({});
+      function toggleTopMenu(which, ev) {
+        const cur = { agent: agentMenuOpen, settings: settingsMenuOpen, sandbox: sandboxMenuOpen }[which];
+        const next = !cur.value;
+        const btn = ev && ev.currentTarget && ev.currentTarget.getBoundingClientRect ? ev.currentTarget : document.querySelector(".ag-" + which + "-btn");
+        if (next && btn) {
+          const r = btn.getBoundingClientRect();
+          const width = Math.min(280, window.innerWidth - 16);
+          const left = Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8));
+          topPopStyle.value = { position: "fixed", left: left + "px", top: r.bottom + 4 + "px", right: "auto", width: width + "px", maxHeight: Math.max(160, window.innerHeight - r.bottom - 16) + "px" };
+        }
+        closeTopMenus();
+        moreMenuOpen.value = false;
+        cur.value = next;
+      }
+      function openIdeSettings(section) {
+        closeTopMenus();
+        window.dispatchEvent(new CustomEvent("mbbide:open-settings", { detail: section || "" }));
+      }
+
+      /* ---- + : attach from the workspace (Explorer) or from the device (Files / DocumentsUI) ---- */
+      const plusMenuOpen = ref(false);
+      const deviceFileRef = ref(null);
+      const TEXT_LIMIT = 512 * 1024;
+      function openDevicePicker() {
+        plusMenuOpen.value = false;
+        const el = deviceFileRef.value;
+        if (el) { el.value = ""; el.click(); }
+      }
+      function readFileAs(file, how) {
+        return new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(r.result);
+          r.onerror = () => reject(r.error || new Error("read failed"));
+          if (how === "text") r.readAsText(file);
+          else r.readAsDataURL(file);
+        });
+      }
+      async function onDeviceFiles(e) {
+        const files = Array.from((e.target && e.target.files) || []);
+        for (const f of files) {
+          const name = f.name || "file";
+          const media = isMediaPath(name) || /^(image|audio|video)\//.test(f.type || "");
+          const path = "device://" + name;
+          if (attachments.value.some((a) => a.path === path)) continue;
+          let inline = null;
+          let note = "";
+          try {
+            if (!media && f.size <= TEXT_LIMIT) inline = await readFileAs(f, "text");
+            else if (media && f.size <= 4 * 1024 * 1024 && /^image\//.test(f.type || "")) note = "image " + (f.type || "") + ", " + f.size + " bytes";
+            else note = (f.type || "binary") + ", " + f.size + " bytes (content not sent)";
+          } catch (err) {
+            note = "could not read: " + (err && err.message ? err.message : String(err));
+          }
+          attachments.value.push({ path, name, isMedia: media, inline, note, device: true });
+        }
+        nextTick(() => composerInputRef.value && composerInputRef.value.focus());
+      }
+      function attachFromWorkspace() {
+        plusMenuOpen.value = false;
+        openAttachmentPicker();
+      }
+
+      /* ---- / : Hermes-style slash commands ---- */
+      const slashIndex = ref(0);
+      const slashResults = computed(() => {
+        const text = composerText.value;
+        if (!/^\/\S*$/.test(text)) return [];
+        const q = text.toLowerCase();
+        return SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q));
+      });
+      const slashOpen = computed(() => slashResults.value.length > 0 && !mentionOpen.value);
+      watch(() => composerText.value, () => { slashIndex.value = 0; });
+      function chooseSlash(c) {
+        if (!c) return;
+        composerText.value = c.arg ? c.cmd + " " : c.cmd;
+        nextTick(() => {
+          const el = composerInputRef.value;
+          if (!el) return;
+          el.focus();
+          el.setSelectionRange(composerText.value.length, composerText.value.length);
+          if (!c.arg) sendMainMessage();
+        });
+      }
+      function openSlashMenu() {
+        if (!composerText.value.startsWith("/")) composerText.value = "/";
+        nextTick(() => composerInputRef.value && composerInputRef.value.focus());
+      }
+      /** the slash commands the panel itself handles; false = not one of them */
+      function runSlashCommand(text, session, targetMessages) {
+        const [head, ...rest] = String(text || "").trim().split(/\s+/);
+        const arg = rest.join(" ").trim();
+        const say = (t, ui = true) => targetMessages.push({ id: makeId("msg"), role: "assistant", text: t, ui, ts: Date.now() });
+        switch (head) {
+          case "/help":
+            say(trText("Commands:") + "\n" + SLASH_COMMANDS.map((c) => `${c.cmd}${c.arg ? " <" + c.arg + ">" : ""} — ${trText(c.desc)}`).join("\n") + "\n\n" + trText("@ mentions a file, folder, path or URL · + attaches from the workspace or the device."));
+            return true;
+          case "/new":
+            createNewChat();
+            return true;
+          case "/retry": {
+            const lastUser = [...targetMessages].reverse().find((m) => m.role === "user" && !String(m.text || "").startsWith("/"));
+            if (!lastUser) { say(trText("Nothing to retry.")); return true; }
+            composerText.value = lastUser.text === "(attachments)" ? "" : lastUser.text;
+            attachments.value = (lastUser.attachments || []).filter((a) => !String(a.path).startsWith("device://"));
+            nextTick(sendMainMessage);
+            return true;
+          }
+          case "/undo": {
+            let i = targetMessages.length - 1;
+            while (i >= 0 && targetMessages[i].role !== "user") i--;
+            if (i < 0) { say(trText("Nothing to undo.")); return true; }
+            targetMessages.splice(i);
+            const entry = hermesAgents.get(`${session.id}:main`);
+            if (entry) {
+              const msgs = entry.agent.messages;
+              let j = msgs.length - 1;
+              while (j >= 0 && msgs[j].role !== "user") j--;
+              if (j >= 0) msgs.splice(j);
+            }
+            return true;
+          }
+          case "/stop":
+            stopHermes("main", session);
+            return true;
+          case "/model":
+          case "/provider":
+            hermesSetupOpen.value = true;
+            return true;
+          case "/agent":
+          case "/mode": {
+            const id = arg.toLowerCase();
+            if (AGENTS.some((a) => a.id === id)) { selectMode(id); say(trText("Agent:") + " " + currentAgent.value.label); }
+            else agentMenuOpen.value = true;
+            return true;
+          }
+          case "/think": {
+            const v = arg.toLowerCase();
+            if (["default", "off", "low", "medium", "high"].includes(v)) { mainThink.value = v; say(trText("Reasoning effort:") + " " + v); }
+            else say(trText("Reasoning effort:") + " " + mainThink.value + "  (default|off|low|medium|high)");
+            return true;
+          }
+          case "/sandbox": {
+            const v = arg.toLowerCase();
+            if (SANDBOX_LEVELS.some((l) => l.id === v)) { setSandbox({ level: v }); say(trText("Sandbox:") + " " + trText(sandboxLevel.value.label)); }
+            else sandboxMenuOpen.value = true;
+            return true;
+          }
+          case "/tools": {
+            const tools = [...buildIdeTools({ askUser: () => Promise.resolve("") }), ...diary.tools("main"), hermesjs.makeTodoTool(todoStoreFor(`${session.id}:main`))];
+            say(tools.map((t) => `• ${t.name} — ${String(t.description || "").split(". ")[0]}`).join("\n"));
+            return true;
+          }
+          case "/todo": {
+            const todos = todoStoreFor(`${session.id}:main`).read ? todoStoreFor(`${session.id}:main`).read() : [];
+            say(todos && todos.length ? todos.map((t) => `${t.status === "completed" ? "☑" : t.status === "in_progress" ? "▶" : "☐"} ${t.content}`).join("\n") : trText("No tasks yet."));
+            return true;
+          }
+          case "/title":
+            if (arg) { session.title = arg.slice(0, 60); say(trText("Chat renamed.")); }
+            return true;
+          case "/history":
+            toggleHistory(true);
+            return true;
+          case "/diary":
+            sideQuestionOpen.value = true;
+            diaryOpen.value = true;
+            return true;
+          case "/settings":
+            settingsMenuOpen.value = true;
+            return true;
+          default:
+            return false;
+        }
       }
 
       /* ---- diary (shared notebook, editable) ---- */
@@ -704,7 +1092,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             reasoningEffort: choice.think,
             providerLabel: provider.name,
             systemPrompt: () => systemPromptFor(session, pane),
-            tools: [...buildIdeTools(), ...diary.tools(pane), hermesjs.makeTodoTool(todoStoreFor(key))]
+            tools: [...buildIdeTools(agentToolCtx(session, pane)), ...diary.tools(pane), hermesjs.makeTodoTool(todoStoreFor(key))]
           });
           if (entry) {
             agent.messages = entry.agent.messages; // keep the conversation across model switches
@@ -1042,6 +1430,20 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
       async function sendMainMessage() {
         const text = composerText.value.trim();
         const pendingAttachments = attachments.value.slice();
+        // panel slash commands (/stop also while an answer is running)
+        if (text.startsWith("/") && activeSession.value) {
+          const s = activeSession.value;
+          const head = text.split(/\s+/)[0];
+          const silent = ["/new", "/stop", "/undo", "/retry", "/model", "/provider", "/history", "/diary", "/settings"].includes(head);
+          if (SLASH_COMMANDS.some((c) => c.cmd === head) && head !== "/clear" && head !== "/scm" && (!isSending.value || head === "/stop")) {
+            composerText.value = "";
+            if (!silent) s.messages.push({ id: makeId("msg"), role: "user", text, ts: Date.now() });
+            runSlashCommand(text, s, s.messages);
+            persistSessions();
+            scrollMessages(messagesRef);
+            return;
+          }
+        }
         if ((!text && !pendingAttachments.length) || isSending.value) return;
         const session = activeSession.value;
         if (!session) return;
@@ -1112,6 +1514,17 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
       }
 
       function onComposerKeydown(e) {
+        if (slashOpen.value) {
+          const items = slashResults.value;
+          if (e.key === "ArrowDown") { e.preventDefault(); slashIndex.value = (slashIndex.value + 1) % items.length; return; }
+          if (e.key === "ArrowUp") { e.preventDefault(); slashIndex.value = (slashIndex.value - 1 + items.length) % items.length; return; }
+          if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && items[slashIndex.value] && items[slashIndex.value].cmd !== composerText.value.trim())) {
+            e.preventDefault();
+            chooseSlash(items[slashIndex.value]);
+            return;
+          }
+          if (e.key === "Escape") { e.preventDefault(); composerText.value = ""; return; }
+        }
         if (mentionOpen.value) {
           if (["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) {
             onMentionKeydown(e);
@@ -1228,6 +1641,23 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
       function handleDocPointerDown(e) {
         if (moreMenuOpen.value && moreMenuRef.value && !moreMenuRef.value.contains(e.target)) {
           moreMenuOpen.value = false;
+        }
+        const inPop = e.target && e.target.closest && e.target.closest(".ag-pop-wrap");
+        if (!inPop) {
+          closeTopMenus();
+          plusMenuOpen.value = false;
+        }
+      }
+      // inspector / MCP hook: ask a question in the active chat (resolves with the answer)
+      window.__mbbAgent = {
+        ask: (question, choices = [], kind = "clarify", detail = "") => activeSession.value ? askInPane(activeSession.value, "main", { question, choices, kind, detail }) : Promise.resolve(""),
+        slash: (text) => { composerText.value = String(text || ""); return sendMainMessage(); },
+        sandbox: () => ({ ...sandbox.value })
+      };
+      // a question left unanswered by a page reload cannot be answered any more
+      for (const s of sessions.value) {
+        for (const m of [...(s.messages || []), ...(s.sideMessages || [])]) {
+          if (m && m.ask && m.ask.answer === null) { m.ask.answer = ""; m.ask.skipped = true; m.ask.expired = true; }
         }
       }
 
@@ -1368,6 +1798,33 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         copyText,
         startResize,
         resetWidth,
+        answerAsk,
+        toggleAskChoice,
+        submitAsk,
+        onAskKeydown,
+        sandbox,
+        sandboxMenuOpen,
+        sandboxLevel,
+        SANDBOX_LEVELS,
+        setSandbox,
+        agentMenuOpen,
+        settingsMenuOpen,
+        AGENTS,
+        currentAgent,
+        pickAgent,
+        toggleTopMenu,
+        topPopStyle,
+        openIdeSettings,
+        plusMenuOpen,
+        deviceFileRef,
+        openDevicePicker,
+        onDeviceFiles,
+        attachFromWorkspace,
+        slashOpen,
+        slashResults,
+        slashIndex,
+        chooseSlash,
+        openSlashMenu,
         emit
       };
     },
@@ -1415,6 +1872,100 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
           </div>
 
           <div class="ag-topbar-right">
+            <div class="ag-pop-wrap">
+              <button
+                type="button"
+                class="ag-icon-btn ag-agent-btn"
+                :class="{ active: agentMenuOpen }"
+                :title="'AI Agent: ' + currentAgent.label"
+                aria-haspopup="menu"
+                @click.stop="toggleTopMenu('agent', $event)"
+              ><span class="ico-emoji" aria-hidden="true">🤖</span><i class="ico-code codicon codicon-copilot" aria-hidden="true"></i></button>
+              <div v-if="agentMenuOpen" class="ag-more-menu ag-top-pop" :style="topPopStyle" role="menu" @click.stop>
+                <div class="ag-pop-title">AI Agent</div>
+                <button
+                  v-for="a in AGENTS"
+                  :key="a.id"
+                  type="button"
+                  role="menuitemradio"
+                  class="ag-more-item ag-pop-row"
+                  :class="{ current: composerMode === a.id }"
+                  :aria-checked="composerMode === a.id ? 'true' : 'false'"
+                  @click="pickAgent(a.id)"
+                >
+                  <span class="ag-pop-ic">{{ a.icon }}</span>
+                  <span class="ag-pop-text"><span class="ag-pop-label">{{ a.label }}</span><span class="ag-pop-desc">{{ a.desc }}</span></span>
+                  <span class="ag-pop-check">{{ composerMode === a.id ? '✓' : '' }}</span>
+                </button>
+                <div class="ag-more-sep"></div>
+                <button type="button" class="ag-more-item" @click="hermesSetupOpen = true; toggleTopMenu('agent')"><span>⚙</span><span>Setup providers &amp; gateway…</span></button>
+              </div>
+            </div>
+
+            <div class="ag-pop-wrap">
+              <button
+                type="button"
+                class="ag-icon-btn ag-sandbox-btn"
+                :class="{ active: sandboxMenuOpen, ['sb-' + sandbox.level]: true }"
+                :title="'Sandbox: ' + sandboxLevel.label"
+                aria-haspopup="menu"
+                @click.stop="toggleTopMenu('sandbox', $event)"
+              ><span class="ico-emoji" aria-hidden="true">{{ sandboxLevel.icon }}</span><i class="ico-code codicon" :class="sandbox.level === 'full' ? 'codicon-unlock' : 'codicon-shield'" aria-hidden="true"></i></button>
+              <div v-if="sandboxMenuOpen" class="ag-more-menu ag-top-pop" :style="topPopStyle" role="menu" @click.stop>
+                <div class="ag-pop-title">Sandbox</div>
+                <button
+                  v-for="l in SANDBOX_LEVELS"
+                  :key="l.id"
+                  type="button"
+                  role="menuitemradio"
+                  class="ag-more-item ag-pop-row"
+                  :class="{ current: sandbox.level === l.id }"
+                  :aria-checked="sandbox.level === l.id ? 'true' : 'false'"
+                  @click="setSandbox({ level: l.id })"
+                >
+                  <span class="ag-pop-ic">{{ l.icon }}</span>
+                  <span class="ag-pop-text"><span class="ag-pop-label">{{ l.label }}</span><span class="ag-pop-desc">{{ l.desc }}</span></span>
+                  <span class="ag-pop-check">{{ sandbox.level === l.id ? '✓' : '' }}</span>
+                </button>
+                <div class="ag-more-sep"></div>
+                <label class="ag-more-item ag-pop-toggle">
+                  <input type="checkbox" :checked="sandbox.readOnly" @change="setSandbox({ readOnly: $event.target.checked })" />
+                  <span>Read-only workspace (block file writes)</span>
+                </label>
+                <div class="ag-pop-note">Hard-blocked commands (rm -rf /, disk format, fork bombs…) never run.</div>
+              </div>
+            </div>
+
+            <div class="ag-pop-wrap">
+              <button
+                type="button"
+                class="ag-icon-btn ag-settings-btn"
+                :class="{ active: settingsMenuOpen }"
+                title="Agent Settings"
+                aria-haspopup="menu"
+                @click.stop="toggleTopMenu('settings', $event)"
+              ><span class="ico-emoji" aria-hidden="true">⚙</span><i class="ico-code codicon codicon-settings-gear" aria-hidden="true"></i></button>
+              <div v-if="settingsMenuOpen" class="ag-more-menu ag-top-pop" :style="topPopStyle" role="menu" @click.stop>
+                <div class="ag-pop-title">Agent Settings</div>
+                <button type="button" class="ag-more-item" @click="hermesSetupOpen = true; toggleTopMenu('settings')"><span>☤</span><span>Models, providers &amp; system prompt…</span></button>
+                <div class="ag-more-item ag-pop-think">
+                  <span>💭</span><span>Reasoning effort</span>
+                  <select :value="mainThink" @change="mainThink = $event.target.value" @click.stop>
+                    <option value="default">Default</option>
+                    <option value="off">Off</option>
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </div>
+                <button type="button" class="ag-more-item" @click="toggleTopMenu('sandbox')"><span>{{ sandboxLevel.icon }}</span><span>Sandbox: {{ sandboxLevel.label }}</span></button>
+                <button type="button" class="ag-more-item" @click="sideQuestionOpen = true; diaryOpen = true; toggleTopMenu('settings')"><span>📓</span><span>Open Agent Diary</span></button>
+                <div class="ag-more-sep"></div>
+                <button type="button" class="ag-more-item" @click="openIdeSettings('mcp')"><span>🔌</span><span>MCP &amp; Agent Bridge…</span></button>
+                <button type="button" class="ag-more-item" @click="openIdeSettings('')"><span>⚙️</span><span>Open Settings</span></button>
+              </div>
+            </div>
+
             <div ref="moreMenuRef" class="ag-more-wrap">
               <button
                 type="button"
@@ -1525,7 +2076,42 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                     <summary>💭 Thinking{{ m.streaming && !m.text ? '…' : '' }}</summary>
                     <pre>{{ m.thinking }}</pre>
                   </details>
-                  <div v-if="m.tool" class="ag-tool-card" :class="{ done: m.toolDone, failed: m.toolError }">
+                  <div v-if="m.ask" class="ag-ask-card" :class="['ask-' + m.ask.kind, { answered: m.ask.answer !== null }]">
+                    <div class="ag-ask-head">
+                      <span class="ag-ask-ic" aria-hidden="true">{{ m.ask.kind === 'approval' ? '🛡' : '❓' }}</span>
+                      <span class="ag-ask-q" :data-i18n-skip="m.ask.kind === 'clarify' ? '' : null">{{ m.ask.question }}</span>
+                    </div>
+                    <pre v-if="m.ask.detail" class="ag-ask-detail">{{ m.ask.detail }}</pre>
+                    <template v-if="m.ask.answer === null">
+                      <div v-if="m.ask.choices.length" class="ag-ask-choices" :data-i18n-skip="m.ask.kind === 'clarify' ? '' : null">
+                        <button
+                          v-for="(c, ci) in m.ask.choices"
+                          :key="ci"
+                          type="button"
+                          class="ag-ask-choice"
+                          :class="{ picked: m.ask.picked.includes(c), deny: m.ask.kind === 'approval' && ci === m.ask.choices.length - 1 }"
+                          @click="toggleAskChoice(m, c)"
+                        ><span class="ag-ask-num">{{ ci + 1 }}</span>{{ c }}</button>
+                      </div>
+                      <div class="ag-ask-input-row">
+                        <textarea
+                          v-model="m.ask.draft"
+                          rows="1"
+                          class="ag-ask-input"
+                          :placeholder="m.ask.kind === 'approval' ? 'Or tell the agent what to do instead…' : (m.ask.choices.length ? 'Other answer…' : 'Type your answer…')"
+                          @keydown="onAskKeydown($event, m)"
+                        ></textarea>
+                        <button type="button" class="ag-ask-send" title="Send answer" :disabled="!String(m.ask.draft || '').trim() && !(m.ask.multi && m.ask.picked.length)" @click="submitAsk(m)">➔</button>
+                      </div>
+                      <button type="button" class="ag-ask-skip" @click="answerAsk(m, '', true)">Skip</button>
+                    </template>
+                    <div v-else class="ag-ask-answer">
+                      <template v-if="m.ask.expired">⏱ Expired (page reloaded)</template>
+                      <template v-else-if="m.ask.skipped">↷ Skipped</template>
+                      <template v-else><span class="ag-ask-arrow">↳</span> <span data-i18n-skip>{{ m.ask.answer }}</span></template>
+                    </div>
+                  </div>
+                  <div v-else-if="m.tool" class="ag-tool-card" :class="{ done: m.toolDone, failed: m.toolError }">
                     <div class="ag-tool-head">
                       <span class="ag-tool-check" aria-hidden="true">{{ m.toolDone ? (m.toolError ? '×' : '✓') : '' }}</span>
                       <span class="ag-tool-name">{{ m.toolName || m.command }}</span>
@@ -1570,9 +2156,26 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                   @close="hermesSetupOpen = false"
                 />
                 <div class="ag-composer">
+                  <div v-if="slashOpen" class="ag-mention-pop ag-slash-pop" role="listbox" aria-label="Commands">
+                    <div class="ag-mention-head"><span>Commands</span><span class="ag-slash-hint">↑↓ · Tab</span></div>
+                    <div class="ag-mention-list">
+                      <button
+                        v-for="(c, ci) in slashResults"
+                        :key="c.cmd"
+                        type="button"
+                        role="option"
+                        class="ag-mention-item ag-slash-item"
+                        :class="{ active: ci === slashIndex }"
+                        @mousedown.prevent="chooseSlash(c)"
+                      >
+                        <span class="ag-slash-cmd">{{ c.cmd }}<span v-if="c.arg" class="ag-slash-arg"> &lt;{{ c.arg }}&gt;</span></span>
+                        <span class="ag-slash-desc">{{ c.desc }}</span>
+                      </button>
+                    </div>
+                  </div>
                   <div v-if="mentionOpen" class="ag-mention-pop">
                     <div class="ag-mention-head">
-                      <span>{{ mentionMode === 'attach' ? 'Attach file from workspace' : 'Mention file, media, or URL' }}</span>
+                      <span>{{ mentionMode === 'attach' ? 'Attach file from workspace' : 'Pin a file, folder, path or URL' }}</span>
                       <button type="button" class="ag-mini-act" title="Close" @click="mentionOpen = false">×</button>
                     </div>
                     <input
@@ -1592,8 +2195,15 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                         :class="{ active: idx === mentionIndex }"
                         @mousedown.prevent="chooseMention(item)"
                       >
-                        <span class="ag-mention-ic">{{ item.type === 'folder' ? '📁' : item.type === 'url' ? '🔗' : (item.isMedia ? '🖼' : '📄') }}</span>
-                        <span class="ag-mention-path">{{ item.type === 'url' ? (item.label || item.path) : item.path }}</span>
+                        <span class="ag-mention-ic">{{ item.type === 'folder' || item.type === 'pin-folder' ? '📁' : item.type === 'url' ? '🔗' : item.type === 'path' ? '📍' : (item.isMedia ? '🖼' : '📄') }}</span>
+                        <span class="ag-mention-path">{{ item.label || item.path }}</span>
+                        <span
+                          v-if="item.type === 'folder'"
+                          class="ag-mention-browse"
+                          role="button"
+                          title="Open folder"
+                          @mousedown.prevent.stop="chooseMention({ ...item, browse: true })"
+                        >›</span>
                       </button>
                       <div v-if="!mentionResults.length" class="ag-mention-empty">No matching files</div>
                     </div>
@@ -1601,7 +2211,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
 
                   <div v-if="attachments.length" class="ag-attach-tray">
                     <span v-for="att in attachments" :key="att.path" class="ag-attach-chip" :title="att.path">
-                      {{ att.isMedia ? '🖼' : '📎' }} {{ att.name }}
+                      {{ att.device ? '📱' : att.isMedia ? '🖼' : '📎' }} {{ att.name }}
                       <button type="button" class="ag-attach-x" title="Remove attachment" @click="removeAttachment(att.path)">×</button>
                     </span>
                   </div>
@@ -1617,9 +2227,17 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                   ></textarea>
                   <div class="ag-composer-footer">
                     <div class="ag-composer-tools">
-                      <button type="button" class="ag-chip-btn" title="Attach a workspace file" @click="openAttachmentPicker">+</button>
-                      <button type="button" class="ag-chip-btn" title="Mention file, media, or URL" @click="openMentionPicker">@</button>
-                      <button type="button" class="ag-chip-btn" title="Commands" @click="insertQuickToken('/help')">/</button>
+                      <div class="ag-pop-wrap ag-plus-wrap">
+                        <button type="button" class="ag-chip-btn" :class="{ active: plusMenuOpen }" title="Attach (Explorer or device Files)" aria-haspopup="menu" @click.stop="plusMenuOpen = !plusMenuOpen">+</button>
+                        <div v-if="plusMenuOpen" class="ag-more-menu ag-plus-pop" role="menu" @click.stop>
+                          <button type="button" class="ag-more-item" @click="attachFromWorkspace"><span>📂</span><span>From the workspace (Explorer)…</span></button>
+                          <button type="button" class="ag-more-item" @click="openDevicePicker"><span>📱</span><span>From the device (Files)…</span></button>
+                          <button type="button" class="ag-more-item" @click="plusMenuOpen = false; openMentionPicker()"><span>🔗</span><span>Pin a URL, folder or path…</span></button>
+                        </div>
+                        <input ref="deviceFileRef" type="file" multiple class="ag-device-file" tabindex="-1" aria-hidden="true" @change="onDeviceFiles" />
+                      </div>
+                      <button type="button" class="ag-chip-btn" title="Pin a file, folder, path or URL" @click="openMentionPicker">@</button>
+                      <button type="button" class="ag-chip-btn" title="Commands" @click="openSlashMenu">/</button>
                       <AgentModelMenu
                         :mode="composerMode"
                         :providers="hermesProviders"
