@@ -26,8 +26,9 @@ import * as os from "mbjs:os";
 import * as std from "mbjs:std";
 
 const SELF_DIR = (() => {
-    let p = decodeURIComponent(String(import.meta.url).slice(7));
-    if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1);           // file:///E:/x -> E:/x
+    // import.meta.url is a file:// URL in browsers but a plain path in mbjs ("E:/x/index.js").
+    let p = decodeURIComponent(String(import.meta.url)).replace(/^file:\/\//, "");
+    if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1);           // file:///E:/x -> /E:/x -> E:/x
     return p.slice(0, p.lastIndexOf("/"));
 })();
 
