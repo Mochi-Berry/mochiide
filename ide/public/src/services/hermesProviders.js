@@ -1,14 +1,30 @@
-window.__MBB.define("services/hermesProviders", (_require, exports) => {
+(function (root, factory) {
+  const api = factory(root);
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  if (root && root.__MBB && typeof root.__MBB.define === "function") {
+    root.__MBB.define("services/hermesProviders", (_require, exports) => Object.assign(exports, api));
+  }
+})(typeof window !== "undefined" ? window : globalThis, function hermesProvidersFactory(root) {
   /*
    * Provider + gateway settings for hermesjs (Agent panel "Hermes" mode).
-   * Providers are OpenAI-compatible endpoints; their model lists come from GET {baseUrl}/models.
+   * Providers are OpenAI-compatible endpoints; their model lists come from GET {api}/models.
    * The optional gateway (LiteLLM / OpenRouter-style proxy, or any OpenAI-compatible router)
    * receives every request instead of the provider, optionally with "provider/model" names.
+   *
+   * Everything that used to be fixed is resolved dynamically:
+   *   - storage: localStorage in the IDE, an in-memory map in Node/tests;
+   *   - API root: /models is probed at {base} and {base}/v1 (or {base} without /v1);
+   *     the winner is remembered and reused for chat completions;
+   *   - model list: fetched through the same endpoint resolution the agent uses
+   *     (gateway + provider prefix), so menu ids always match what is sent;
+   *   - settings: deep-merged over the defaults, so partial/old payloads never leave holes.
    */
   const PROVIDERS_KEY = "mbbide_hermes_providers_v1";
   const SETTINGS_KEY = "mbbide_hermes_settings_v1";
   const MODELS_CACHE_KEY = "mbbide_hermes_models_cache_v1";
+  const RESOLVED_BASE_KEY = "mbbide_hermes_resolved_base_v1";
   const MODELS_TTL_MS = 10 * 60 * 1000;
+  const MODELS_TIMEOUT_MS = 20000;
 
   const PRESETS = [
     { name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", slug: "openrouter" },
@@ -37,16 +53,45 @@ window.__MBB.define("services/hermesProviders", (_require, exports) => {
     "summary of what you found or changed — never paste raw command output as your whole answer.\n" +
     "Use diary_write for decisions or progress worth remembering across chats.";
 
-  // Neutral on purpose: no language or behaviour rules here. The user's own instructions live in
-  // diary.md (Guide section), which the agent is pointed to and which is included below.
-  const DEFAULT_SYSTEM_PROMPT =
-    "You are Hermes Agent inside MochiBerry BundleIDE.\n" +
-    "diary.md is your guide and the memory you share with the user: read it (diary_read) and follow " +
-    "its Guide section. Its latest content is included below.";
+  // Neutral on purpose: the prompt itself lives in the IDE (Settings > Hermes, or diary.md's
+  // Guide) so nothing is hardcoded here. This is only the empty default.
+  const DEFAULT_SYSTEM_PROMPT = "";
+
+  /* ---------------- dynamic storage (localStorage, else memory) ---------------- */
+  const memStore = new Map();
+  function localStorageRef() {
+    try {
+      if (root && root.localStorage) return root.localStorage;
+    } catch (_e) {
+      /* not available */
+    }
+    return null;
+  }
+  function storageGet(key) {
+    try {
+      const ls = localStorageRef();
+      if (ls) return ls.getItem(key);
+    } catch (_e) {
+      /* private mode / denied */
+    }
+    return memStore.has(key) ? memStore.get(key) : null;
+  }
+  function storageSet(key, value) {
+    try {
+      const ls = localStorageRef();
+      if (ls) {
+        ls.setItem(key, value);
+        return;
+      }
+    } catch (_e) {
+      /* quota / denied */
+    }
+    memStore.set(key, value);
+  }
 
   function readJson(key, fallback) {
     try {
-      const raw = window.localStorage.getItem(key);
+      const raw = storageGet(key);
       return raw ? JSON.parse(raw) : fallback;
     } catch (_e) {
       return fallback;
@@ -54,46 +99,128 @@ window.__MBB.define("services/hermesProviders", (_require, exports) => {
   }
   function writeJson(key, value) {
     try {
-      window.localStorage.setItem(key, JSON.stringify(value));
+      storageSet(key, JSON.stringify(value));
     } catch (_e) {
-      /* quota / private mode */
+      /* not serializable: keep memory copy */
     }
+  }
+
+  /** Deep merge: objects merge, arrays/scalars from `extra` win. */
+  function deepMerge(base, extra) {
+    if (Array.isArray(base) || Array.isArray(extra)) return extra !== undefined ? extra : base;
+    if (base && extra && typeof base === "object" && typeof extra === "object") {
+      const out = { ...base };
+      for (const k of Object.keys(extra)) out[k] = deepMerge(base[k], extra[k]);
+      return out;
+    }
+    return extra !== undefined ? extra : base;
   }
 
   function makeId() {
     return `prov_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   }
 
+  /* ---------------- dynamic URL / endpoint resolution ---------------- */
+  function normalizeUrl(url) {
+    return String(url || "").trim().replace(/\/+$/, "");
+  }
+
+  function slugFromUrl(url) {
+    const m = normalizeUrl(url).match(/^https?:\/\/([^/:]+)/i);
+    if (!m) return "";
+    const host = m[1].toLowerCase();
+    const parts = host.split(".").filter(Boolean);
+    const core = parts.find((p) => !["api", "www", "com", "net", "org", "io", "ai", "dev"].includes(p));
+    return (core || parts[0] || "").replace(/[^a-z0-9_-]/g, "");
+  }
+
+  /** Candidate API roots for a base URL: as typed, then with /v1 appended or stripped. */
+  function apiCandidates(baseUrl) {
+    const u = normalizeUrl(baseUrl);
+    if (!u) return [];
+    const out = [u];
+    const m = u.match(/\/v(\d+)$/i);
+    if (m) out.push(u.slice(0, -m[0].length));
+    else out.push(`${u}/v1`);
+    return Array.from(new Set(out.filter(Boolean)));
+  }
+
+  const resolvedBase = readJson(RESOLVED_BASE_KEY, {}) || {};
+  function rememberBase(rawUrl, apiBase) {
+    const key = normalizeUrl(rawUrl);
+    if (!key || !apiBase || apiBase === key) return;
+    resolvedBase[key] = normalizeUrl(apiBase);
+    writeJson(RESOLVED_BASE_KEY, resolvedBase);
+  }
+  /** Best API root for a base URL: the probed winner, else the URL exactly as typed. */
+  function resolveApiBase(baseUrl) {
+    const u = normalizeUrl(baseUrl);
+    return resolvedBase[u] || u;
+  }
+
+  /* ---------------- dynamic fetch ---------------- */
+  async function doFetch(url, { headers = {}, timeoutMs = MODELS_TIMEOUT_MS } = {}) {
+    const f = (root && typeof root.fetch === "function" ? root.fetch : typeof fetch === "function" ? fetch : null);
+    if (!f) throw new Error("fetch is not available in this environment");
+    const ctl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+    try {
+      return await f(url, { headers, ...(ctl ? { signal: ctl.signal } : {}) });
+    } catch (err) {
+      if (ctl && ctl.signal.aborted) throw new Error(`timeout after ${timeoutMs}ms`);
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /* ---------------- providers ---------------- */
+  function normalizeProvider(p) {
+    if (!p || typeof p !== "object") return null;
+    const baseUrl = normalizeUrl(p.baseUrl || "");
+    const slug = String(p.slug || slugFromUrl(baseUrl) || "custom");
+    return {
+      id: String(p.id || makeId()),
+      name: String(p.name || slug),
+      baseUrl,
+      apiKey: String(p.apiKey || ""),
+      slug,
+      enabled: p.enabled !== false
+    };
+  }
+
   function loadProviders() {
     const list = readJson(PROVIDERS_KEY, null);
-    if (Array.isArray(list)) return list;
+    if (Array.isArray(list)) return list.map(normalizeProvider).filter(Boolean);
     // Migrate the single-endpoint config from the first Hermes version.
     const legacy = readJson("mbbide_hermes_cfg_v1", null);
     if (legacy && legacy.baseUrl) {
-      return [{ id: makeId(), name: "My endpoint", baseUrl: legacy.baseUrl, apiKey: legacy.apiKey || "", slug: "custom", enabled: true }];
+      return [normalizeProvider({ id: makeId(), name: "My endpoint", baseUrl: legacy.baseUrl, apiKey: legacy.apiKey || "", slug: "custom", enabled: true })];
     }
     return [];
   }
   function saveProviders(list) {
-    writeJson(PROVIDERS_KEY, list);
+    writeJson(PROVIDERS_KEY, (Array.isArray(list) ? list : []).map(normalizeProvider).filter(Boolean));
   }
+
+  const DEFAULT_SETTINGS = {
+    providerId: "",
+    model: "",
+    systemPrompt: DEFAULT_SYSTEM_PROMPT,
+    gateway: { enabled: false, url: "", apiKey: "", prefixProvider: true },
+    think: "default",
+    side: { mode: "host", providerId: "", model: "", think: "default" }
+  };
 
   function loadSettings() {
     const legacy = readJson("mbbide_hermes_cfg_v1", {}) || {};
-    const merged = {
-      providerId: "",
-      model: legacy.model || "",
-      systemPrompt: legacy.systemPrompt || DEFAULT_SYSTEM_PROMPT,
-      gateway: { enabled: false, url: "", apiKey: "", prefixProvider: true },
-      think: "default",
-      side: { mode: "host", providerId: "", model: "", think: "default" },
-      ...(readJson(SETTINGS_KEY, {}) || {})
-    };
+    const stored = readJson(SETTINGS_KEY, {}) || {};
+    const merged = deepMerge(deepMerge(DEFAULT_SETTINGS, { model: legacy.model || "", systemPrompt: legacy.systemPrompt || DEFAULT_SYSTEM_PROMPT }), stored);
     // Untouched old default prompt -> new default (tool policy for small talk).
     // Untouched built-in prompts from earlier versions -> the neutral default (guide lives in diary.md).
     const p = (merged.systemPrompt || "").trim();
     if (!p || p === LEGACY_SYSTEM_PROMPT || p === V2_SYSTEM_PROMPT) merged.systemPrompt = DEFAULT_SYSTEM_PROMPT;
-    if (!merged.side) merged.side = { mode: "host", providerId: "", model: "", think: "default" };
+    if (!merged.side) merged.side = { ...DEFAULT_SETTINGS.side };
     return merged;
   }
   function saveSettings(settings) {
@@ -101,53 +228,123 @@ window.__MBB.define("services/hermesProviders", (_require, exports) => {
   }
 
   function newProviderFromPreset(preset) {
-    return { id: makeId(), name: preset.name, baseUrl: preset.baseUrl, apiKey: "", slug: preset.slug, enabled: true };
+    const p = typeof preset === "string"
+      ? (PRESETS.find((x) => x.name === preset || x.slug === preset) || { name: preset, baseUrl: "", slug: "custom" })
+      : (preset || {});
+    return normalizeProvider({ id: makeId(), name: p.name || "Provider", baseUrl: p.baseUrl || "", apiKey: "", slug: p.slug || slugFromUrl(p.baseUrl), enabled: true });
   }
 
-  /* ---- model lists ---- */
+  /* ---------------- model lists ---------------- */
   const memCache = readJson(MODELS_CACHE_KEY, {}) || {};
 
+  function modelIdOf(m) {
+    if (typeof m === "string") return m;
+    if (!m || typeof m !== "object") return "";
+    if (typeof m.id === "string" && m.id) return m.id;
+    if (typeof m.name === "string" && m.name) return m.name;
+    if (typeof m.model === "string" && m.model) return m.model;
+    if (m.model && typeof m.model === "object") return modelIdOf(m.model);
+    return "";
+  }
+
   function normalizeModels(payload) {
-    const raw = Array.isArray(payload) ? payload : (payload && (payload.data || payload.models)) || [];
+    const raw = Array.isArray(payload) ? payload
+      : payload && Array.isArray(payload.data) ? payload.data
+        : payload && Array.isArray(payload.models) ? payload.models
+          : payload && payload.data && Array.isArray(payload.data.models) ? payload.data.models
+            : [];
     return raw
-      .map((m) => (typeof m === "string" ? { id: m, name: m } : {
-        id: String(m.id || m.name || m.model || ""),
-        name: String(m.name || m.display_name || m.id || m.model || "")
-      }))
+      .map((m) => {
+        const id = String(modelIdOf(m) || "");
+        const name = String((m && typeof m === "object" && (m.name || m.display_name || m.id)) || id);
+        return { id, name };
+      })
       .filter((m) => m.id)
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  async function fetchModels(provider, { force = false } = {}) {
-    const key = `${provider.baseUrl}|${provider.apiKey ? "k" : ""}`;
+  /** Effective endpoint parts for (settings, provider): base, key, model prefix. */
+  function endpointParts(settings, provider) {
+    const gw = (settings && settings.gateway) || {};
+    const viaGateway = Boolean(gw.enabled && gw.url);
+    const rawBase = viaGateway ? gw.url : ((provider && provider.baseUrl) || "");
+    const apiKey = viaGateway ? (gw.apiKey || (provider && provider.apiKey) || "") : ((provider && provider.apiKey) || "");
+    const prefix = viaGateway && gw.prefixProvider && provider && provider.slug && provider.slug !== "custom" ? `${provider.slug}/` : "";
+    return { viaGateway, rawBase, apiKey, prefix };
+  }
+
+  async function fetchModels(provider, { force = false, settings = null, timeoutMs = MODELS_TIMEOUT_MS } = {}) {
+    const { viaGateway, rawBase, apiKey, prefix } = endpointParts(settings, provider);
+    const key = `${normalizeUrl(rawBase)}|${viaGateway ? "gw" : "direct"}|${apiKey ? "k" : ""}`;
     const hit = memCache[key];
     if (!force && hit && Date.now() - hit.at < MODELS_TTL_MS) return hit.models;
-    const url = String(provider.baseUrl || "").replace(/\/+$/, "") + "/models";
-    const res = await fetch(url, { headers: provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {} });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const models = normalizeModels(await res.json());
-    memCache[key] = { at: Date.now(), models };
+
+    const candidates = apiCandidates(rawBase);
+    if (!candidates.length) throw new Error("No base URL configured");
+    const errors = [];
+    for (const base of candidates) {
+      const url = `${base}/models`;
+      try {
+        const res = await doFetch(url, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, timeoutMs });
+        if (!res.ok) {
+          errors.push(`${url}: HTTP ${res.status}`);
+          continue;
+        }
+        const payload = await res.json().catch(() => null);
+        let models = normalizeModels(payload);
+        if (!models.length) {
+          errors.push(`${url}: empty model list`);
+          continue;
+        }
+        if (prefix) {
+          models = models.map((m) => ({
+            id: m.id.startsWith(prefix) ? m.id.slice(prefix.length) : m.id,
+            name: m.name,
+            fullId: m.id
+          }));
+        }
+        rememberBase(rawBase, base);
+        memCache[key] = { at: Date.now(), models };
+        writeJson(MODELS_CACHE_KEY, memCache);
+        return models;
+      } catch (err) {
+        errors.push(`${url}: ${err && err.message ? err.message : err}`);
+      }
+    }
+    throw new Error(errors.join(" | "));
+  }
+
+  function clearModelsCache() {
+    for (const k of Object.keys(memCache)) delete memCache[k];
     writeJson(MODELS_CACHE_KEY, memCache);
-    return models;
   }
 
   /** Endpoint the agent should call for (provider, model), honouring the gateway. */
   function resolveEndpoint(settings, provider, model) {
-    const gw = settings.gateway || {};
-    if (gw.enabled && gw.url) {
-      const prefix = gw.prefixProvider && provider && provider.slug && provider.slug !== "custom" ? `${provider.slug}/` : "";
-      return { baseUrl: gw.url, apiKey: gw.apiKey || (provider && provider.apiKey) || "", model: prefix + model, via: "gateway" };
-    }
-    return { baseUrl: provider ? provider.baseUrl : "", apiKey: provider ? provider.apiKey : "", model, via: "direct" };
+    const { rawBase, apiKey, prefix } = endpointParts(settings, provider);
+    return {
+      baseUrl: resolveApiBase(rawBase),
+      apiKey,
+      model: prefix + model,
+      via: (settings && settings.gateway && settings.gateway.enabled && settings.gateway.url) ? "gateway" : "direct"
+    };
   }
 
-  exports.PRESETS = PRESETS;
-  exports.DEFAULT_SYSTEM_PROMPT = DEFAULT_SYSTEM_PROMPT;
-  exports.loadProviders = loadProviders;
-  exports.saveProviders = saveProviders;
-  exports.loadSettings = loadSettings;
-  exports.saveSettings = saveSettings;
-  exports.newProviderFromPreset = newProviderFromPreset;
-  exports.fetchModels = fetchModels;
-  exports.resolveEndpoint = resolveEndpoint;
+  return {
+    PRESETS,
+    DEFAULT_SYSTEM_PROMPT,
+    DEFAULT_SETTINGS,
+    loadProviders,
+    saveProviders,
+    loadSettings,
+    saveSettings,
+    newProviderFromPreset,
+    normalizeProvider,
+    normalizeModels,
+    apiCandidates,
+    resolveApiBase,
+    fetchModels,
+    clearModelsCache,
+    resolveEndpoint
+  };
 });

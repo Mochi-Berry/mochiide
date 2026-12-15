@@ -30,6 +30,7 @@ window.__MBB.define("components/workbench/AgentModelMenu", (require, _exports, m
       const lists = reactive({});
 
       const activeProvider = computed(() => props.providers.find((p) => p.id === props.settings.providerId) || null);
+      const gatewayOn = computed(() => Boolean(props.settings.gateway && props.settings.gateway.enabled && props.settings.gateway.url));
       const label = computed(() => {
         if (props.mode === "host") return "Host Exec";
         if (props.mode === "assistant") return "Guide";
@@ -40,7 +41,7 @@ window.__MBB.define("components/workbench/AgentModelMenu", (require, _exports, m
       async function loadModels(provider, force = false) {
         lists[provider.id] = { loading: true, error: "", models: (lists[provider.id] && lists[provider.id].models) || [] };
         try {
-          const models = await hp.fetchModels(provider, { force });
+          const models = await hp.fetchModels(provider, { force, settings: props.settings });
           lists[provider.id] = { loading: false, error: "", models };
         } catch (err) {
           lists[provider.id] = { loading: false, error: String(err && err.message ? err.message : err), models: [] };
@@ -69,7 +70,7 @@ window.__MBB.define("components/workbench/AgentModelMenu", (require, _exports, m
         if (open.value) {
           filter.value = "";
           place();
-          for (const p of props.providers) if (p.enabled !== false && p.baseUrl && !lists[p.id]) loadModels(p);
+          for (const p of props.providers) if (p.enabled !== false && (p.baseUrl || gatewayOn.value) && !lists[p.id]) loadModels(p);
           nextTick(() => popRef.value && popRef.value.querySelector("input")?.focus({ preventScroll: true }));
         }
       }
@@ -117,7 +118,7 @@ window.__MBB.define("components/workbench/AgentModelMenu", (require, _exports, m
         for (const k of Object.keys(lists)) delete lists[k];
       });
 
-      return { open, anchorRef, popRef, popStyle, filter, lists, label, toggle, visibleModels, isUsed, pickMode, pickModel, openSetup, loadModels };
+      return { open, anchorRef, popRef, popStyle, filter, lists, label, gatewayOn, toggle, visibleModels, isUsed, pickMode, pickModel, openSetup, loadModels };
     },
     template: `
       <div class="agm-wrap">
@@ -145,7 +146,7 @@ window.__MBB.define("components/workbench/AgentModelMenu", (require, _exports, m
                   <button type="button" class="agm-mini" title="Reload models" @click.stop="loadModels(p, true)">↻</button>
                 </div>
                 <div class="agm-rule"></div>
-                <div v-if="!p.baseUrl" class="agm-hint">No base URL — open setup.</div>
+                <div v-if="!p.baseUrl && !gatewayOn" class="agm-hint">No base URL — open setup.</div>
                 <div v-else-if="lists[p.id] && lists[p.id].loading && !visibleModels(p).length" class="agm-hint">Loading models…</div>
                 <div v-else-if="lists[p.id] && lists[p.id].error" class="agm-hint agm-err">Couldn't list models ({{ lists[p.id].error }})</div>
                 <div v-else-if="!visibleModels(p).length" class="agm-hint">No models{{ filter ? ' match' : '' }}.</div>
@@ -174,7 +175,7 @@ window.__MBB.define("components/workbench/AgentModelMenu", (require, _exports, m
 });
 
 window.__MBB.define("components/workbench/HermesSetup", (require, _exports, module) => {
-  const { defineComponent, ref } = window.Vue;
+  const { computed, defineComponent, ref } = window.Vue;
   const hp = require("services/hermesProviders");
 
   /* Provider + gateway setup for Hermes mode (inline in the Agent panel). */
@@ -182,7 +183,8 @@ window.__MBB.define("components/workbench/HermesSetup", (require, _exports, modu
     name: "HermesSetup",
     props: {
       providers: { type: Array, default: () => [] },
-      settings: { type: Object, required: true }
+      settings: { type: Object, required: true },
+      promptPreview: { type: Function, default: null }
     },
     emits: ["save", "close"],
     setup(props, { emit }) {
@@ -191,6 +193,15 @@ window.__MBB.define("components/workbench/HermesSetup", (require, _exports, modu
       const draftSettings = ref(JSON.parse(JSON.stringify(props.settings)));
       const presetName = ref(hp.PRESETS[0].name);
       const testState = ref({});
+      // Every prompt part the next Hermes call would send (base + language + pane + diary…),
+      // rebuilt live from the draft so nothing stays hidden in the script.
+      const preview = computed(() => {
+        try {
+          return props.promptPreview ? props.promptPreview(draftSettings.value) : "";
+        } catch (_e) {
+          return "";
+        }
+      });
 
       function addProvider() {
         const preset = hp.PRESETS.find((p) => p.name === presetName.value) || hp.PRESETS[0];
@@ -203,7 +214,7 @@ window.__MBB.define("components/workbench/HermesSetup", (require, _exports, modu
       async function testProvider(p) {
         testState.value = { ...testState.value, [p.id]: "testing…" };
         try {
-          const models = await hp.fetchModels(p, { force: true });
+          const models = await hp.fetchModels(p, { force: true, settings: draftSettings.value });
           testState.value = { ...testState.value, [p.id]: `✓ ${models.length} models` };
         } catch (err) {
           testState.value = { ...testState.value, [p.id]: `✕ ${err && err.message ? err.message : err}` };
@@ -212,7 +223,7 @@ window.__MBB.define("components/workbench/HermesSetup", (require, _exports, modu
       function save() {
         emit("save", { providers: draft.value, settings: draftSettings.value });
       }
-      return { PRESETS: hp.PRESETS, draft, draftSettings, presetName, testState, addProvider, removeProvider, testProvider, save };
+      return { PRESETS: hp.PRESETS, draft, draftSettings, presetName, testState, preview, addProvider, removeProvider, testProvider, save };
     },
     template: `
       <form class="ag-hermes-settings hs-form" @submit.prevent="save">
@@ -244,7 +255,10 @@ window.__MBB.define("components/workbench/HermesSetup", (require, _exports, modu
         <label class="hs-check"><input v-model="draftSettings.gateway.prefixProvider" type="checkbox" :disabled="!draftSettings.gateway.enabled" /> Prefix model with provider (deepseek/model)</label>
 
         <div class="hs-section">System prompt</div>
-        <textarea v-model="draftSettings.systemPrompt" class="ag-hermes-input" rows="3"></textarea>
+        <textarea v-model="draftSettings.systemPrompt" class="ag-hermes-input" rows="3" placeholder="Your instructions… (guide & memory live in diary.md)"></textarea>
+
+        <div class="hs-section">Full prompt sent to the model (read-only)</div>
+        <textarea :value="preview" class="ag-hermes-input hs-preview" rows="8" readonly></textarea>
 
         <div class="ag-hermes-actions">
           <button type="button" class="ag-chip-btn" @click="$emit('close')">Cancel</button>

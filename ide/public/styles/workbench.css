@@ -6682,6 +6682,30 @@ body.theme-vscode-100.theme-vscode-dark .ext-markdown-body kbd, body.theme-vscod
     z-index: 40;
   }
   .right-panel.ag-agent-panel .rp-resizer { display: none; }
+
+  /* Phone: center the agent conversation column instead of hugging the left edge. */
+  .ag-messages,
+  .ag-side-messages {
+    align-items: center;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .ag-msg {
+    width: 100%;
+    max-width: 680px;
+    box-sizing: border-box;
+  }
+  .ag-msg.user { align-self: center; max-width: min(88%, 560px); }
+  .ag-msg.assistant { align-self: center; }
+  .ag-composer-wrap,
+  .ag-hermes-settings,
+  .hs-form {
+    width: 100%;
+    max-width: 720px;
+    margin-left: auto;
+    margin-right: auto;
+    box-sizing: border-box;
+  }
 }
 
 /* ==== Explorer / SCM / breadcrumbs / settings: VS Code structure, scrapbook look ==== */

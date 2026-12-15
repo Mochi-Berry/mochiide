@@ -1722,6 +1722,12 @@
       return new Set(this.tools.keys());
     }
 
+    /** Resolve a config value that may be a function, so endpoint/key/model can change per call. */
+    resolveCfg(key) {
+      const v = this.cfg[key];
+      return typeof v === "function" ? v() : v;
+    }
+
     openaiTools() {
       return Array.from(this.tools.values()).map((t) => ({
         type: "function",
@@ -1744,9 +1750,9 @@
 
     /** Request body extras for reasoning effort, shaped like Hermes (OpenRouter: reasoning{}, else reasoning_effort). */
     reasoningParams() {
-      const effort = this.cfg.reasoningEffort;
+      const effort = this.resolveCfg("reasoningEffort");
       if (!effort || effort === "default" || this.reasoningRejected) return {};
-      const host = String(this.cfg.baseUrl || "").toLowerCase();
+      const host = String(this.resolveCfg("baseUrl") || "").toLowerCase();
       if (effort === "off") {
         return host.includes("openrouter.ai") ? { reasoning: { enabled: false } } : {};
       }
@@ -1760,8 +1766,8 @@
      *  - first-byte and stalled-stream timeouts so a hung provider never "thinks" forever.
      */
     async callModel({ signal, onDelta, onReasoning, onNotice = () => {}, onStreamRestart }) {
-      const url = String(this.cfg.baseUrl || "").replace(/\/+$/, "") + "/chat/completions";
-      const maxRetries = Number.isInteger(this.cfg.maxRetries) ? this.cfg.maxRetries : 3;
+      const url = String(this.resolveCfg("baseUrl") || "").replace(/\/+$/, "") + "/chat/completions";
+      const maxRetries = Number.isInteger(this.resolveCfg("maxRetries")) ? this.resolveCfg("maxRetries") : 3;
       const firstByteMs = this.cfg.firstByteTimeoutMs || 120000;
       const retryBase = this.cfg.retryBaseMs || 1000;
       const stallMs = this.cfg.streamStallTimeoutMs || 90000;
@@ -1772,9 +1778,10 @@
       });
 
       for (let attempt = 0; ; attempt += 1) {
-        const body = { model: this.cfg.model, messages: this.buildApiMessages(), stream: true, ...this.reasoningParams() };
+        const body = { model: this.resolveCfg("model"), messages: this.buildApiMessages(), stream: true, ...this.reasoningParams() };
         if (this.tools.size && !this.cfg.disableNativeTools) body.tools = this.openaiTools();
-        if (typeof this.cfg.temperature === "number") body.temperature = this.cfg.temperature;
+        const temperature = this.resolveCfg("temperature");
+        if (typeof temperature === "number") body.temperature = temperature;
 
         // Local controller: user abort OR our watchdog (first byte / stall).
         const ctl = new AbortController();
@@ -1796,7 +1803,7 @@
           try {
             res = await fetch(url, {
               method: "POST",
-              headers: { "Content-Type": "application/json", ...(this.cfg.apiKey ? { Authorization: `Bearer ${this.cfg.apiKey}` } : {}) },
+              headers: { "Content-Type": "application/json", ...(this.resolveCfg("apiKey") ? { Authorization: `Bearer ${this.resolveCfg("apiKey")}` } : {}) },
               body: JSON.stringify(body),
               signal: ctl.signal
             });
@@ -1965,7 +1972,8 @@
         }
       };
       let apiCalls = 0;
-      while (apiCalls < this.cfg.maxIterations) {
+      const maxIterations = this.resolveCfg("maxIterations");
+      while (apiCalls < maxIterations) {
         if (signal && signal.aborted) throw new Error("Interrupted");
         checkpoint(); // history is consistent here: safe point to resume from after a reload
         apiCalls += 1;
@@ -1979,7 +1987,7 @@
             const lastUser = this.messages.map((m) => m.role).lastIndexOf("user");
             if (lastUser === this.messages.length - 1) this.messages.pop();
             return {
-              finalResponse: contentPolicyCopy(this.cfg.providerLabel || "The provider", err.summary || err.message),
+              finalResponse: contentPolicyCopy(this.resolveCfg("providerLabel") || "The provider", err.summary || err.message),
               completed: false, failed: true, failureReason: "content_policy_blocked", failureRetryable: false, apiCalls
             };
           }
@@ -2008,7 +2016,7 @@
         checkpoint(); // the calls are recorded before they run: a reload mid-tool re-runs them on resume
         await this.executeToolCalls(assistant.tool_calls, { signal, onToolStart, onToolEnd });
       }
-      return { finalResponse: `Reached the iteration limit (${this.cfg.maxIterations}).`, completed: false, partial: true, apiCalls };
+      return { finalResponse: `Reached the iteration limit (${maxIterations}).`, completed: false, partial: true, apiCalls };
     }
 
     /** Dispatch tool calls in order and append their results to history. */

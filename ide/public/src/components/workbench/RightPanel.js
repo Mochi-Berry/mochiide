@@ -1014,17 +1014,33 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         return out;
       }
 
-      /** System prompt rebuilt on every call so each pane sees the other pane + diary live. */
-      function systemPromptFor(session, pane) {
-        const base = hermesSettings.value.systemPrompt || hp.DEFAULT_SYSTEM_PROMPT;
+      /** All system-prompt parts, in order, so settings can show exactly what is sent. */
+      function systemPromptParts(settings, session, pane) {
+        const base = String((settings && settings.systemPrompt) || "").trim();
         const other = pane === "main" ? session.sideMessages : session.messages;
         const otherName = pane === "main" ? "Side Chat" : "Main Chat";
-        const parts = [base, languageRule(), `You are in the ${pane === "main" ? "Main Chat" : "Side Chat"} pane. The two panes are connected: you can refer to what was said in the other one.`];
+        const parts = [];
+        if (base) parts.push(base);
+        parts.push(languageRule(), `You are in the ${pane === "main" ? "Main Chat" : "Side Chat"} pane. The two panes are connected: you can refer to what was said in the other one.`);
         const t = transcriptOf(other);
         if (t) parts.push(`## Recent ${otherName} messages\n${t}`);
         const d = diary.digest();
         if (d) parts.push(`## diary.md (Guide + latest notes)\n${d}`);
-        return parts.join("\n\n");
+        return parts;
+      }
+      /** System prompt rebuilt on every call so each pane sees the other pane + diary live. */
+      function systemPromptFor(session, pane) {
+        return systemPromptParts(hermesSettings.value, session, pane).join("\n\n");
+      }
+      /** Live preview for Settings: every prompt part the next Hermes call would send. */
+      function promptPreview(draft) {
+        const session = activeSession.value;
+        if (!session) return "";
+        try {
+          return systemPromptParts(draft || hermesSettings.value, session, "main").join("\n\n");
+        } catch (_e) {
+          return "";
+        }
       }
 
       /*
@@ -1755,6 +1771,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         selectMode,
         selectModel,
         saveHermesSetup,
+        promptPreview,
         stopHermes,
         toggleTodo,
         sideChoice,
@@ -2152,6 +2169,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                   v-if="hermesSetupOpen"
                   :providers="hermesProviders"
                   :settings="hermesSettings"
+                  :prompt-preview="promptPreview"
                   @save="saveHermesSetup"
                   @close="hermesSetupOpen = false"
                 />
