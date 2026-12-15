@@ -167,20 +167,14 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
                 val fresher = blocks(newDb.readText())
                 val have = fresher.map(nameOf).toSet()
                 val extra = blocks(oldDb.readText()).filter { nameOf(it).isNotEmpty() && nameOf(it) !in have }
-                if (extra.isNotEmpty()) newDb.writeText((fresher + extra).joinToString("
-
-") + "
-
-")
+                if (extra.isNotEmpty()) newDb.writeText((fresher + extra).joinToString("\n\n") + "\n\n")
             }
             val oldWorld = File(old, "etc/apk/world")
             val newWorld = File(fresh, "etc/apk/world")
             if (oldWorld.isFile) {
                 val all = (if (newWorld.isFile) newWorld.readLines() else emptyList()) + oldWorld.readLines()
                 newWorld.parentFile?.mkdirs()
-                newWorld.writeText(all.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("
-") + "
-")
+                newWorld.writeText(all.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n") + "\n")
             }
         }.onFailure { log("apk database merge: ${it.message}") }
     }
