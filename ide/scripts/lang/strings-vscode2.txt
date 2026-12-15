@@ -306,3 +306,47 @@
 - || Close || Tutup
 - || Minimize || Perkecil
 - || Maximize || Perbesar
+- || Workspaces: Open Workspace Manager || Workspace: Buka Kelola Workspace
+- || Workspace Manager || Kelola Workspace
+- || View: Switch to floating || Tampilan: Beralih ke mengambang
+- || View: Switch to app window || Tampilan: Beralih ke jendela aplikasi
+- || Switch to floating || Beralih ke mengambang
+- || Switch to app window || Beralih ke jendela aplikasi
+- || Floating shows the IDE over other apps. Android asks for the "Display over other apps" permission the first time. || Mode mengambang menampilkan IDE di atas aplikasi lain. Android meminta izin "Tampil di atas aplikasi lain" saat pertama kali.
+- || Floating needs the "Display over other apps" permission. || Mode mengambang butuh izin "Tampil di atas aplikasi lain".
+- || Storage || Penyimpanan
+- || Internal || Internal
+- || + Full Linux: runs ELF programs, native and low-level projects || + Linux penuh: menjalankan program ELF, proyek native dan low-level
+- || + Hidden from other apps and from other projects' terminals || + Tersembunyi dari aplikasi lain dan dari terminal proyek lain
+- || − Files are moved in and out with DocumentsUI or a file manager such as X-plore (Mochi IDE storage) || − Memindahkan file harus lewat DocumentsUI atau file manager seperti X-plore (penyimpanan Mochi IDE)
+- || User-friendly internal (/sdcard) || Internal ramah pengguna (/sdcard)
+- || + Any file manager opens it (/sdcard/mochiide) || + Bisa dibuka file manager mana pun (/sdcard/mochiide)
+- || − Shared storage cannot run ELF programs: no native or low-level projects || − Penyimpanan bersama tidak bisa menjalankan program ELF: tidak untuk proyek native atau low-level
+- || − /home/<project> is only a link to /sdcard || − /home/<proyek> hanya tautan ke /sdcard
+- || Password (optional) || Kata sandi (opsional)
+- || No password || Tanpa kata sandi
+- || Repeat password || Ulangi kata sandi
+- || Opening the project asks for it once; its terminals do not ask again. || Saat membuka proyek diminta sekali; terminalnya tidak meminta lagi.
+- || The passwords do not match. || Kata sandi tidak sama.
+- || This project is locked. || Proyek ini terkunci.
+- || Password || Kata sandi
+- || Wrong password. || Kata sandi salah.
+- || Unlock || Buka kunci
+- || Projects are deleted only here: terminals cannot reach the projects that are not open. || Proyek hanya bisa dihapus di sini: terminal tidak bisa menjangkau proyek yang tidak sedang dibuka.
+- || The open project is /home/<project> in the terminal. || Proyek yang dibuka ada di /home/<proyek> pada terminal.
+- || Open || Buka
+- || Change Password || Ganti Kata Sandi
+- || Set Password || Pasang Kata Sandi
+- || Delete || Hapus
+- || Current password || Kata sandi saat ini
+- || New password || Kata sandi baru
+- || Save || Simpan
+- || Remove Password || Hapus Kata Sandi
+- || Delete this project? || Hapus proyek ini?
+- || Also delete its folder and every file in it (cannot be undone) || Hapus juga foldernya dan semua file di dalamnya (tidak bisa dibatalkan)
+- || No saved projects yet. || Belum ada proyek tersimpan.
+- || Password saved. || Kata sandi disimpan.
+- || Password removed. || Kata sandi dihapus.
+- || Project deleted. || Proyek dihapus.
+- || Project removed from the list. || Proyek dihapus dari daftar.
+- || New Project || Proyek Baru

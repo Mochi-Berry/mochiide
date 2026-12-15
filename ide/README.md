@@ -11,6 +11,19 @@ Release history lives in [`CHANGELOG.md`](CHANGELOG.md).
 
 ### New in v0.0.5_alpha
 
+- **Project sandbox (Android)**: a new project lives either in *Internal* app storage (full Linux, runs ELF
+  programs; files move in and out through DocumentsUI / a file manager) or in *user-friendly /sdcard*
+  (`/sdcard/mochiide`, any file manager; shared storage cannot run ELF). Both stores sit under a hidden
+  path only the IDE server knows; the open project is `/home/<project>` in the terminal, `ls /home` lists
+  nothing and other projects are out of reach of `rm -rf`. DocumentsUI still shows every project.
+- **Project passwords** (New Project, Workspace Manager): opening a locked project asks once in the window
+  (PBKDF2-SHA256 hash in `.ide/project-locks.json`); its terminals never ask.
+- **Workspace Manager** (*Kelola Workspace*; F1, Load Project): open, set / change / remove a password,
+  and delete a project (the only place a project is deleted).
+- **Switch to floating** (*Beralih ke mengambang*, Android; F1, Settings): the IDE as a window over other
+  apps, moved and resized by its title bar and edges; the overlay permission is asked on first use.
+- **App updates keep Linux**: packages added with `apk add` (coreutils, ...) and other user files carry over
+  into the new image, the apk database is merged, and the saved project list is kept.
 - **Make to transparent background** (*Ubah jadi tembus latar*; F1, View menu, Settings): the page background
   is dropped and the workbench becomes a floating window: moved by its title bar, resized from the 4 corners
   and the 4 edge middles, Minimize rolls it up to its title bar, Maximize / double-click fills the screen. On

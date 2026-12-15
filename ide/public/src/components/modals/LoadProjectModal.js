@@ -10,7 +10,7 @@ window.__MBB.define("components/modals/LoadProjectModal", (require, _exports, mo
       open: { type: Boolean, default: false },
       savedProjects: { type: Array, default: () => [] }
     },
-    emits: ["close", "load", "open-clone", "open-new"],
+    emits: ["close", "load", "open-clone", "open-new", "open-manager"],
     setup() {
       return { formatRelativeTime };
     },
@@ -39,6 +39,7 @@ window.__MBB.define("components/modals/LoadProjectModal", (require, _exports, mo
           <button type="button" class="tool-pill pill-loadproj" @click="$emit('close'); $emit('open-clone')">
             🔗 Git Clone URL
           </button>
+          <button type="button" class="tool-pill" @click="$emit('close'); $emit('open-manager')">🗂 Workspace Manager</button>
           <button type="button" class="tool-pill" @click="$emit('close')">Close</button>
         </template>
       </BaseModal>

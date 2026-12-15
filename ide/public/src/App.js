@@ -14,6 +14,8 @@ window.__MBB.define("App", (require, _exports, module) => {
   const NewFolderModal = require("components/modals/NewFolderModal");
   const NewProjectModal = require("components/modals/NewProjectModal");
   const LoadProjectModal = require("components/modals/LoadProjectModal");
+  const WorkspaceManagerModal = require("components/modals/WorkspaceManagerModal");
+  const projectLock = require("services/projectLock");
   const GitCloneModal = require("components/modals/GitCloneModal");
   const FolderPickerModal = require("components/modals/FolderPickerModal");
   const RenameModal = require("components/modals/RenameModal");
@@ -56,6 +58,7 @@ window.__MBB.define("App", (require, _exports, module) => {
       NewFolderModal,
       NewProjectModal,
       LoadProjectModal,
+      WorkspaceManagerModal,
       GitCloneModal,
       FolderPickerModal,
       RenameModal,
@@ -146,6 +149,14 @@ window.__MBB.define("App", (require, _exports, module) => {
 
       /* ---- the window frame (services/windowFrame): transparent background, move / resize, close ---- */
       const transparentBg = windowFrame.transparent;
+      const nativeFloating = windowFrame.nativeFloating;
+      const lockPrompt = projectLock.prompt;
+      const lockPassword = ref("");
+      function submitLockPassword() { const v = lockPassword.value; lockPassword.value = ""; projectLock.answer(v); }
+      function cancelLockPassword() { lockPassword.value = ""; projectLock.answer(""); }
+      function onWorkspaceManagerChanged(ws) {
+        if (ws) workspace.hydrateWorkspace(ws, { freshOpen: !ws.projectOpen });
+      }
       const windowDirs = windowFrame.DIRS;
       const windowFrameStyle = computed(() => windowFrame.frameStyle(isMaximized.value, isMinimized.value));
       function startWindowDrag(dir, ev) {
@@ -734,6 +745,11 @@ window.__MBB.define("App", (require, _exports, module) => {
         { id: "toggleTransparentBackground", icon: "🪟", title: "Preferences: Make to transparent background", category: "Preferences", shortcut: "" },
         { id: "resetWindowPosition", icon: "🪟", title: "View: Reset Window Size and Position", category: "View", shortcut: "" },
         { id: "closeWindow", icon: "✖", title: "File: Close Window", category: "File", shortcut: "" },
+        { id: "workspaceManager", icon: "🗂", title: "Workspaces: Open Workspace Manager", category: "Workspaces", shortcut: "" },
+        ...(windowFrame.canFloat ? [
+          { id: "switchToFloating", icon: "🪟", title: "View: Switch to floating", category: "View", shortcut: "" },
+          { id: "switchToAppWindow", icon: "📱", title: "View: Switch to app window", category: "View", shortcut: "" }
+        ] : []),
         { id: "settings", icon: "⚙️", title: "Preferences: Open Settings", category: "Preferences", shortcut: "" },
         { id: "toggleAutoSave", icon: "💾", title: "Preferences: Toggle Auto Save", category: "Preferences", shortcut: "" },
         { id: "newFile", icon: "📄", title: "Explorer: New File", category: "Explorer", shortcut: "" },
@@ -959,6 +975,9 @@ window.__MBB.define("App", (require, _exports, module) => {
           case "toggleTransparentBackground": toggleTransparentBackground(); return true;
           case "resetWindowPosition": windowFrame.resetGeometry(); isMaximized.value = false; return true;
           case "closeWindow": requestCloseWindow(); return true;
+          case "workspaceManager": modals.openModal("workspaceManager"); return true;
+          case "switchToFloating": windowFrame.setFloating(true); return true;
+          case "switchToAppWindow": windowFrame.setFloating(false); return true;
           case "toggleZenMode": toggleZenMode(); return true;
           case "togglePrimarySidebar": togglePrimarySidebar(); return true;
           case "togglePanel": toggleBottomPanel(); return true;
@@ -1620,6 +1639,12 @@ window.__MBB.define("App", (require, _exports, module) => {
         toggleMinimize,
         applyPickedTheme,
         transparentBg,
+        nativeFloating,
+        lockPrompt,
+        lockPassword,
+        submitLockPassword,
+        cancelLockPassword,
+        onWorkspaceManagerChanged,
         windowDirs,
         windowFrameStyle,
         startWindowDrag,
@@ -1674,7 +1699,7 @@ window.__MBB.define("App", (require, _exports, module) => {
       <div class="city-pastel"></div>
 
       <div class="mbb-window" :class="{ maximized: isMaximized, minimized: isMinimized, floating: transparentBg && !isMaximized }" :style="windowFrameStyle">
-        <template v-if="transparentBg && !isMaximized">
+        <template v-if="(transparentBg || nativeFloating) && !isMaximized">
           <div v-for="d in windowDirs" :key="d" class="mbb-resize" :class="'mbb-resize-' + d" aria-hidden="true" @pointerdown="startWindowDrag(d, $event)"></div>
         </template>
         <TitleBar
@@ -1982,11 +2007,36 @@ window.__MBB.define("App", (require, _exports, module) => {
           @open="handleOpenFolderFromDisk"
         />
 
+        <WorkspaceManagerModal
+          :open="isModalOpen('workspaceManager')"
+          @close="closeModal"
+          @load="loadProject"
+          @open-new="openModal('newProject')"
+          @changed="onWorkspaceManagerChanged"
+        />
+
+        <div v-if="lockPrompt.open" class="mbb-close-prompt" role="dialog" aria-modal="true" aria-labelledby="mbb-lock-q">
+          <form class="mbb-close-box" @submit.prevent="submitLockPassword">
+            <div class="mbb-close-icon" aria-hidden="true">🔒</div>
+            <div class="mbb-close-text">
+              <p id="mbb-lock-q" class="mbb-close-q">This project is locked.</p>
+              <p class="mbb-close-note" data-i18n-skip>{{ lockPrompt.name }}</p>
+              <input v-model="lockPassword" type="password" class="pastel-input" autocomplete="current-password" placeholder="Password" aria-label="Project password" style="margin-top:8px;width:100%" autofocus />
+              <p v-if="lockPrompt.wrong" class="mbb-pw-error">Wrong password.</p>
+            </div>
+            <div class="mbb-close-actions">
+              <button type="submit" class="mbb-close-btn primary" :disabled="!lockPassword">Unlock</button>
+              <button type="button" class="mbb-close-btn" @click="cancelLockPassword">Cancel</button>
+            </div>
+          </form>
+        </div>
+
         <LoadProjectModal
           :open="isModalOpen('loadProject')"
           :saved-projects="savedProjects"
           @close="closeModal"
           @load="loadProject"
+          @open-manager="openModal('workspaceManager')"
           @open-clone="openModal('gitClone')"
           @open-new="openModal('newProject')"
         />

@@ -12,6 +12,7 @@ import * as os from "mbjs:os";
 import { exec } from "../../vendor/sevm/node_modules/mochinode/index.js";
 import { IDE_ROOT, WORKSPACE_ROOT, IS_WINDOWS, envVar as pathsEnv } from "./paths.js";
 import { ensureGitSafeDirectory } from "./gitSafe.js";
+import * as sandbox from "./projectSandbox.js";
 
 const FOLDER_SKIP_DIRS = new Set([
   ".git",
@@ -652,12 +653,13 @@ export function createWorkspaceStore({
     return state.recentHistory;
   }
 
-  function registerSavedProject(name, starterKit, source, diskPath = "") {
+  function registerSavedProject(name, starterKit, source, diskPath = "", storage = "") {
     const entry = {
       name,
       starterKit: starterKit || "Vue + Crystallium UI",
       source: source || `local://${name}`,
       ...(diskPath ? { diskPath } : {}),
+      ...(storage ? { storage } : {}),
       lastOpenedAt: new Date().toISOString()
     };
     const idx = state.savedProjects.findIndex((p) => p.name === name);
@@ -705,7 +707,11 @@ export function createWorkspaceStore({
       }
     }
     try {
-      os.remove(clean);
+      const rc = os.remove(clean);
+      // mbjs on Windows: remove() does not delete folders; rmdir does (the folder is empty by now)
+      if (st.isDir && IS_WINDOWS && (rc < 0 || statEntry(clean).exists)) {
+        exec(`cmd /c rmdir "${clean.replace(/\//g, "\\")}"`, { mergeStderr: true });
+      }
     } catch {
       /* best effort */
     }
@@ -1234,7 +1240,9 @@ export function createWorkspaceStore({
     };
   }
 
-  function createProject({ projectName: rawName, starterKit, initGit = false }) {
+  function createProject({ projectName: rawName, starterKit, initGit = false, storage = "" }) {
+    // Android: "internal" = app storage (full Linux), otherwise the shared /sdcard store
+    const storeRoot = projectsRoot === OWNER_PROJECTS_ROOT && storage === "internal" && sandbox.INTERNAL_ROOT ? sandbox.INTERNAL_ROOT : projectsRoot;
     const safeName = String(rawName || "berry-pastel-app").trim() || "berry-pastel-app";
     const kitName = starterKit && STARTER_KITS[starterKit] ? starterKit : "Vue + Crystallium UI";
     // Never reuse an existing folder for "New Project": it used to inherit the
@@ -1242,14 +1250,14 @@ export function createWorkspaceStore({
     const baseDirName = safeProjectDirName(safeName);
     let folderName = baseDirName;
     let counter = 2;
-    while (statEntry(`${projectsRoot}/${folderName}`).exists) {
+    while (statEntry(`${storeRoot}/${folderName}`).exists) {
       folderName = `${baseDirName}-${counter}`;
       counter += 1;
     }
     const kit = STARTER_KITS[kitName](folderName, state.setup);
-    const targetRoot = `${projectsRoot}/${folderName}`;
+    const targetRoot = `${storeRoot}/${folderName}`;
 
-    mkdirp(targetRoot);
+    sandbox.withStoreOpen(targetRoot, () => mkdirp(targetRoot));
     if (kitName === "Zero Template (Empty)") {
       const existing = loadDiskTreeIntoState(targetRoot);
       state.folders = existing.folders;
@@ -1280,7 +1288,7 @@ export function createWorkspaceStore({
       }
     }
 
-    registerSavedProject(folderName, kitName, targetRoot, targetRoot);
+    registerSavedProject(folderName, kitName, targetRoot, targetRoot, sandbox.storageOf(targetRoot));
     recordSnapshot(`Created project "${folderName}" (${kitName}).`);
     recordRecent("project", folderName, folderName);
     saveWorkspaceState();
@@ -1334,6 +1342,7 @@ export function createWorkspaceStore({
     const dirName = clean.split("/").filter(Boolean).pop() || "workspace";
     const hasGit = statEntry(`${clean}/.git`).exists;
 
+    const existingIdx = state.savedProjects.findIndex((p) => p.name === dirName || p.diskPath === clean);
     state.projectOpen = true;
     state.projectName = dirName;
     state.projectSource = clean;
@@ -1342,12 +1351,13 @@ export function createWorkspaceStore({
     state.folders = folders;
     state.files = files;
 
-    const existingIdx = state.savedProjects.findIndex((p) => p.name === dirName || p.diskPath === clean);
+    const prev = existingIdx >= 0 ? state.savedProjects[existingIdx] : null;
     const entry = {
       name: dirName,
-      starterKit: hasGit ? "Git Repository" : "Local Folder",
+      starterKit: prev && prev.starterKit && prev.diskPath === clean ? prev.starterKit : (hasGit ? "Git Repository" : "Local Folder"),
       source: clean,
       diskPath: clean,
+      ...(sandbox.storageOf(clean) ? { storage: sandbox.storageOf(clean) } : {}),
       lastOpenedAt: new Date().toISOString()
     };
     if (existingIdx >= 0) state.savedProjects[existingIdx] = entry;
@@ -1357,6 +1367,34 @@ export function createWorkspaceStore({
     recordRecent("project", dirName, dirName);
     saveWorkspaceState();
     return state;
+  }
+
+  /** Workspace Manager: forget a project, and with deleteFiles remove its folder too */
+  function removeProject({ name, deleteFiles = false } = {}) {
+    const saved = state.savedProjects.find((p) => p.name === name);
+    if (!saved) return { ok: false, error: `Project not found: ${name}` };
+    const dir = saved.diskPath || `${projectsRoot}/${safeProjectDirName(saved.name)}`;
+    const active = state.projectOpen && (state.diskWorkspaceRoot === dir || state.projectName === saved.name);
+    if (deleteFiles) {
+      const clean = normalizeAbsPath(dir);
+      // only folders inside a project store, never "/" or a store itself
+      const stores = [projectsRoot, sandbox.INTERNAL_ROOT].filter(Boolean).map((r) => r.replace(/\/+$/, ""));
+      if (!stores.some((r) => clean.startsWith(r + "/") && clean.length > r.length + 1)) {
+        return { ok: false, error: `Only projects inside the project folders can be deleted from disk: ${clean}` };
+      }
+      sandbox.withStoreOpen(clean, () => removeRecursive(clean));
+    }
+    state.savedProjects = state.savedProjects.filter((p) => p !== saved);
+    state.recentHistory = state.recentHistory.filter((r) => r.projectName !== saved.name);
+    if (active) {
+      state.projectOpen = false;
+      state.projectName = "";
+      state.diskWorkspaceRoot = "";
+      state.folders = [];
+      state.files = {};
+    }
+    saveWorkspaceState();
+    return { ok: true, closed: active, dir };
   }
 
   function getDiskWorkspaceRoot() {
@@ -1484,6 +1522,13 @@ export function createWorkspaceStore({
     const savedState = readWorkspaceState();
     if (savedState) {
       if (Array.isArray(savedState.savedProjects) && savedState.savedProjects.length) {
+        if (projectsRoot === OWNER_PROJECTS_ROOT) {
+          for (const p of savedState.savedProjects) {
+            if (p && p.diskPath) p.diskPath = sandbox.migratePath(p.diskPath);
+            if (p && p.source && p.source.startsWith("/")) p.source = sandbox.migratePath(p.source);
+          }
+          if (savedState.lastDiskWorkspaceRoot) savedState.lastDiskWorkspaceRoot = sandbox.migratePath(savedState.lastDiskWorkspaceRoot);
+        }
         state.savedProjects = savedState.savedProjects.filter(
           (p) => p && p.name && (!p.diskPath || statEntry(p.diskPath).isDir)
         );
@@ -1536,6 +1581,7 @@ export function createWorkspaceStore({
     getSetupInfo,
     createProject,
     loadProject,
+    removeProject,
     openFolderOnDisk,
     closeProject,
     cloneGitRepo,

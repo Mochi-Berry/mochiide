@@ -29,15 +29,24 @@ val genSrc = layout.buildDirectory.dir("generated/buildinfo")
 /** Embed public/ as resources under /web + the bundle manifest taken from frontendCache.js. */
 val embedWeb by tasks.registering {
     val publicDir = File(ideRoot, "public")
+    val builtinExtDir = File(ideRoot, "extensions/default")
     val cacheJs = File(ideRoot, "src/server/frontendCache.js")
     val outRoot = webOut.get().asFile
     inputs.dir(publicDir)
+    inputs.dir(builtinExtDir)
     inputs.file(cacheJs)
     outputs.dir(outRoot)
     doLast {
         val out = outRoot.resolve("web")
         out.deleteRecursively()
         publicDir.copyRecursively(out, overwrite = true)
+        // built-in extensions ship their own web modules (frontendCache.js BUILTIN_EXT_WEB):
+        // only extensions/default/<name>/web/*.js, never their server code or manifests
+        builtinExtDir.listFiles()?.filter { it.isDirectory }?.forEach { ext ->
+            File(ext, "web").listFiles()?.filter { it.isFile && it.name.endsWith(".js") }?.forEach { f ->
+                f.copyTo(out.resolve("extensions/default/${ext.name}/web/${f.name}"), overwrite = true)
+            }
+        }
         val js = cacheJs.readText()
         fun list(name: String): List<String> {
             val body = Regex("const $name = \\[(.*?)\\];", RegexOption.DOT_MATCHES_ALL).find(js)?.groupValues?.get(1)

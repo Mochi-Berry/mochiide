@@ -21,7 +21,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
   /* VS Code Settings editor: table of contents + search keywords per section */
   const SETTINGS_TOC = [
     { id: "theme", label: "Color Theme", keys: "color theme studio import export zip vsix json gallery" },
-    { id: "transparentBackground", label: "Make to transparent background", keys: "transparent background window tembus latar transparan resize move float wallpaper" },
+    { id: "transparentBackground", label: "Make to transparent background", keys: "transparent background window tembus latar transparan resize move float floating mengambang wallpaper" },
     { id: "themeMode", label: "Color Theme Mode", keys: "color theme mode auto system dark light follow manual preferred starter pack welcome" },
     { id: "language", label: "Language", keys: "language locale display system auto translate" },
     { id: "panel", label: "Workbench", keys: "workbench panel style layout vscode flat y2k scrapbook" },
@@ -131,6 +131,9 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
       const transparentBg = windowFrame.transparent;
       function setTransparentBg(on) { windowFrame.setTransparent(on); }
       function resetWindowGeometry() { windowFrame.resetGeometry(); }
+      const canFloat = windowFrame.canFloat;
+      const nativeFloating = windowFrame.nativeFloating;
+      function setFloating(on) { windowFrame.setFloating(on); }
       function openStarterPack() {
         emit("close");
         window.setTimeout(() => window.dispatchEvent(new CustomEvent("mbbide:open-starter-pack")), 0);
@@ -481,7 +484,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
       loadSnapshots();
 
       return {
-        transparentBg, setTransparentBg, resetWindowGeometry,
+        transparentBg, setTransparentBg, resetWindowGeometry, canFloat, nativeFloating, setFloating,
         themeMode, preferredLight, preferredDark, systemDark, lightThemes, darkThemes, pickThemeMode, pickPreferred, openStarterPack,
         SETTINGS_TOC,
         settingsQuery,
@@ -628,6 +631,11 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           <div class="chip-row" style="margin-top:6px">
             <button type="button" class="tool-pill" @click="resetWindowGeometry">Reset Window Size and Position</button>
           </div>
+          <div v-if="canFloat" class="chip-row" style="margin-top:6px">
+            <button v-if="!nativeFloating" type="button" class="tool-pill pill-new" @click="setFloating(true)">🪟 Switch to floating</button>
+            <button v-else type="button" class="tool-pill" @click="setFloating(false)">📱 Switch to app window</button>
+          </div>
+          <p v-if="canFloat" class="mbb-debug-note"><span>Floating shows the IDE over other apps. Android asks for the "Display over other apps" permission the first time.</span></p>
         </div>
 
         <div class="setup-section" data-setting="themeMode" v-show="showSection('themeMode')">

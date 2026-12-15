@@ -25,6 +25,25 @@ window.__MBB.define("services/windowFrame", (_require, exports) => {
   function write(key, value) { try { localStorage.setItem(key, value); } catch (_e) { /* private mode */ } }
 
   const transparent = ref(read(KEY) === "1");
+  /* Android "Switch to floating": the whole WebView is an overlay window over other apps
+   * (MainActivity.enterFloating). The page then fills that window; its title bar and edge handles
+   * move / resize the native window through MochiAndroid.floatBy. */
+  const bridge = () => window.MochiAndroid;
+  const canFloat = Boolean(bridge() && typeof bridge().canFloat === "function" && bridge().canFloat());
+  const nativeFloating = ref(Boolean(canFloat && bridge().isFloating && bridge().isFloating()));
+  window.addEventListener("mochi-floating", (e) => {
+    nativeFloating.value = Boolean(e.detail && e.detail.on);
+    if (e.detail && e.detail.denied) {
+      try {
+        _require("services/notifications").notify({ message: "Floating needs the \"Display over other apps\" permission.", severity: "warning", source: "Window" });
+      } catch (_e) { /* no notifications */ }
+    }
+  });
+  function setFloating(on) {
+    if (!canFloat) return false;
+    bridge().setFloating(Boolean(on));
+    return true;
+  }
   const geom = ref(loadGeom());
   const dragging = ref("");
 
@@ -82,7 +101,7 @@ window.__MBB.define("services/windowFrame", (_require, exports) => {
 
   /** inline style of .mbb-window: a positioned box only while it floats */
   function frameStyle(maximized, minimized) {
-    if (!transparent.value || maximized) return {};
+    if (nativeFloating.value || !transparent.value || maximized) return {};
     const g = current();
     // CSS variables: the theme layers size .mbb-window with !important, the .floating rule wins
     return { "--win-x": g.x + "px", "--win-y": g.y + "px", "--win-w": g.w + "px", "--win-h": minimized ? "auto" : g.h + "px" };
@@ -90,6 +109,7 @@ window.__MBB.define("services/windowFrame", (_require, exports) => {
 
   /* pointer drag: dir = "move" or one of DIRS */
   function startDrag(dir, ev, { maximized = false, minimized = false } = {}) {
+    if (nativeFloating.value) { nativeDrag(dir, ev); return; }
     if (!transparent.value || maximized) return;
     if (ev.button !== undefined && ev.button !== 0) return;
     if (dir === "move" && ev.target.closest("button, input, select, textarea, a, [contenteditable], .no-drag")) return;
@@ -125,6 +145,41 @@ window.__MBB.define("services/windowFrame", (_require, exports) => {
     target.addEventListener("pointerup", onUp);
     target.addEventListener("pointercancel", onUp);
   }
+  /* The native floating window: on an axis where the window's origin moves with the pointer (move,
+   * left / top edge) the pointer stays where it started in page coordinates, so the offset from the
+   * start is the new step; on the right / bottom edge the origin stays and the page coordinate keeps
+   * growing, so the step is the change since the last event. */
+  function nativeDrag(dir, ev) {
+    if (ev.button !== undefined && ev.button !== 0) return;
+    if (dir === "move" && ev.target.closest("button, input, select, textarea, a, [contenteditable], .no-drag")) return;
+    ev.preventDefault();
+    const zoom = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--mbb-zoom")) || 1;
+    const sx = ev.clientX, sy = ev.clientY;
+    let lx = sx, ly = sy;
+    const target = ev.currentTarget;
+    try { target.setPointerCapture(ev.pointerId); } catch (_e) { /* synthetic event */ }
+    dragging.value = dir;
+    const onMove = (e) => {
+      let dx = 0, dy = 0, dw = 0, dh = 0;
+      if (dir === "move") { dx = e.clientX - sx; dy = e.clientY - sy; } else {
+        if (dir.includes("w")) { const d = e.clientX - sx; dx = d; dw = -d; }
+        if (dir.includes("e")) { dw = e.clientX - lx; lx = e.clientX; }
+        if (dir.includes("n")) { const d = e.clientY - sy; dy = d; dh = -d; }
+        if (dir.includes("s")) { dh = e.clientY - ly; ly = e.clientY; }
+      }
+      if (dx || dy || dw || dh) bridge().floatBy(dx, dy, dw, dh);
+    };
+    const onUp = () => {
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", onUp);
+      target.removeEventListener("pointercancel", onUp);
+      dragging.value = "";
+    };
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", onUp);
+    target.addEventListener("pointercancel", onUp);
+  }
+
   function resetGeometry() {
     geom.value = null;
     try { localStorage.removeItem(GEOM_KEY); } catch (_e) { /* ignore */ }
@@ -136,6 +191,9 @@ window.__MBB.define("services/windowFrame", (_require, exports) => {
 
   exports.DIRS = DIRS;
   exports.transparent = transparent;
+  exports.canFloat = canFloat;
+  exports.nativeFloating = nativeFloating;
+  exports.setFloating = setFloating;
   exports.dragging = dragging;
   exports.geom = computed(() => geom.value);
   exports.setTransparent = setTransparent;

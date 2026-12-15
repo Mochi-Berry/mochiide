@@ -10,7 +10,10 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
 
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(data.error || data.stderr || `Request failed (${response.status})`);
+      const err = new Error(data.error || data.stderr || `Request failed (${response.status})`);
+      err.status = response.status;
+      err.code = data.code || "";
+      throw err;
     }
     return data;
   }
@@ -177,18 +180,29 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
       return request(`/api/workspace/browse-folders?path=${encodeURIComponent(folderPath)}`);
     },
 
-    openWorkspaceFolder(folderPath) {
+    openWorkspaceFolder(folderPath, password = "") {
       return request("/api/workspace/open-folder", {
         method: "POST",
-        body: JSON.stringify({ folderPath })
+        body: JSON.stringify(password ? { folderPath, password } : { folderPath })
       });
     },
 
-    loadWorkspaceProject(projectName) {
+    loadWorkspaceProject(projectName, password = "") {
       return request("/api/workspace/project/load", {
         method: "POST",
-        body: JSON.stringify({ projectName })
+        body: JSON.stringify(password ? { projectName, password } : { projectName })
       });
+    },
+
+    /* Workspace Manager (server: projectSandbox.js) */
+    manageProjects() {
+      return request("/api/workspace/projects/manage");
+    },
+    setProjectPassword(name, password, oldPassword = "") {
+      return request("/api/workspace/projects/password", { method: "POST", body: JSON.stringify({ name, password, oldPassword }) });
+    },
+    deleteProject(name, { deleteFiles = false, password = "" } = {}) {
+      return request("/api/workspace/projects/delete", { method: "POST", body: JSON.stringify({ name, deleteFiles, password }) });
     },
 
     closeWorkspaceProject() {

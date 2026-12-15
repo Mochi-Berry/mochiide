@@ -2,6 +2,7 @@ import * as std from "mbjs:std";
 import * as os from "mbjs:os";
 import { exec } from "../../vendor/sevm/node_modules/mochinode/index.js";
 import { ensureGitSafeDirectory } from "./gitSafe.js";
+import * as sandbox from "./projectSandbox.js";
 import { logIde, logBootClient, debugSummary, readLogTail, markLogs, LOG_FILES, gapJournal, featureReport, searchLogs, debugReport, noteClientUsage, noteFeature, RUN_ID } from "./debugLog.js";
 import { getEngineStatus, resolveMbjsPath, runMochiCode, runTerminalCommand } from "./mochiberryService.js";
 import { devtoolsStatus, devtoolsTargets, devtoolsCommand, devtoolsNetwork, devtoolsProfileStart, devtoolsProfileStop, devtoolsHeapSnapshot, devtoolsDisconnect } from "./devtoolsService.js";
@@ -442,6 +443,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     applySetup,
     createProject,
     loadProject,
+    removeProject,
     openFolderOnDisk,
     closeProject,
     cloneGitRepo,
@@ -475,6 +477,24 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     isOwner
       ? (typeof getDiskWorkspaceRoot === "function" ? getDiskWorkspaceRoot() : `${WORKSPACE_ROOT}/ide`)
       : String(ctx.workspaceRoot || ctx.workspace.projectsRoot || IDE_ROOT);
+
+  /* Project sandbox (projectSandbox.js): owner workspace only; hotspot guests have their own roots */
+  if (isOwner) sandbox.initSandbox();
+  const termCwd = (cwd) => (isOwner ? sandbox.toGuest(cwd || defaultCwd()) : (cwd || defaultCwd()));
+  /** locked project: 423 until the right password comes with the request */
+  function lockGate(diskPath, password, res) {
+    if (!isOwner || !diskPath || sandbox.isUnlocked(diskPath)) return true;
+    if (password && sandbox.unlock(diskPath, password)) return true;
+    res.status(423).json({ ok: false, code: password ? "WRONG_PASSWORD" : "LOCKED", locked: true, error: password ? "Wrong password." : "This project is locked." });
+    return false;
+  }
+  function savedPathOf(name) {
+    const ws = getWorkspace();
+    const saved = (ws.savedProjects || []).find((p) => p.name === name);
+    if (!saved) return "";
+    return saved.diskPath || `${String(ctx.projectsRoot || "").replace(/\/+$/, "")}/${name}`;
+  }
+  const afterOpen = (state) => { if (isOwner && state && state.projectOpen && state.diskWorkspaceRoot) sandbox.activate(state.diskWorkspaceRoot, state.projectName); return state; };
 
   const getActiveGitRoot = () => {
     const raw = typeof getDiskWorkspaceRoot === "function" ? getDiskWorkspaceRoot() : WORKSPACE_ROOT;
@@ -722,7 +742,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     // Shell commands: bounded, non-blocking execution (stdin closed, timeout, tree kill).
     if (shellMode !== "mbjs" && body.command.trim()) {
       const timeoutMs = Math.min(Math.max(Number(body.timeoutMs) || 60000, 1000), 10 * 60 * 1000);
-      const bounded = await execBounded(body.command, { cwd: body.cwd || defaultCwd(), timeoutMs });
+      const bounded = await execBounded(body.command, { cwd: termCwd(body.cwd), timeoutMs });
       if (bounded) {
         res.json(bounded);
         return;
@@ -731,7 +751,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     const result = runTerminalCommand({
       command: body.command,
       shellMode,
-      cwd: body.cwd || defaultCwd()
+      cwd: termCwd(body.cwd)
     });
     res.json(result);
   });
@@ -750,7 +770,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
       const body = readJsonBody(req);
       const result = startMbjsSession({
         shell: body.shell || "mbjs",
-        cwd: body.cwd || defaultCwd(),
+        cwd: termCwd(body.cwd),
         cols: Number(body.cols || 100),
         rows: Number(body.rows || 28),
         options: body.options || null
@@ -780,7 +800,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
         shell: body.shell || "mbjs",
         data: body.data,
         input: body.input,
-        cwd: body.cwd || defaultCwd(),
+        cwd: termCwd(body.cwd),
         cols: Number(body.cols || 100),
         rows: Number(body.rows || 28)
       });
@@ -1078,7 +1098,9 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
 
   app.post("/api/workspace/project", (req, res) => {
     const body = readJsonBody(req);
-    const workspace = createProject(body);
+    const workspace = createProject({ projectName: body.projectName, starterKit: body.starterKit, initGit: body.initGit, storage: body.storage });
+    if (isOwner && body.password && workspace.diskWorkspaceRoot) sandbox.setPassword(workspace.diskWorkspaceRoot, String(body.password));
+    afterOpen(workspace);
     res.json({
       ...workspace,
       scm: readGitMetadata(getActiveGitRoot())
@@ -1087,9 +1109,11 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
 
   app.post("/api/workspace/project/load", (req, res) => {
     const body = readJsonBody(req);
+    if (!lockGate(savedPathOf(body.projectName), body.password, res)) return;
     let loaded;
     try {
       loaded = loadProject(body);
+      afterOpen(loaded);
     } catch (err) {
       res.status(409).json({ ok: false, error: String(err && err.message ? err.message : err), code: err && err.code });
       return;
@@ -1102,7 +1126,49 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   });
 
   app.post("/api/workspace/project/close", (_req, res) => {
+    if (isOwner) sandbox.deactivate();
     res.json(closeProject());
+  });
+
+  /* ---- Workspace Manager: the only place a project is deleted (never from a terminal) ---- */
+  app.get("/api/workspace/projects/manage", (_req, res) => {
+    const ws = getWorkspace();
+    const projects = (ws.savedProjects || []).map((p) => {
+      const dir = p.diskPath || `${String(ctx.projectsRoot || "").replace(/\/+$/, "")}/${p.name}`;
+      return {
+        name: p.name, starterKit: p.starterKit, lastOpenedAt: p.lastOpenedAt,
+        storage: p.storage || (isOwner ? sandbox.storageOf(dir) : ""),
+        locked: isOwner && sandbox.isLocked(dir),
+        unlocked: !isOwner || sandbox.isUnlocked(dir),
+        open: Boolean(ws.projectOpen && (ws.diskWorkspaceRoot === dir || ws.projectName === p.name)),
+        home: isOwner && sandbox.SANDBOX ? `/home/${p.name}` : ""
+      };
+    });
+    res.json({ ok: true, ...sandbox.sandboxInfo(), projects });
+  });
+  app.post("/api/workspace/projects/password", (req, res) => {
+    const body = readJsonBody(req);
+    const dir = savedPathOf(body.name);
+    if (!isOwner || !dir) { res.status(404).json({ ok: false, error: "Project not found." }); return; }
+    if (sandbox.isLocked(dir) && !sandbox.unlock(dir, body.oldPassword || "")) {
+      res.status(423).json({ ok: false, code: "WRONG_PASSWORD", error: "Wrong password." });
+      return;
+    }
+    sandbox.setPassword(dir, String(body.password || ""));
+    res.json({ ok: true, locked: Boolean(body.password) });
+  });
+  app.post("/api/workspace/projects/delete", (req, res) => {
+    const body = readJsonBody(req);
+    const dir = savedPathOf(body.name);
+    if (!dir) { res.status(404).json({ ok: false, error: "Project not found." }); return; }
+    if (!lockGate(dir, body.password, res)) return;
+    const r = removeProject({ name: body.name, deleteFiles: Boolean(body.deleteFiles) });
+    if (!r.ok) { res.status(400).json(r); return; }
+    if (isOwner) {
+      if (r.closed) sandbox.deactivate();
+      if (body.deleteFiles) sandbox.forget(dir);
+    }
+    res.json({ ...r, workspace: getWorkspace() });
   });
 
   app.get("/api/workspace/browse-folders", (req, res) => {
@@ -1132,8 +1198,10 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
         return;
       }
     }
+    const target = isOwner ? sandbox.migratePath(folderPath) : folderPath;
+    if (!lockGate(target.replace(/\\/g, "/").replace(/\/+$/, ""), body.password, res)) return;
     try {
-      const state = openFolderOnDisk({ folderPath });
+      const state = afterOpen(openFolderOnDisk({ folderPath: target }));
       res.json({ ok: true, workspace: state });
     } catch (err) {
       res.status(400).json({ ok: false, error: String(err && err.message ? err.message : err) });

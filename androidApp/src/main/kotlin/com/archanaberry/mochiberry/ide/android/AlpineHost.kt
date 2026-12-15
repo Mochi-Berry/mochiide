@@ -44,7 +44,38 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
      * Without the permission they stay in app storage (files/projects).
      */
     private val projects: File = sdcard?.let { File(it, "mochiide") } ?: File(files, "projects")
-    val projectsInGuest: String = if (sdcard != null) "/mnt/sdcard/mochiide" else "/root/projects"
+    /**
+     * Project sandbox (ide/src/server/projectSandbox.js). Both project stores are bound under a
+     * hidden path only the IDE server knows (stable, so saved project paths keep working):
+     *   <vault>/internal  files/projects (app storage: full Linux, ELF programs run)
+     *   <vault>/sdcard    /sdcard/mochiide (file managers see it; shared storage cannot run ELF)
+     * and /sdcard/mochiide is covered by an empty folder for everything else in the guest. The
+     * open project is /home/<project>; other projects are out of a terminal's reach. Android's
+     * DocumentsUI still shows every project (MochiDocumentsProvider, shared storage).
+     */
+    private val internalProjects = File(files, "projects")
+    private val vault: String = run {
+        val id = File(files, "vault.id")
+        val existing = runCatching { id.readText().trim() }.getOrNull()
+        if (existing != null && existing.matches(Regex("[0-9a-f]{24}"))) "/.mochi-$existing" else {
+            val bytes = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
+            val hex = bytes.joinToString("") { "%02x".format(it) }
+            runCatching { id.writeText(hex) }
+            "/.mochi-$hex"
+        }
+    }
+    private val maskDir = File(files, "mask-empty")
+    val projectsInGuest: String = if (sdcard != null) "$vault/sdcard" else "$vault/internal"
+    private val internalInGuest = "$vault/internal"
+    /** where projects were before the vault (saved project paths are moved over by the server) */
+    private val legacyRoots: String = buildList {
+        if (sdcard != null) {
+            add("/mnt/sdcard/mochiide=$vault/sdcard")
+            add("/sdcard/mochiide=$vault/sdcard")
+            add("${sdcard.absolutePath}/mochiide=$vault/sdcard")
+        }
+        add("/root/projects=$projectsInGuest")
+    }.joinToString(";")
     private val tmp = File(context.cacheDir, "proot-tmp")
     private val nativeDir = File(context.applicationInfo.nativeLibraryDir)
     private val embeddedRootfs = File(nativeDir, "libmochirootfs.so")
@@ -100,6 +131,60 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
         return moved
     }
 
+    /**
+     * After an APK update: everything the user added to the old Linux image (packages from apk add,
+     * such as coreutils, files in /usr/local, /etc changes that the new image does not have) moves
+     * into the new image. A file the new image ships wins; /opt/mochi-ide is reinstalled from the
+     * APK (its data is carried over separately).
+     */
+    private fun mergeUserExtras(old: File, fresh: File, rel: String = ""): Int {
+        var moved = 0
+        val names = old.list() ?: return 0
+        for (name in names) {
+            val path = if (rel.isEmpty()) name else "$rel/$name"
+            if (path in MERGE_SKIP) continue
+            val o = File(old, name)
+            val n = File(fresh, name)
+            val nPath = n.toPath()
+            if (!Files.exists(nPath, LinkOption.NOFOLLOW_LINKS)) {
+                if (o.renameTo(n)) moved++
+            } else if (Files.isDirectory(o.toPath(), LinkOption.NOFOLLOW_LINKS) && Files.isDirectory(nPath, LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(o.toPath()) && !Files.isSymbolicLink(nPath)) {
+                moved += mergeUserExtras(o, n, path)
+            }
+        }
+        return moved
+    }
+
+    /** apk's database: the packages the user installed stay known (apk info, apk upgrade, apk del) */
+    private fun mergeApkDatabase(old: File, fresh: File) {
+        runCatching {
+            val oldDb = File(old, "lib/apk/db/installed")
+            val newDb = File(fresh, "lib/apk/db/installed")
+            if (oldDb.isFile && newDb.isFile) {
+                val blocks = { t: String -> t.split(Regex("\n\s*\n")).map { it.trim() }.filter { it.isNotEmpty() } }
+                val nameOf = { b: String -> b.lineSequence().firstOrNull { it.startsWith("P:") }?.substring(2) ?: "" }
+                val fresher = blocks(newDb.readText())
+                val have = fresher.map(nameOf).toSet()
+                val extra = blocks(oldDb.readText()).filter { nameOf(it).isNotEmpty() && nameOf(it) !in have }
+                if (extra.isNotEmpty()) newDb.writeText((fresher + extra).joinToString("
+
+") + "
+
+")
+            }
+            val oldWorld = File(old, "etc/apk/world")
+            val newWorld = File(fresh, "etc/apk/world")
+            if (oldWorld.isFile) {
+                val all = (if (newWorld.isFile) newWorld.readLines() else emptyList()) + oldWorld.readLines()
+                newWorld.parentFile?.mkdirs()
+                newWorld.writeText(all.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("
+") + "
+")
+            }
+        }.onFailure { log("apk database merge: ${it.message}") }
+    }
+
     private fun unpackEmbeddedRootfs(stamp: String, progress: (Progress) -> Unit) {
         progress(Progress(Lang.t("android.stage_unpacking", "Unpacking Linux"), 0f))
         val staging = File(files, "alpine.partial")
@@ -114,6 +199,9 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
         if (rootfs.isDirectory) {
             val kept = carryOver(rootfs, staging, USER_DATA_IN_ROOTFS)
             if (kept.isNotEmpty()) log("Kept across the update: " + kept.joinToString { "/$it" })
+            mergeApkDatabase(rootfs, staging)
+            val extras = mergeUserExtras(rootfs, staging)
+            if (extras > 0) log("Kept $extras file(s) / folder(s) the user added to Linux (packages, /usr/local, ...)")
         }
         deleteTree(rootfs)
         if (!staging.renameTo(rootfs)) throw IOException("Could not move the rootfs into place")
@@ -129,12 +217,18 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
             tmpDir = tmp.absolutePath,
             libDir = libDir.absolutePath,
             binds = buildList {
-                add(projects.absolutePath to "/root/projects")
+                add(internalProjects.absolutePath to "$vault/internal")
                 sdcard?.let { sd ->
                     // the whole shared storage, under every path Android apps and scripts expect
                     add("/storage" to "/storage")
                     add(sd.absolutePath to "/sdcard")
                     add(sd.absolutePath to "/mnt/sdcard")
+                    // the /sdcard project store: only through the vault; its public paths are empty
+                    add(projects.absolutePath to "$vault/sdcard")
+                    add(maskDir.absolutePath to "/sdcard/mochiide")
+                    add(maskDir.absolutePath to "/mnt/sdcard/mochiide")
+                    add(maskDir.absolutePath to "${sd.absolutePath}/mochiide")
+                    add(maskDir.absolutePath to "/storage/self/primary/mochiide")
                 }
             }
         )
@@ -143,7 +237,7 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
         if (!File(nativeDir, "libproot.so").exists()) {
             throw IOException(Lang.t("android.err_no_proot", "proot is missing from this APK (jniLibs). Build it with the CI workflow."))
         }
-        tmp.mkdirs(); projects.mkdirs(); libDir.mkdirs()
+        tmp.mkdirs(); projects.mkdirs(); internalProjects.mkdirs(); maskDir.mkdirs(); libDir.mkdirs()
         linkProotLibs()
 
         // 100% offline: the Linux image (Alpine + MochiBerry, no Node.js) ships inside the APK.
@@ -230,7 +324,10 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
 
     private companion object {
         /** IDE data inside /opt/mochi-ide that program updates must not erase. */
-        val IDE_DATA = listOf(".ide", "repos")
+        val IDE_DATA = listOf(".ide", "repos", ".mbbide-workspace.json")
+
+        /** not merged from an old image: the IDE program (reinstalled from the APK) and kernel files */
+        val MERGE_SKIP = setOf("opt/mochi-ide", "proc", "sys", "dev", "tmp", "lib/apk/db/installed", "etc/apk/world")
 
         /** Paths of the Linux image that belong to the user (relative to the rootfs). */
         val USER_DATA_IN_ROOTFS = IDE_DATA.map { "opt/mochi-ide/$it" } + "root"
@@ -254,6 +351,7 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
         listOf(
             "/bin/sh", "-c",
             "export MBBIDE_HOST=127.0.0.1 MBBIDE_PORT=$port MBBIDE_PROJECTS_ROOT=$projectsInGuest " +
+                "MBBIDE_SANDBOX=1 MBBIDE_INTERNAL_ROOT=$internalInGuest MBBIDE_LEGACY_ROOTS='$legacyRoots' " +
                 "MBBIDE_WORKSPACE_ROOT=/opt MBJS_BIN=/usr/bin/mbjs TMPDIR=/tmp MBJS_NO_EXIT_ON_REJECTION=1; " +
                 // terminal + Node layer natives come with MochiBerry in the rootfs (install-node-layer.sh)
                 "[ -f /usr/lib/mochiberry/mochiproc.so ] && export MOCHIPROC_PATH=/usr/lib/mochiberry/mochiproc.so; " +

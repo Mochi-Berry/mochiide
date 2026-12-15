@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.PixelFormat
+import android.provider.Settings
 import android.net.Uri
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -62,6 +64,10 @@ class MainActivity : Activity() {
     /** "Make to transparent background": the wallpaper shows behind the page (web side: services/windowFrame.js). */
     private var transparentBg = false
     private var rootBackground: Drawable? = null
+    /** "Switch to floating": the WebView lives in an overlay window over other apps. */
+    private var floatingRoot: FrameLayout? = null
+    private var floatParams: WindowManager.LayoutParams? = null
+    private var pendingFloating = false
 
     private data class Insets(val top: Int, val right: Int, val bottom: Int, val left: Int)
 
@@ -259,8 +265,14 @@ class MainActivity : Activity() {
         /** Transparent background on / off: the system wallpaper is drawn behind the page. */
         @JavascriptInterface fun setTransparent(on: Boolean) = runOnUiThread { applyTransparent(on) }
         @JavascriptInterface fun isTransparent(): Boolean = transparentBg
+        /** Switch to floating / back to the app window. The overlay permission is asked here, on demand. */
+        @JavascriptInterface fun canFloat(): Boolean = true
+        @JavascriptInterface fun isFloating(): Boolean = floatingRoot != null
+        @JavascriptInterface fun setFloating(on: Boolean) = runOnUiThread { if (on) enterFloating() else exitFloating(bringToFront = true) }
+        /** Move / resize the floating window by CSS pixels (the page's title bar and edge handles). */
+        @JavascriptInterface fun floatBy(dx: Float, dy: Float, dw: Float, dh: Float) = runOnUiThread { moveFloating(dx, dy, dw, dh) }
         /** The window's X (or Back) after the page has asked about unsaved files: leave the app. */
-        @JavascriptInterface fun exitApp() = runOnUiThread { finish() }
+        @JavascriptInterface fun exitApp() = runOnUiThread { exitFloating(bringToFront = false); finish() }
         /** The page reports its theme: dark=true switches the bar icons to white. */
         @JavascriptInterface fun setDarkTheme(dark: Boolean) = runOnUiThread {
             if (lightBars != dark) return@runOnUiThread
@@ -452,11 +464,26 @@ class MainActivity : Activity() {
         super.onResume()
         web.resumeTimers() // in case a future WebView ever paused timers; the agent keeps running
         if (waitingForPermission && pausedSinceAsk) startWhenReady()
+        when {
+            // back from Android's "Display over other apps" page
+            pendingFloating -> {
+                pendingFloating = false
+                if (canDrawOverlays()) enterFloating() else notifyFloating(false, denied = true)
+            }
+            // the app was opened (launcher, recents) while floating: the IDE comes back into the app
+            floatingRoot != null -> exitFloating(bringToFront = false)
+        }
     }
 
     override fun onStart() {
         super.onStart()
         IdeService.observe(onServiceState)
+    }
+
+    override fun onDestroy() {
+        floatingRoot?.let { f -> f.removeView(web); try { windowManager.removeView(f) } catch (_: Exception) { } }
+        floatingRoot = null
+        super.onDestroy()
     }
 
     override fun onStop() {
@@ -540,6 +567,91 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         web.saveState(outState)
+    }
+
+    /* ---------------- floating window (over other apps) ---------------- */
+
+    private fun canDrawOverlays(): Boolean = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
+
+    @Suppress("DEPRECATION")
+    private fun enterFloating() {
+        if (floatingRoot != null) return
+        if (!canDrawOverlays()) {
+            // Android's own page for "Display over other apps"; the user decides there
+            pendingFloating = true
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            } catch (_: Exception) {
+                pendingFloating = false
+                notifyFloating(false, denied = true)
+            }
+            return
+        }
+        val dm = resources.displayMetrics
+        val w = (dm.widthPixels * 0.9f).roundToInt()
+        val h = (dm.heightPixels * 0.55f).roundToInt()
+        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+        val lp = WindowManager.LayoutParams(
+            w, h, type,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (dm.widthPixels - w) / 2
+            y = (dm.heightPixels * 0.15f).roundToInt()
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        }
+        root.removeView(web)
+        val frame = FrameLayout(this)
+        frame.addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        try {
+            windowManager.addView(frame, lp)
+        } catch (e: Exception) {
+            frame.removeView(web)
+            root.addView(web, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            notifyFloating(false, denied = true)
+            return
+        }
+        floatingRoot = frame
+        floatParams = lp
+        notifyFloating(true)
+        moveTaskToBack(true)
+    }
+
+    private fun exitFloating(bringToFront: Boolean) {
+        val frame = floatingRoot ?: return
+        frame.removeView(web)
+        try { windowManager.removeView(frame) } catch (_: Exception) { }
+        floatingRoot = null
+        floatParams = null
+        root.addView(web, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        notifyFloating(false)
+        pushInsetsToPage()
+        if (bringToFront) {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    private fun moveFloating(dx: Float, dy: Float, dw: Float, dh: Float) {
+        val frame = floatingRoot ?: return
+        val lp = floatParams ?: return
+        val dm = resources.displayMetrics
+        val d = dm.density
+        val minW = (280 * d).roundToInt()
+        val minH = (200 * d).roundToInt()
+        lp.width = (lp.width + dw * d).roundToInt().coerceIn(minW, dm.widthPixels)
+        lp.height = (lp.height + dh * d).roundToInt().coerceIn(minH, dm.heightPixels)
+        lp.x = (lp.x + dx * d).roundToInt().coerceIn(-lp.width + minW / 2, dm.widthPixels - minW / 2)
+        lp.y = (lp.y + dy * d).roundToInt().coerceIn(0, dm.heightPixels - (40 * d).roundToInt())
+        try { windowManager.updateViewLayout(frame, lp) } catch (_: Exception) { }
+    }
+
+    private fun notifyFloating(on: Boolean, denied: Boolean = false) {
+        if (!::web.isInitialized) return
+        web.evaluateJavascript(
+            "document.documentElement.classList.toggle('mbb-native-floating',$on);" +
+                "window.dispatchEvent(new CustomEvent('mochi-floating',{detail:{on:$on,denied:$denied}}));", null
+        )
     }
 
     private fun applyTransparent(on: Boolean) {

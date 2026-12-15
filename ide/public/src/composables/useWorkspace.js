@@ -1475,7 +1475,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       else savedProjects.value.unshift(item);
     }
 
-    async function createNewProject({ name, starterKit, initGit = false }) {
+    async function createNewProject({ name, starterKit, initGit = false, storage = "", password = "" }) {
       const cleanName = String(name || "").trim() || "berry-app";
       const kitName = starterKit || "Zero Template (Empty)";
       const bundle = createStarterBundle(cleanName, kitName, setupState);
@@ -1494,7 +1494,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       react("Ready!", "Yay! ♪");
 
       try {
-        const res = await apiClient.createWorkspaceProject({ projectName: cleanName, starterKit: kitName, initGit: Boolean(initGit) });
+        const res = await apiClient.createWorkspaceProject({ projectName: cleanName, starterKit: kitName, initGit: Boolean(initGit), ...(storage ? { storage } : {}), ...(password ? { password } : {}) });
         if (res?.files) {
           hydrateWorkspace({ ...res, projectOpen: true }, { freshOpen: true });
         } else if (typeof window !== "undefined") {
@@ -1535,7 +1535,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       // Ask the server first: the project may have real files on disk (<projects root>/<name>).
       // Only when the server cannot be reached show the starter kit made in the browser.
       try {
-        const res = await apiClient.loadWorkspaceProject(saved.name);
+        const res = await require("services/projectLock").withUnlock(saved.name, (password) => apiClient.loadWorkspaceProject(saved.name, password));
         if (res?.files) {
           hydrateWorkspace({ ...res, projectOpen: true }, { freshOpen: true });
           saved.lastOpenedAt = new Date().toISOString();
@@ -1580,7 +1580,8 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       const clean = String(folderPath || "").trim().replace(/\\+/g, "/").replace(/\/{2,}/g, "/").replace(/(.)\/+$/, "$1");
       if (!clean) return { ok: false, error: "Folder path required" };
       try {
-        const res = await apiClient.openWorkspaceFolder(clean);
+        // a locked project asks for its password in the window (services/projectLock)
+        const res = await require("services/projectLock").withUnlock(clean.split("/").pop(), (password) => apiClient.openWorkspaceFolder(clean, password));
         if (res?.workspace) {
           hydrateWorkspace({ ...res.workspace, projectOpen: true }, { freshOpen: true });
           isExplorerDrawerOpen.value = false;
