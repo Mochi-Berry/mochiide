@@ -25,10 +25,10 @@
   --xk-font-mono: "Cascadia Code", "JetBrains Mono", "Fira Code", Consolas, monospace;
 
   position: fixed;
-  left: calc(var(--mochi-inset-left, 0px) + 8px);
-  right: calc(var(--mochi-inset-right, 0px) + 8px);
+  left: calc(var(--mochi-inset-left, 0px) / var(--mbb-zoom, 1) + 8px);
+  right: calc(var(--mochi-inset-right, 0px) / var(--mbb-zoom, 1) + 8px);
   /* Android host: the keyboard is in --mochi-inset-bottom; browsers: --mbb-xkeys-kb (visualViewport) */
-  bottom: calc(var(--mochi-inset-bottom, 0px) + var(--mbb-xkeys-kb, 0px) + 6px);
+  bottom: calc(var(--mochi-inset-bottom, 0px) / var(--mbb-zoom, 1) + var(--mbb-xkeys-kb, 0px) + 6px);
   max-width: 1360px;
   margin: 0 auto;
   z-index: 2147483647;
@@ -208,8 +208,8 @@
 /* Compact phone landscape */
 @media (orientation: landscape) and (max-height: 540px) {
   .mbb-xkeys {
-    left: calc(var(--mochi-inset-left, 0px) + 4px);
-    right: calc(var(--mochi-inset-right, 0px) + 4px);
+    left: calc(var(--mochi-inset-left, 0px) / var(--mbb-zoom, 1) + 4px);
+    right: calc(var(--mochi-inset-right, 0px) / var(--mbb-zoom, 1) + 4px);
     padding: 4px;
     border-radius: 14px;
   }

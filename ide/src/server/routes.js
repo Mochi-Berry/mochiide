@@ -70,6 +70,7 @@ import {
 import { firewallHint, urlsForPort } from "./hotspot/netinfo.js";
 import { LOGO_FILES } from "./logoAssets.js";
 import { IDE_ROOT, WORKSPACE_ROOT, IS_WINDOWS as IS_WINDOWS_HOST, SEVM_ROOT } from "./paths.js";
+import { registerMochiBrowser } from "../../extensions/default/mochibrowser-extide/server/fetch.js";
 
 function resolveUserHomeDir() {
   try {
@@ -827,66 +828,15 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     res.json(stopMbjsSession(body.sessionId || null));
   });
 
-  /* MochiBrowser (built-in extension): the page is fetched here with curl and handed to the client,
-   * which renders it natively (Shadow DOM, no iframe) or in a sandboxed srcdoc frame: sites that refuse
-   * to be framed (X-Frame-Options / CSP frame-ancestors) still open. The IDE's own server is never
-   * fetched (its API trusts this machine). */
-  const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36 MochiBrowser/0.1";
-  let browserSeq = 0;
-  app.get("/api/browser/fetch", async (req, res) => {
-    const raw = String(req.query?.url || "").trim();
-    const m = /^(https?):\/\/([^/?#\s]+)([^\s]*)$/i.exec(raw);
-    if (!m || /["\\\r\n]/.test(raw)) {
-      res.status(400).json({ ok: false, error: "Only http(s) URLs can be opened." });
-      return;
-    }
-    const host = m[2].toLowerCase().replace(/^[^@]*@/, "");
-    const self = String(req.headers.host || "").toLowerCase();
-    const hostName = host.replace(/:\d+$/, "");
-    const port = (/:(\d+)$/.exec(host) || [])[1] || (m[1].toLowerCase() === "https" ? "443" : "80");
-    const selfPort = (/:(\d+)$/.exec(self) || [])[1] || "80";
-    if (host === self || (/^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)$/.test(hostName) && port === selfPort)) {
-      res.status(403).json({ ok: false, error: "MochiBrowser does not open the IDE server itself." });
-      return;
-    }
-    const dir = IDE_ROOT + "/.ide";
-    try { os.mkdir(dir); } catch { /* exists */ }
-    const cfg = dir + "/browser-" + (++browserSeq % 8) + ".curl";
-    const MARK = "\u0001MBB\u0001";
-    const conf = [
-      'url = "' + raw + '"',
-      'user-agent = "' + BROWSER_UA + '"',
-      'header = "Accept: text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5"',
-      'header = "Accept-Language: ' + String(req.query?.lang || "en-US,en;q=0.8").replace(/[^A-Za-z0-9,;=.-]/g, "") + '"',
-      "silent", "show-error", "location", "compressed",
-      "max-redirs = 8", "max-time = 25", "max-filesize = 6000000",
-      'write-out = "' + MARK + '%{url_effective}' + MARK + '%{content_type}' + MARK + '%{http_code}"'
-    ].join("\n") + "\n";
-    try {
-      const f = std.open(cfg, "w");
-      f.puts(conf);
-      f.close();
-    } catch (err) {
-      res.status(500).json({ ok: false, error: "could not write the request: " + String(err && err.message ? err.message : err) });
-      return;
-    }
-    const cmd = `${IS_WINDOWS_HOST ? "curl.exe" : "curl"} -K "${cfg}"`;
-    let out = null;
-    try { out = await execBounded(cmd, { timeoutMs: 30000, maxBytes: 6 * 1024 * 1024 }); } catch { out = null; }
-    if (!out) out = exec(cmd, { mergeStderr: true });
-    const text = String((out && (out.output != null ? out.output : out.stdout)) || "");
-    const at = text.lastIndexOf(MARK.repeat(1));
-    const parts = text.split(MARK);
-    if (parts.length < 4) {
-      res.status(502).json({ ok: false, error: text.trim().slice(0, 400) || "The page could not be loaded." });
-      return;
-    }
-    const status = Number(parts.pop()) || 0;
-    const contentType = String(parts.pop() || "");
-    const finalUrl = String(parts.pop() || raw);
-    const body = parts.join(MARK);
-    void at;
-    res.json({ ok: status > 0 && status < 400, status, url: finalUrl, contentType, html: body, error: status >= 400 ? "HTTP " + status : undefined });
+  /* MochiBrowser (built-in extension, extensions/default/mochibrowser-extide): its server half
+   * registers GET /api/browser/fetch. It gets the host helpers it needs instead of importing ours. */
+  registerMochiBrowser(app, {
+    ideRoot: IDE_ROOT,
+    isWindows: IS_WINDOWS_HOST,
+    mkdir: (dir) => os.mkdir(dir),
+    writeText: (file, text) => { const f = std.open(file, "w"); f.puts(text); f.close(); },
+    execBounded,
+    exec
   });
 
   app.post("/api/browser/zoom", (req, res) => {

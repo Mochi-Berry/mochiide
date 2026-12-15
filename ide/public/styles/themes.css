@@ -245,6 +245,17 @@ body.theme-vscode-100 *::after {
 }
 body.theme-vscode-100 .city-pastel { display: none !important; }
 body.theme-vscode-100 { padding: 0 !important; background: var(--theme-panel-bg, #181818) !important; }
+/* Android host: the flat VS Code layout still has to clear the status / navigation bars (the
+ * !important above would otherwise drop the system-bar insets and slide the IDE under them).
+ * Insets are screen pixels: divided by --mbb-zoom so View > Zoom does not shrink them. */
+html.mochi-android body.theme-vscode-100 {
+  padding:
+    calc(var(--mochi-inset-top, 0px) / var(--mbb-zoom, 1))
+    calc(var(--mochi-inset-right, 0px) / var(--mbb-zoom, 1))
+    calc(var(--mochi-inset-bottom, 0px) / var(--mbb-zoom, 1))
+    calc(var(--mochi-inset-left, 0px) / var(--mbb-zoom, 1)) !important;
+}
+html.mochi-android.mochi-fullscreen body.theme-vscode-100 { padding: 0 !important; }
 body.theme-vscode-100 .mbb-window { margin: 0 !important; border: none !important; border-radius: 0 !important; box-shadow: none !important; width: 100% !important; height: 100% !important; }
 body.theme-vscode-100 .editor-group-placeholder { background: var(--theme-editor-bg, #1f1f1f) !important; }
 

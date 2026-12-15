@@ -8,3 +8,5 @@
   and unwrapping of tracker links in search results.
 - Markdown preview (`Ctrl+Shift+V`, `Ctrl+K V`) and a native HTML preview.
 - Settings `mochibrowser.mode` and `mochibrowser.pageStyles`.
+- The source lives in this repository: `server/fetch.js` (page fetch route), `web/core.js`
+  (page engine) and `web/BrowserView.js` (browser tab).

@@ -6335,12 +6335,14 @@ body.theme-vscode-100 .ag-diary-title, body.theme-vscode-100 .ag-diary-body { co
  * behind the bars; the IDE window sits flush against them (no extra gap). In fullscreen the bars
  * are hidden, the insets are 0 and the window is flush with every screen edge. */
 html.mochi-android body {
-  /* height stays 100dvh (tokens.css); padding is inside it (border-box) */
+  /* height stays 100dvh (tokens.css); padding is inside it (border-box).
+   * The insets are screen pixels, but body zoom (View > Zoom) scales body's own padding too:
+   * divide by --mbb-zoom so the bars stay exactly covered at any zoom level. */
   padding:
-    var(--mochi-inset-top, 0px)
-    var(--mochi-inset-right, 0px)
-    var(--mochi-inset-bottom, 0px)
-    var(--mochi-inset-left, 0px);
+    calc(var(--mochi-inset-top, 0px) / var(--mbb-zoom, 1))
+    calc(var(--mochi-inset-right, 0px) / var(--mbb-zoom, 1))
+    calc(var(--mochi-inset-bottom, 0px) / var(--mbb-zoom, 1))
+    calc(var(--mochi-inset-left, 0px) / var(--mbb-zoom, 1));
   transition: padding 0.18s ease;
 }
 html.mochi-android .mbb-window {
@@ -6353,7 +6355,7 @@ html.mochi-android.mochi-fullscreen .mbb-window {
   border-left: none;
   border-right: none;
 }
-html.mochi-android .mbb-flush-overlay { padding: var(--mochi-inset-top, 0px) 0 var(--mochi-inset-bottom, 0px); }
+html.mochi-android .mbb-flush-overlay { padding: calc(var(--mochi-inset-top, 0px) / var(--mbb-zoom, 1)) 0 calc(var(--mochi-inset-bottom, 0px) / var(--mbb-zoom, 1)); }
 .status-fullscreen-pill { cursor: pointer; }
 
 /* ---- Extension details like VS Code: README (GitHub markdown subset) + More Info column ---- */

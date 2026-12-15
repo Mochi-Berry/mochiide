@@ -44,11 +44,15 @@ extension: it ships with the IDE, so installing it downloads nothing.
 
 ## How it works
 
-1. The workbench asks the IDE server for `GET /api/browser/fetch?url=...`.
-2. The server downloads the page with `curl` (redirects followed, 25 s and 6 MB limits) and
-   refuses the IDE's own address, so a page cannot call the IDE API through it.
-3. The workbench parses the HTML with `DOMParser`, removes active content, makes every
-   link absolute and renders it.
+| File | Runs in | What it does |
+| --- | --- | --- |
+| `server/fetch.js` | IDE server | `GET /api/browser/fetch?url=...`: downloads the page with `curl` (redirects followed, 25 s and 6 MB limits) and refuses the IDE's own address, so a page cannot call the IDE API through it. |
+| `web/core.js` | workbench | The page engine: parses the HTML with `DOMParser`, removes active content, makes every link absolute, draws Reader pages in a Shadow DOM and builds the sandboxed frame for Full mode. The IDE's HTML preview uses it too. |
+| `web/BrowserView.js` | workbench | The browser tab: address bar, back / forward / reload, history, Reader / Full switch, page styles, search fallback (Bing, Brave, DuckDuckGo). |
+
+The IDE loads these files from `ide/extensions/default/mochibrowser-extide/`: the server
+module at boot (`registerMochiBrowser(app, host)`, which gets the few host helpers it needs
+instead of importing the IDE), and the two web modules in the workbench bundle.
 
 ## Limits
 

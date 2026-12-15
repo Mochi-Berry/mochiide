@@ -347,7 +347,10 @@ window.__MBB.define("App", (require, _exports, module) => {
       }
 
       function applyBodyFallbackZoom(pct) {
+        // --mbb-zoom: CSS that must stay in screen pixels under body zoom (the Android
+        // system-bar insets) divides by it; otherwise zooming out slides the IDE under the bars.
         if (pct === 100) {
+          document.documentElement.style.removeProperty("--mbb-zoom");
           document.documentElement.style.zoom = "";
           document.body.style.zoom = "";
           document.body.style.width = "";
@@ -355,6 +358,7 @@ window.__MBB.define("App", (require, _exports, module) => {
           return;
         }
         const z = pct / 100;
+        document.documentElement.style.setProperty("--mbb-zoom", String(z));
         document.documentElement.style.zoom = "";
         document.body.style.zoom = String(z);
         document.body.style.width = `${(100 / z).toFixed(4)}vw`;

@@ -44,6 +44,11 @@ const PUBLIC_ROOTS = [
   "../public/"
 ];
 
+/* Built-in extensions (ide/extensions/default/<name>) ship their own web modules; only their
+   web/ folder is served and bundled, never their server code or other files. */
+const EXT_ROOTS = ["", "../"];
+const BUILTIN_EXT_WEB = /^extensions\/default\/[\w.-]+\/web\/[\w.-]+\.js$/;
+
 const VENDOR_VUE_CANDIDATES = [
   "public/vendor/vue.global.prod.js"
 ];
@@ -105,6 +110,8 @@ const BUNDLE_MODULE_FILES = [
   "src/components/workbench/ExtensionDetailView.js",
   "src/components/workbench/ExplorerOutline.js",
   "src/components/workbench/ExplorerTimeline.js",
+  "extensions/default/mochibrowser-extide/web/core.js",
+  "extensions/default/mochibrowser-extide/web/BrowserView.js",
   "src/components/workbench/PreviewView.js",
   "src/components/workbench/ExplorerSidebar.js",
   "src/components/workbench/SearchSidebar.js",
@@ -197,7 +204,9 @@ export function createFrontendCache(fs, { faviconUrl = "/favicon.svg", version =
         ? VENDOR_VUE_CANDIDATES
         : cleanRel.startsWith("lang/")
           ? LANG_ROOTS.map((root) => root + cleanRel.slice(5))
-          : PUBLIC_ROOTS.map((root) => root + cleanRel);
+          : BUILTIN_EXT_WEB.test(cleanRel)
+            ? EXT_ROOTS.map((root) => root + cleanRel)
+            : PUBLIC_ROOTS.map((root) => root + cleanRel);
 
     const data = readFirst(fs, candidates);
     if (data !== null) {

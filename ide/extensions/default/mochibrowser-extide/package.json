@@ -56,7 +56,9 @@
   "mbbide": {
     "builtin": true,
     "kind": "workbench",
-    "views": ["components/workbench/PreviewView"],
+    "web": ["web/core.js", "web/BrowserView.js"],
+    "modules": ["ext/mochibrowser/core", "ext/mochibrowser/BrowserView"],
+    "server": "server/fetch.js",
     "routes": ["GET /api/browser/fetch"]
   }
 }
