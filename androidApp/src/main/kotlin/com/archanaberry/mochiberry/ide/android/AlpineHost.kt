@@ -162,7 +162,7 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
             val oldDb = File(old, "lib/apk/db/installed")
             val newDb = File(fresh, "lib/apk/db/installed")
             if (oldDb.isFile && newDb.isFile) {
-                val blocks = { t: String -> t.split(Regex("\n\s*\n")).map { it.trim() }.filter { it.isNotEmpty() } }
+                val blocks = { t: String -> t.split(Regex("""\n\s*\n""")).map { it.trim() }.filter { it.isNotEmpty() } }
                 val nameOf = { b: String -> b.lineSequence().firstOrNull { it.startsWith("P:") }?.substring(2) ?: "" }
                 val fresher = blocks(newDb.readText())
                 val have = fresher.map(nameOf).toSet()
