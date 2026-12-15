@@ -1,6 +1,6 @@
 {
   "name": "mochiberry-bundle-ide",
-  "version": "0.0.4-alpha",
+  "version": "0.0.5-alpha",
   "private": true,
   "description": "MochiBerry BundleIDE (MBBIDE) — HRVM stack: HonoJS + Rspack + VueJS 3 on MochiBerry (mbjs)",
   "type": "module",

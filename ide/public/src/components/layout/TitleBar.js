@@ -19,6 +19,7 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
       "minimize",
       "maximize",
       "reset",
+      "close-window",
       "toggle-primary-sidebar",
       "toggle-panel",
       "toggle-right-panel",
@@ -235,9 +236,9 @@ window.__MBB.define("components/layout/TitleBar", (_require, _exports, module) =
               <path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
             </svg>
           </button>
-          <button type="button" class="win-btn" title="Minimize" @click="$emit('minimize')">_</button>
-          <button type="button" class="win-btn" title="Maximize" @click="$emit('maximize')">□</button>
-          <button type="button" class="win-btn close" title="Reset View" @click="$emit('reset')">×</button>
+          <button type="button" class="win-btn" title="Minimize" aria-label="Minimize" @click="$emit('minimize')">_</button>
+          <button type="button" class="win-btn" title="Maximize" aria-label="Maximize" @click="$emit('maximize')">□</button>
+          <button type="button" class="win-btn close" title="Close" aria-label="Close" @click="$emit('close-window')">×</button>
         </div>
       </header>
     `

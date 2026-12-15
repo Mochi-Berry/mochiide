@@ -199,9 +199,36 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
       return installedThemes.value;
     }
 
+    /* Color theme mode (services/starterPack): Auto follows the system light / dark setting with
+     * the preferred light / dark themes; Manual keeps mbbide_theme_id. */
+    const starter = require("services/starterPack");
+    let stopSystemWatch = null;
+    function applyThemeById(id, { save = true } = {}) {
+      const match = availableThemes.value.find((t) => t.id === id);
+      if (!match) return false;
+      applyEffectiveTheme(match);
+      if (save) {
+        try { localStorage.setItem("mbbide_theme_id", match.id); } catch { /* ignore */ }
+      }
+      return true;
+    }
+    function applyAutoTheme() {
+      if (starter.getMode() !== "auto") return false;
+      const id = starter.autoThemeId();
+      if (activeTheme.value && activeTheme.value.id === id) return true;
+      return applyThemeById(id);
+    }
+    function watchSystemTheme() {
+      if (stopSystemWatch) return;
+      stopSystemWatch = starter.onSystemChange(() => applyAutoTheme());
+      window.addEventListener("mbbide:theme-mode", () => applyAutoTheme());
+    }
+
     async function loadThemes() {
       try {
         await refreshThemeList();
+        watchSystemTheme();
+        if (applyAutoTheme()) return;
         try {
           const savedId = migrateThemeId(localStorage.getItem("mbbide_theme_id") || "");
           const savedPanel = localStorage.getItem("mbbide_panel_style");
@@ -516,6 +543,8 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
     function applyContributedTheme(theme) {
       const picked = theme || Y2K_PASTEL_THEME;
       applyEffectiveTheme(picked);
+      // Auto mode: a picked theme becomes the preferred theme for its appearance (light / dark)
+      starter.rememberPick(picked);
       try {
         localStorage.setItem("mbbide_theme_id", picked.id || DEFAULT_THEME_ID);
         localStorage.setItem("mbbide_panel_style", panelStyleOverride.value);
@@ -547,6 +576,8 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
       loadExtensionPreviewDetails,
       loadThemes,
       refreshThemeList,
+      applyThemeById,
+      applyAutoTheme,
       searchOpenVsx,
       installArchive,
       uploadExtensionFile,

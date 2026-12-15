@@ -21,6 +21,8 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
   /* VS Code Settings editor: table of contents + search keywords per section */
   const SETTINGS_TOC = [
     { id: "theme", label: "Color Theme", keys: "color theme studio import export zip vsix json gallery" },
+    { id: "transparentBackground", label: "Make to transparent background", keys: "transparent background window tembus latar transparan resize move float wallpaper" },
+    { id: "themeMode", label: "Color Theme Mode", keys: "color theme mode auto system dark light follow manual preferred starter pack welcome" },
     { id: "language", label: "Language", keys: "language locale display system auto translate" },
     { id: "panel", label: "Workbench", keys: "workbench panel style layout vscode flat y2k scrapbook" },
     { id: "font", label: "Editor", keys: "editor font size text zoom" },
@@ -104,6 +106,35 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
       const i18n = window.__MBB_I18N;
       const langPacks = ref(i18n ? i18n.packs() : []);
       const langChoice = ref(i18n ? i18n.getChoice() : "auto");
+
+      /* Color theme mode: Auto follows the system light / dark setting (services/starterPack) */
+      const starterPack = require("services/starterPack");
+      const themeMode = ref(starterPack.getMode());
+      const preferredLight = ref(starterPack.getPreferred().light);
+      const preferredDark = ref(starterPack.getPreferred().dark);
+      const systemDark = ref(starterPack.systemIsDark());
+      const stopSystem = starterPack.onSystemChange((d) => { systemDark.value = d; });
+      onBeforeUnmount(stopSystem);
+      const lightThemes = computed(() => _props.availableThemes.filter((t) => !starterPack.isDarkTheme(t)));
+      const darkThemes = computed(() => _props.availableThemes.filter((t) => starterPack.isDarkTheme(t)));
+      function pickThemeMode(mode) {
+        themeMode.value = mode === "auto" ? "auto" : "manual";
+        starterPack.setMode(themeMode.value);
+      }
+      function pickPreferred(slot, id) {
+        starterPack.setPreferred(slot, id);
+        if (slot === "dark") preferredDark.value = id; else preferredLight.value = id;
+        if (themeMode.value === "auto") window.dispatchEvent(new CustomEvent("mbbide:theme-mode", { detail: { mode: "auto" } }));
+      }
+      /* Make to transparent background (services/windowFrame) */
+      const windowFrame = require("services/windowFrame");
+      const transparentBg = windowFrame.transparent;
+      function setTransparentBg(on) { windowFrame.setTransparent(on); }
+      function resetWindowGeometry() { windowFrame.resetGeometry(); }
+      function openStarterPack() {
+        emit("close");
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent("mbbide:open-starter-pack")), 0);
+      }
       const langCurrent = ref(i18n && i18n.current() ? i18n.current().id : "en");
       const langSystem = i18n ? i18n.systemLanguages()[0] || "" : "";
       const langCoverage = ref(i18n ? i18n.coverage() : []);
@@ -450,6 +481,8 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
       loadSnapshots();
 
       return {
+        transparentBg, setTransparentBg, resetWindowGeometry,
+        themeMode, preferredLight, preferredDark, systemDark, lightThemes, darkThemes, pickThemeMode, pickPreferred, openStarterPack,
         SETTINGS_TOC,
         settingsQuery,
         tocActive,
@@ -583,6 +616,42 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           </div>
           <div v-if="extError" class="search-error-banner" style="margin-top:6px">{{ extError }}</div>
           <div v-if="extMessage" class="search-status-banner" style="margin-top:6px">{{ extMessage }}</div>
+        </div>
+
+        <div class="setup-section" data-setting="transparentBackground" v-show="showSection('transparentBackground')">
+          <span class="setup-label">🪟 Make to transparent background — the window floats over the wallpaper / desktop, and can be moved and resized</span>
+          <div class="chip-row choice-row">
+            <button type="button" class="choice-chip" :class="{ selected: transparentBg }" @click="setTransparentBg(true)">On</button>
+            <button type="button" class="choice-chip" :class="{ selected: !transparentBg }" @click="setTransparentBg(false)">Off</button>
+          </div>
+          <p class="mbb-debug-note"><span>Drag the title bar to move the window; drag its corners or edges to resize it. Double-click the title bar to maximize.</span></p>
+          <div class="chip-row" style="margin-top:6px">
+            <button type="button" class="tool-pill" @click="resetWindowGeometry">Reset Window Size and Position</button>
+          </div>
+        </div>
+
+        <div class="setup-section" data-setting="themeMode" v-show="showSection('themeMode')">
+          <span class="setup-label">🌗 Color Theme Mode — Auto follows the system light / dark setting</span>
+          <div class="chip-row choice-row">
+            <button type="button" class="choice-chip" :class="{ selected: themeMode === 'auto' }" @click="pickThemeMode('auto')">🌗 Auto (follow system)</button>
+            <button type="button" class="choice-chip" :class="{ selected: themeMode === 'manual' }" @click="pickThemeMode('manual')">🎨 Manual</button>
+          </div>
+          <label class="mbb-theme-mode-field">
+            <span>Light theme (system light)</span>
+            <select class="vs-setting-select" :value="preferredLight" aria-label="Preferred light theme" @change="pickPreferred('light', $event.target.value)">
+              <option v-for="t in lightThemes" :key="t.id" :value="t.id" data-i18n-skip>{{ t.label }}</option>
+            </select>
+          </label>
+          <label class="mbb-theme-mode-field">
+            <span>Dark theme (system dark)</span>
+            <select class="vs-setting-select" :value="preferredDark" aria-label="Preferred dark theme" @change="pickPreferred('dark', $event.target.value)">
+              <option v-for="t in darkThemes" :key="t.id" :value="t.id" data-i18n-skip>{{ t.label }}</option>
+            </select>
+          </label>
+          <p class="mbb-debug-note"><span>System</span> <b>{{ systemDark ? 'Dark' : 'Light' }}</b><template v-if="themeMode === 'manual'"> · <span>Manual: the theme picked in Theme Studio stays.</span></template></p>
+          <div class="chip-row" style="margin-top:6px">
+            <button type="button" class="tool-pill pill-new" @click="openStarterPack">🌱 Open Welcome Starter Pack</button>
+          </div>
         </div>
 
         <div class="setup-section" data-setting="language" v-show="showSection('language')">

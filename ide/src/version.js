@@ -4,5 +4,5 @@
  * (gradle.properties at the repository root: mochi.version) and package.json all carry this value.
  * Bump them together with: npm run version:bump -- <new_version>
  */
-export const MOCHI_IDE_VERSION = "0.0.4_alpha";
+export const MOCHI_IDE_VERSION = "0.0.5_alpha";
 export const MOCHI_IDE_NAME = "Mochi IDE";

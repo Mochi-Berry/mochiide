@@ -22,6 +22,9 @@ window.__MBB.define("App", (require, _exports, module) => {
   const RunOutputModal = require("components/modals/RunOutputModal");
   const MbjsLaunchModal = require("components/modals/MbjsLaunchModal");
   const CommandPalette = require("components/modals/CommandPalette");
+  const StarterPackModal = require("components/modals/StarterPackModal");
+  const starterPack = require("services/starterPack");
+  const windowFrame = require("services/windowFrame");
 
   const { apiClient } = require("services/apiClient");
   const { useWorkspace } = require("composables/useWorkspace");
@@ -48,6 +51,7 @@ window.__MBB.define("App", (require, _exports, module) => {
       TerminalPanel,
       ContextMenu,
       MochiSetupModal,
+      StarterPackModal,
       NewFileModal,
       NewFolderModal,
       NewProjectModal,
@@ -139,6 +143,48 @@ window.__MBB.define("App", (require, _exports, module) => {
         isMinimized.value = false;
         isMaximized.value = !isMaximized.value;
       }
+
+      /* ---- the window frame (services/windowFrame): transparent background, move / resize, close ---- */
+      const transparentBg = windowFrame.transparent;
+      const windowDirs = windowFrame.DIRS;
+      const windowFrameStyle = computed(() => windowFrame.frameStyle(isMaximized.value, isMinimized.value));
+      function startWindowDrag(dir, ev) {
+        windowFrame.startDrag(dir, ev, { maximized: isMaximized.value, minimized: isMinimized.value });
+      }
+      function onTitleBarPointerDown(ev) { startWindowDrag("move", ev); }
+      function onTitleBarDblClick(ev) {
+        if (ev.target.closest("button, input, select, textarea, a")) return;
+        toggleMaximize();
+      }
+      function toggleTransparentBackground() {
+        windowFrame.toggleTransparent();
+        require("services/notifications").notify({
+          message: windowFrame.transparent.value ? "Transparent background: on. Drag the title bar to move the window, its edges to resize it." : "Transparent background: off.",
+          severity: "info",
+          source: "Window"
+        });
+      }
+      /* X (and the Android back key): unsaved files ask first, like VS Code; otherwise the IDE closes */
+      const closePrompt = ref(false);
+      const closeBusy = ref(false);
+      function exitApp() {
+        closePrompt.value = false;
+        const bridge = window.MochiAndroid;
+        if (bridge && typeof bridge.exitApp === "function") { bridge.exitApp(); return; }
+        window.close(); // a window opened as an app (Edge --app, the launcher) closes
+        window.setTimeout(() => { if (!window.closed) closedScreen.value = true; }, 250);
+      }
+      const closedScreen = ref(false);
+      function requestCloseWindow() {
+        if (workspace.dirtyKeys.value.length) closePrompt.value = true;
+        else exitApp();
+      }
+      async function closeSaveAll() {
+        closeBusy.value = true;
+        try { await workspace.saveAll(); } finally { closeBusy.value = false; }
+        if (!workspace.dirtyKeys.value.length) exitApp();
+      }
+      window.mbbideRequestClose = () => { if (closePrompt.value) closePrompt.value = false; else requestCloseWindow(); return true; };
 
       function resetWindow() {
         isMinimized.value = false;
@@ -681,6 +727,13 @@ window.__MBB.define("App", (require, _exports, module) => {
         { id: "toggleStatusBar", icon: "📊", title: "View: Toggle Status Bar", category: "View", shortcut: "" },
         { id: "resetLayout", icon: "🧹", title: "View: Reset Layout", category: "View", shortcut: "" },
         { id: "colorTheme", icon: "🎨", title: "Preferences: Color Theme", category: "Preferences", shortcut: "Ctrl+K Ctrl+T" },
+        { id: "themeModeAuto", icon: "🌗", title: "Preferences: Color Theme Mode: Auto (Follow System)", category: "Preferences", shortcut: "" },
+        { id: "themeModeManual", icon: "🎨", title: "Preferences: Color Theme Mode: Manual", category: "Preferences", shortcut: "" },
+        { id: "toggleAutoDetectColorScheme", icon: "🌓", title: "Preferences: Toggle Auto Detect Color Scheme", category: "Preferences", shortcut: "" },
+        { id: "starterPack", icon: "🌱", title: "Welcome: Open Starter Pack", category: "Welcome", shortcut: "" },
+        { id: "toggleTransparentBackground", icon: "🪟", title: "Preferences: Make to transparent background", category: "Preferences", shortcut: "" },
+        { id: "resetWindowPosition", icon: "🪟", title: "View: Reset Window Size and Position", category: "View", shortcut: "" },
+        { id: "closeWindow", icon: "✖", title: "File: Close Window", category: "File", shortcut: "" },
         { id: "settings", icon: "⚙️", title: "Preferences: Open Settings", category: "Preferences", shortcut: "" },
         { id: "toggleAutoSave", icon: "💾", title: "Preferences: Toggle Auto Save", category: "Preferences", shortcut: "" },
         { id: "newFile", icon: "📄", title: "Explorer: New File", category: "Explorer", shortcut: "" },
@@ -827,11 +880,85 @@ window.__MBB.define("App", (require, _exports, module) => {
         if (!open) terminal.toggleTerminal();
         window.setTimeout(() => window.dispatchEvent(new CustomEvent("mbbide:panel-view", { detail: id })), 0);
       }
+      /* ---- Welcome Starter Pack + color theme mode (services/starterPack) ---- */
+      function setThemeMode(mode) {
+        starterPack.setMode(mode);
+        const notes = require("services/notifications");
+        if (mode === "auto") {
+          const pref = starterPack.getPreferred();
+          const name = (id) => (extensionsMgr.availableThemes.value.find((t) => t.id === id) || {}).label || id;
+          notes.notify({ message: "Color theme follows the system: light " + name(pref.light) + ", dark " + name(pref.dark) + ".", severity: "info", source: "Theme" });
+        } else {
+          notes.notify({ message: "Color theme mode: Manual.", severity: "info", source: "Theme" });
+        }
+      }
+      function openStarterPackEvent() { modals.openModal("starterPack"); }
+      /* Mochi Setup from the installer window: back to the installer when Mochi Setup closes */
+      let starterResume = "";
+      function openSetupFromStarter() {
+        starterResume = "install";
+        modals.openModal("mochiSetup");
+      }
+      watch(() => modals.activeModal.value, (now, before) => {
+        if (before === "mochiSetup" && !now && starterResume) {
+          const page = starterResume;
+          starterResume = "";
+          engine.refreshEngineStatus();
+          modals.openModal("starterPack", { page });
+        }
+      });
+      function browseThemesFromStarter() {
+        modals.closeModal();
+        window.setTimeout(() => handleMenuCommand("colorTheme"), 0);
+      }
+      function previewStarterTheme(id) {
+        extensionsMgr.applyThemeById(id, { save: false });
+      }
+      function finishStarterPack({ themeId, mode, light, dark }) {
+        const find = (id) => extensionsMgr.availableThemes.value.find((t) => t.id === id);
+        if (mode === "auto") {
+          // Automatic: the light and dark themes are set, the system decides which one is shown
+          if (light) starterPack.setPreferred("light", light);
+          if (dark) starterPack.setPreferred("dark", dark);
+          starterPack.setMode("auto");
+          extensionsMgr.applyThemeById(starterPack.autoThemeId());
+        } else {
+          // a picked theme stays, whatever the system appearance is
+          starterPack.setMode("manual");
+          const now = find(themeId);
+          if (now) extensionsMgr.applyContributedTheme(now);
+        }
+        starterPack.markDone();
+        modals.closeModal();
+      }
+      /* A theme picked by hand (Theme Studio / Settings). In Auto mode it becomes the theme of its
+       * appearance; when that is not the appearance the system shows now, Auto would switch it away
+       * at once (the "bounce"), so the mode turns to Manual and the picked theme stays. */
+      function applyPickedTheme(theme) {
+        if (theme && starterPack.getMode() === "auto" && starterPack.isDarkTheme(theme) !== starterPack.systemIsDark()) {
+          starterPack.setMode("manual");
+          require("services/notifications").notify({ message: "Color Theme Mode: Manual. The picked theme stays.", severity: "info", source: "Theme" });
+        }
+        extensionsMgr.applyContributedTheme(theme);
+      }
+      function skipStarterPack({ originalId }) {
+        if (originalId) extensionsMgr.applyThemeById(originalId, { save: false });
+        starterPack.markDone();
+        modals.closeModal();
+      }
+
       function runWorkbenchCommand(id) {
         const notes = require("services/notifications");
         switch (id) {
           case "toggleFullScreen": toggleFullScreen(); return true;
           case "toggleKeyboard": require("services/mobileExtraKeys").togglePinned(); return true;
+          case "themeModeAuto": setThemeMode("auto"); return true;
+          case "themeModeManual": setThemeMode("manual"); return true;
+          case "toggleAutoDetectColorScheme": setThemeMode(starterPack.getMode() === "auto" ? "manual" : "auto"); return true;
+          case "starterPack": modals.openModal("starterPack"); return true;
+          case "toggleTransparentBackground": toggleTransparentBackground(); return true;
+          case "resetWindowPosition": windowFrame.resetGeometry(); isMaximized.value = false; return true;
+          case "closeWindow": requestCloseWindow(); return true;
           case "toggleZenMode": toggleZenMode(); return true;
           case "togglePrimarySidebar": togglePrimarySidebar(); return true;
           case "togglePanel": toggleBottomPanel(); return true;
@@ -1419,13 +1546,17 @@ window.__MBB.define("App", (require, _exports, module) => {
         window.addEventListener("click", handleGlobalClick);
         window.addEventListener("mbbide:workspace-reload", handleWorkspaceReload);
         window.addEventListener("mbbide:open-settings", handleOpenSettingsEvent);
+        window.addEventListener("mbbide:open-starter-pack", openStarterPackEvent);
         window.addEventListener("mbbide:preview", onPreviewAction);
         if (!window.__MBBIDE_BOOTSTRAP__) {
           workspace.loadFromServer();
           engine.refreshEngineStatus();
         }
         workspace.syncDiskMediaFiles();
-        extensionsMgr.loadExtensions();
+        // a fresh install opens the Welcome Starter Pack once the themes are known
+        extensionsMgr.loadExtensions().then(() => {
+          if (!starterPack.isDone() && !modals.activeModal.value) modals.openModal("starterPack");
+        });
         // Start the first terminal's shell right away (like VSCode) instead of
         // lazily on the first keystroke, so the banner/prompt shows on open.
         terminal.ensureInitialTerminalSession();
@@ -1436,6 +1567,7 @@ window.__MBB.define("App", (require, _exports, module) => {
         window.removeEventListener("click", handleGlobalClick);
         window.removeEventListener("mbbide:workspace-reload", handleWorkspaceReload);
         window.removeEventListener("mbbide:open-settings", handleOpenSettingsEvent);
+        window.removeEventListener("mbbide:open-starter-pack", openStarterPackEvent);
         window.removeEventListener("mbbide:preview", onPreviewAction);
       });
 
@@ -1478,9 +1610,27 @@ window.__MBB.define("App", (require, _exports, module) => {
         ...mascots,
         ...modals,
         ...terminal,
+        previewStarterTheme,
+        openSetupFromStarter,
+        browseThemesFromStarter,
+        finishStarterPack,
+        skipStarterPack,
         menuState: contextMenu.menuState,
         closeContextMenu: contextMenu.closeMenu,
         toggleMinimize,
+        applyPickedTheme,
+        transparentBg,
+        windowDirs,
+        windowFrameStyle,
+        startWindowDrag,
+        onTitleBarPointerDown,
+        onTitleBarDblClick,
+        closePrompt,
+        closeBusy,
+        closedScreen,
+        requestCloseWindow,
+        closeSaveAll,
+        exitApp,
         toggleMaximize,
         resetWindow,
         handleFocusExplorer,
@@ -1523,8 +1673,14 @@ window.__MBB.define("App", (require, _exports, module) => {
       <div class="sky-stars"></div>
       <div class="city-pastel"></div>
 
-      <div class="mbb-window" :class="{ maximized: isMaximized, minimized: isMinimized }">
+      <div class="mbb-window" :class="{ maximized: isMaximized, minimized: isMinimized, floating: transparentBg && !isMaximized }" :style="windowFrameStyle">
+        <template v-if="transparentBg && !isMaximized">
+          <div v-for="d in windowDirs" :key="d" class="mbb-resize" :class="'mbb-resize-' + d" aria-hidden="true" @pointerdown="startWindowDrag(d, $event)"></div>
+        </template>
         <TitleBar
+          @pointerdown="onTitleBarPointerDown"
+          @dblclick="onTitleBarDblClick"
+          @close-window="requestCloseWindow"
           :primary-sidebar-visible="primarySidebarVisible"
           :bottom-panel-visible="isTerminalOpen"
           :right-panel-visible="rightPanelOpen"
@@ -1762,6 +1918,37 @@ window.__MBB.define("App", (require, _exports, module) => {
           @search-web="searchWebFromPalette"
         />
 
+        <div v-if="closePrompt" class="mbb-close-prompt" role="alertdialog" aria-modal="true" aria-labelledby="mbb-close-q">
+          <div class="mbb-close-box">
+            <div class="mbb-close-icon" aria-hidden="true">⚠</div>
+            <div class="mbb-close-text">
+              <p id="mbb-close-q" class="mbb-close-q">Do you want to save the changes you made to {{ dirtyKeys.length }} files?</p>
+              <p class="mbb-close-note">Your changes will be lost if you don't save them.</p>
+              <ul class="mbb-close-files" data-i18n-skip><li v-for="k in dirtyKeys.slice(0, 6)" :key="k">{{ k.split('/').pop() }}</li><li v-if="dirtyKeys.length > 6">…</li></ul>
+            </div>
+            <div class="mbb-close-actions">
+              <button type="button" class="mbb-close-btn primary" :disabled="closeBusy" @click="closeSaveAll">Save All</button>
+              <button type="button" class="mbb-close-btn" :disabled="closeBusy" @click="exitApp">Don't Save</button>
+              <button type="button" class="mbb-close-btn" :disabled="closeBusy" @click="closePrompt = false">Cancel</button>
+            </div>
+          </div>
+        </div>
+        <div v-if="closedScreen" class="mbb-closed-screen">
+          <p>Mochi IDE is closed. You can close this tab.</p>
+          <button type="button" class="mbb-close-btn primary" @click="closedScreen = false">Reopen</button>
+        </div>
+        <StarterPackModal
+          :open="isModalOpen('starterPack')"
+          :engine-status="engineStatus"
+          :current-theme-id="activeTheme && activeTheme.id ? activeTheme.id : ''"
+          @preview="previewStarterTheme"
+          @finish="finishStarterPack"
+          @skip="skipStarterPack"
+          :initial-page="isModalOpen('starterPack') && modalPayload && modalPayload.page ? modalPayload.page : ''"
+          @open-setup="openSetupFromStarter"
+          @browse-themes="browseThemesFromStarter"
+        />
+
         <MochiSetupModal
           :open="isModalOpen('mochiSetup')"
           :setup-state="setupState"
@@ -1837,7 +2024,7 @@ window.__MBB.define("App", (require, _exports, module) => {
           @close="closeModal"
           @update:font-size="editorFontSize = $event"
           @update:mascot-mood="setMood"
-          @apply-theme="applyContributedTheme"
+          @apply-theme="applyPickedTheme"
           @set-panel-style="setPanelStyleOverride"
           @upload-theme-zip="uploadThemeZipFile"
           @delete-theme="deleteCustomTheme"

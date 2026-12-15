@@ -64,6 +64,10 @@
       {
         "id": "garden",
         "label": "Nature / Sprout / Berry Garden"
+      },
+      {
+        "id": "contrast",
+        "label": "High Contrast"
       }
     ]
   },
@@ -458,6 +462,54 @@
         "label": "Y2K Scrapbook Lilac (with only emoji)",
         "uiTheme": "vs",
         "path": "./themes/y2k-scrapbook-lilac-emoji-only.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-scrapbook-beige",
+        "label": "Y2K Scrapbook Beige",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-beige.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-scrapbook-beige-emoji-only",
+        "label": "Y2K Scrapbook Beige (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-beige-emoji-only.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-scrapbook-beige-flat",
+        "label": "Y2K Scrapbook Beige Flat",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-beige-flat.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-scrapbook-beige-flat-emoji-only",
+        "label": "Y2K Scrapbook Beige Flat (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-beige-flat-emoji-only.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-scrapbook-flat",
+        "label": "Y2K Scrapbook Flat",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-flat.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "y2k"
+      },
+      {
+        "id": "mochi.y2k-scrapbook-flat-emoji-only",
+        "label": "Y2K Scrapbook Flat (with only emoji)",
+        "uiTheme": "vs",
+        "path": "./themes/y2k-scrapbook-flat-emoji-only.json",
         "panelStyle": "y2k-pastel",
         "mochiCategory": "y2k"
       },
@@ -1156,6 +1208,22 @@
         "path": "./themes/berry-morning.json",
         "panelStyle": "y2k-pastel",
         "mochiCategory": "garden"
+      },
+      {
+        "id": "mochi.mochiberry-high-contrast-dark",
+        "label": "MochiBerry High Contrast Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/mochiberry-high-contrast-dark.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "contrast"
+      },
+      {
+        "id": "mochi.mochiberry-high-contrast-light",
+        "label": "MochiBerry High Contrast Light",
+        "uiTheme": "vs",
+        "path": "./themes/mochiberry-high-contrast-light.json",
+        "panelStyle": "y2k-pastel",
+        "mochiCategory": "contrast"
       }
     ]
   }

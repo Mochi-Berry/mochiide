@@ -5,12 +5,31 @@ contains the **frontend and the UI server**. The explorer is backed by the real
 filesystem: opening a folder shows the actual files on disk and edits are written
 back to disk.
 
-**Version: v0.0.4_alpha** (`src/version.js`, shown in the status bar and at `/api/version`).
+**Version: v0.0.5_alpha** (`src/version.js`, shown in the status bar and at `/api/version`).
 
 Release history lives in [`CHANGELOG.md`](CHANGELOG.md).
 
-### Unreleased (after v0.0.4_alpha)
+### New in v0.0.5_alpha
 
+- **Make to transparent background** (*Ubah jadi tembus latar*; F1, View menu, Settings): the page background
+  is dropped and the workbench becomes a floating window: moved by its title bar, resized from the 4 corners
+  and the 4 edge middles, Minimize rolls it up to its title bar, Maximize / double-click fills the screen. On
+  Android the wallpaper shows behind it (`MochiAndroid.setTransparent`).
+- **Close (X / Android Back)**: unsaved files ask first, VS Code style (Save All / Don't Save / Cancel);
+  otherwise the IDE closes at once.
+- **Automatic** starter card: Auto mode with Y2K Beige (light) and Moon Mochi (dark). Any other starter
+  card, or a theme picked by hand whose appearance is not the system's, switches to Manual, so a picked theme
+  no longer bounces back to the dark Y2K theme.
+- **Welcome Starter Pack** on a fresh install (and F1 > *Welcome: Open Starter Pack*), in two windows: the
+  installer (MochiBerry JS Engine check / Mochi Setup, language), then *Get Started with Mochi IDE* (VS Code
+  walkthrough layout, themes in a 2 x 5 grid). 10 starter themes with vector thumbnails (VS Code Dark / Light Modern and Dark / Light High Contrast,
+  redrawn from VS Code's welcome pictures; MochiBerry Y2K Beige, Y2K Scrapbook, Y2K Beige Flat, Y2K Flat and
+  MochiBerry High Contrast Dark / Light), and the light / dark mode. The window takes the scrapbook look for
+  MochiBerry themes and the flat linear look for VS Code themes.
+- **Color theme mode Auto**: follows the system light / dark setting (Android: the system dark theme, through
+  the app bridge; desktop: `prefers-color-scheme`) with a preferred light and dark theme. Manual keeps one theme.
+  Settings > Color Theme Mode, and F1 > *Preferences: Color Theme Mode: Auto / Manual* or *Toggle Auto Detect
+  Color Scheme*.
 - **Command Palette** gains the VS Code view commands: Toggle Full Screen (`F11`), Toggle Keyboard (extra keys),
   Zen Mode (`Ctrl+K Z`), sidebar/panel toggles, Show Explorer/Search/SCM/Debug/Extensions, Problems (`Ctrl+Shift+M`),
   Debug Console (`Ctrl+Shift+Y`), Go to Line (`Ctrl+G`) / Symbol (`Ctrl+Shift+O`), Reload Window, notifications.

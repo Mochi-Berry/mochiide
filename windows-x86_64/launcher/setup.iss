@@ -23,7 +23,7 @@
 
 #define AppName "MBBIDE"
 #ifndef AppVersion
-  #define AppVersion "0.0.3-alpha"
+  #define AppVersion "0.0.5-alpha"
 #endif
 #ifndef BundleDir
   #define BundleDir "..\dist\MochiIDE-win-x64"

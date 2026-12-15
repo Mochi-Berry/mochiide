@@ -96,7 +96,7 @@ Open in browser:
 
 ## Version
 
-`0.0.4_alpha` — kept in sync across `gradle.properties` (`mochi.version`),
+`0.0.5_alpha` — kept in sync across `gradle.properties` (`mochi.version`),
 `ide/src/version.js` and `ide/package.json`. The running server reports it at
 `/api/version`.
 

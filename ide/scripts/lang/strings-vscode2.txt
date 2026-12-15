@@ -233,3 +233,76 @@
 - || Activated {id} in {ms}ms || {id} diaktifkan dalam {ms}ms
 - || Restarted Extension Host for {id} ({ms}ms) || Extension Host untuk {id} dimulai ulang ({ms}ms)
 - || {publisher} · built-in || {publisher} · bawaan
+
+# Welcome Starter Pack + color theme mode (Auto follows the system light / dark setting)
+- || Welcome Starter Pack || Paket Awal Selamat Datang
+- || Set up MochiBerry BundleIDE in three steps. You can change all of it later in Settings or with F1. || Siapkan MochiBerry BundleIDE dalam tiga langkah. Semuanya bisa diubah lagi nanti di Pengaturan atau lewat F1.
+- || Installed || Terpasang
+- || The engine is not installed yet. || Engine belum terpasang.
+- || Checking the engine… || Memeriksa engine…
+- || Install with Mochi Setup || Pasang lewat Mochi Setup
+- || Choose your theme || Pilih tema
+- || Light or dark || Terang atau gelap
+- || Auto (follow system) || Otomatis (ikuti sistem)
+- || Manual || Manual
+- || Light theme || Tema terang
+- || Dark theme || Tema gelap
+- || System || Sistem
+- || Dark || Gelap
+- || Light || Terang
+- || The picked theme stays, whatever the system setting is. || Tema yang dipilih tetap dipakai, apa pun pengaturan sistemnya.
+- || Skip || Lewati
+- || Start coding || Mulai ngoding
+- || Beige · binder · hard shadow || Beige · penjilid · bayangan tegas
+- || Non-beige · hard shadow || Non-beige · bayangan tegas
+- || Beige · binder · no shadow || Beige · penjilid · tanpa bayangan
+- || Non-beige · no shadow || Non-beige · tanpa bayangan
+- || Color Theme Mode || Mode Tema Warna
+- || Color Theme Mode — Auto follows the system light / dark setting || Mode Tema Warna — Otomatis mengikuti pengaturan terang / gelap sistem
+- || Light theme (system light) || Tema terang (sistem terang)
+- || Dark theme (system dark) || Tema gelap (sistem gelap)
+- || Manual: the theme picked in Theme Studio stays. || Manual: tema yang dipilih di Theme Studio tetap dipakai.
+- || Open Welcome Starter Pack || Buka Paket Awal Selamat Datang
+- || Preferences: Color Theme Mode: Auto (Follow System) || Preferensi: Mode Tema Warna: Otomatis (Ikuti Sistem)
+- || Preferences: Color Theme Mode: Manual || Preferensi: Mode Tema Warna: Manual
+- || Preferences: Toggle Auto Detect Color Scheme || Preferensi: Alihkan Deteksi Otomatis Skema Warna
+- || Welcome: Open Starter Pack || Selamat Datang: Buka Paket Awal
+- || Color theme mode: Manual. || Mode tema warna: Manual.
+- || Color theme follows the system: light {light}, dark {dark}. || Tema warna mengikuti sistem: terang {light}, gelap {dark}.
+- || High Contrast || Kontras Tinggi
+- || Color theme mode || Mode tema warna
+- || MochiBerry JS Engine Setup || Penyiapan MochiBerry JS Engine
+- || Mochi IDE runs your code with the MochiBerry JS Engine. Check it, pick your language, then continue. || Mochi IDE menjalankan kodemu dengan MochiBerry JS Engine. Periksa engine-nya, pilih bahasa, lalu lanjutkan.
+- || Engine || Engine
+- || Continue without the engine || Lanjut tanpa engine
+- || Get Started with Mochi IDE || Mulai dengan Mochi IDE
+- || Customize your editor, check the engine, and start coding. || Atur editormu, periksa engine, lalu mulai ngoding.
+- || The right theme helps you focus on your code, is easy on your eyes, and is simply more fun to use. || Tema yang pas membantumu fokus ke kode, nyaman di mata, dan bikin ngoding lebih seru.
+- || Picked || Dipilih
+- || Browse Color Themes || Jelajahi Tema Warna
+- || Next || Lanjut
+- || Setup || Penyiapan
+- || Automatic || Otomatis
+- || Follows the system light / dark setting || Mengikuti setelan terang / gelap sistem
+- || Color Theme Mode: Manual. The picked theme stays. || Mode Tema Warna: Manual. Tema yang dipilih tetap dipakai.
+- || Make to transparent background || Ubah jadi tembus latar
+- || Preferences: Make to transparent background || Preferensi: Ubah jadi tembus latar
+- || Reset Window Size and Position || Atur Ulang Ukuran dan Posisi Jendela
+- || View: Reset Window Size and Position || Tampilan: Atur Ulang Ukuran dan Posisi Jendela
+- || File: Close Window || File: Tutup Jendela
+- || Transparent background: on. Drag the title bar to move the window, its edges to resize it. || Tembus latar: aktif. Seret bilah judul untuk memindahkan jendela, seret tepinya untuk mengubah ukuran.
+- || Transparent background: off. || Tembus latar: nonaktif.
+- || Make to transparent background — the window floats over the wallpaper / desktop, and can be moved and resized || Ubah jadi tembus latar — jendela melayang di atas wallpaper / desktop, dan bisa dipindah serta diubah ukurannya
+- || On || Aktif
+- || Off || Nonaktif
+- || Drag the title bar to move the window; drag its corners or edges to resize it. Double-click the title bar to maximize. || Seret bilah judul untuk memindahkan jendela; seret sudut atau tepinya untuk mengubah ukuran. Klik dua kali bilah judul untuk memaksimalkan.
+- || Do you want to save the changes you made to {count} files? || Simpan perubahan yang kamu buat di {count} file?
+- || Your changes will be lost if you don't save them. || Perubahanmu akan hilang jika tidak disimpan.
+- || Save All || Simpan Semua
+- || Don't Save || Jangan Simpan
+- || Cancel || Batal
+- || Mochi IDE is closed. You can close this tab. || Mochi IDE sudah ditutup. Tab ini boleh ditutup.
+- || Reopen || Buka Lagi
+- || Close || Tutup
+- || Minimize || Perkecil
+- || Maximize || Perbesar

@@ -3,9 +3,12 @@ package com.archanaberry.mochiberry.ide.android
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -56,6 +59,9 @@ class MainActivity : Activity() {
     private var insetsCss = Insets(0, 0, 0, 0)
     /** true = black status/nav icons (light page); false = white icons for a dark theme. */
     private var lightBars = true
+    /** "Make to transparent background": the wallpaper shows behind the page (web side: services/windowFrame.js). */
+    private var transparentBg = false
+    private var rootBackground: Drawable? = null
 
     private data class Insets(val top: Int, val right: Int, val bottom: Int, val left: Int)
 
@@ -96,6 +102,7 @@ class MainActivity : Activity() {
             v.onApplyWindowInsets(insets)
             insets
         }
+        rootBackground = root.background
         setContentView(root)
         // PENTING: setupEdgeToEdge() harus dipanggil SETELAH setContentView().
         // insetsController hanya tersedia setelah DecorView dibuat oleh setContentView();
@@ -208,6 +215,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun toggleFullscreen() = runOnUiThread { setFullscreen(!fullscreen) }
         @JavascriptInterface fun setFullscreen(on: Boolean) = runOnUiThread { this@MainActivity.setFullscreen(on) }
         @JavascriptInterface fun isFullscreen(): Boolean = fullscreen
+        /** System dark theme (Settings > Display > Dark theme): the workbench's Auto color theme mode. */
+        @JavascriptInterface fun systemDark(): Boolean = isSystemDark()
         @JavascriptInterface fun insets(): String = insetsCss.let { """{"top":${it.top},"right":${it.right},"bottom":${it.bottom},"left":${it.left}}""" }
         @JavascriptInterface fun version(): String = MochiIde.version
         /** system language (BCP-47, e.g. "id-ID") for the workbench's "Auto" language */
@@ -247,6 +256,11 @@ class MainActivity : Activity() {
                 sendSaveResult(id, ok = false, error = Lang.t("android.save_as_no_picker", "No file picker: {error}", "error" to e.message))
             }
         }
+        /** Transparent background on / off: the system wallpaper is drawn behind the page. */
+        @JavascriptInterface fun setTransparent(on: Boolean) = runOnUiThread { applyTransparent(on) }
+        @JavascriptInterface fun isTransparent(): Boolean = transparentBg
+        /** The window's X (or Back) after the page has asked about unsaved files: leave the app. */
+        @JavascriptInterface fun exitApp() = runOnUiThread { finish() }
         /** The page reports its theme: dark=true switches the bar icons to white. */
         @JavascriptInterface fun setDarkTheme(dark: Boolean) = runOnUiThread {
             if (lightBars != dark) return@runOnUiThread
@@ -411,6 +425,24 @@ class MainActivity : Activity() {
     }
     private var storageAsked = false
 
+    /* ---------------- system dark / light (Auto color theme mode) ---------------- */
+
+    private fun isSystemDark(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private var lastSystemDark: Boolean? = null
+
+    /** uiMode is in the manifest's configChanges: the activity is not recreated, the page is told. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val dark = (newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        if (dark == lastSystemDark) return
+        lastSystemDark = dark
+        if (::web.isInitialized) web.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('mochi-system-theme',{detail:{dark:$dark}}));", null
+        )
+    }
+
     override fun onPause() {
         super.onPause()
         if (waitingForPermission) pausedSinceAsk = true
@@ -510,13 +542,30 @@ class MainActivity : Activity() {
         web.saveState(outState)
     }
 
+    private fun applyTransparent(on: Boolean) {
+        transparentBg = on
+        if (on) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            root.background = null
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            root.background = rootBackground
+        }
+    }
+
     @Deprecated("Activity back handling")
     override fun onBackPressed() {
         when {
             fullscreen -> setFullscreen(false)
             web.canGoBack() -> web.goBack()
-            // Move to the background instead of finishing, so the WebView (and the agent
-            // running in it) is not destroyed; the foreground service keeps the server alive.
+            // The IDE page answers like its X button: unsaved files ask first (Save All / Don't
+            // Save / Cancel), otherwise it calls MochiAndroid.exitApp(). Before the page is up
+            // (or on an older page) the app goes to the background, as before; the foreground
+            // service keeps the server alive either way.
+            webShown -> web.evaluateJavascript("(window.mbbideRequestClose && window.mbbideRequestClose()) ? 1 : 0") { r ->
+                if (r?.trim() != "1") moveTaskToBack(true)
+            }
             else -> moveTaskToBack(true)
         }
     }

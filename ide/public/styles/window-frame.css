@@ -1,0 +1,115 @@
+/* ==========================================================================
+   Window frame (services/windowFrame.js)
+   - html.mbb-transparent: "Make to transparent background" / "Ubah jadi tembus latar". The page
+     background and the backdrop art are dropped, the window floats over what is behind the app.
+   - .mbb-window.floating: moved / resized by the user (only in transparent mode), from the
+     --win-x / --win-y / --win-w / --win-h variables set inline.
+   - the close prompt (X / Android back with unsaved files), VS Code style.
+   ========================================================================== */
+html.mbb-transparent,
+html.mbb-transparent body,
+html.mbb-transparent #app {
+  background: transparent !important;
+  background-image: none !important;
+}
+html.mbb-transparent .sky-stars,
+html.mbb-transparent .city-pastel { display: none !important; }
+
+html.mbb-transparent body .mbb-window.floating {
+  position: fixed !important;
+  left: var(--win-x) !important;
+  top: var(--win-y) !important;
+  width: var(--win-w) !important;
+  height: var(--win-h) !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  z-index: 5;
+  transition: none;
+}
+html.mbb-transparent body .mbb-window.floating.minimized { height: auto !important; }
+/* the VS Code layer draws the window flush with the screen: floating, it gets a window outline */
+html.mbb-transparent body.theme-vscode-100 .mbb-window.floating {
+  border: 1px solid var(--theme-border, rgba(128, 128, 128, 0.35)) !important;
+  border-radius: 8px !important;
+  box-shadow: 0 10px 36px rgba(0, 0, 0, 0.45) !important;
+}
+html.mbb-transparent body.theme-vscode-100 .mbb-window.maximized { border-radius: 0 !important; }
+html.mbb-transparent .mbb-window.floating .mbb-titlebar { cursor: default; touch-action: none; }
+
+/* resize handles: 4 corners + the middle of the 4 edges (wide enough for a finger on Android) */
+.mbb-resize { position: absolute; z-index: 60; touch-action: none; }
+.mbb-resize-n, .mbb-resize-s { left: 14px; right: 14px; height: 7px; cursor: ns-resize; }
+.mbb-resize-e, .mbb-resize-w { top: 14px; bottom: 14px; width: 7px; cursor: ew-resize; }
+.mbb-resize-n { top: 0; }
+.mbb-resize-s { bottom: 0; }
+.mbb-resize-e { right: 0; }
+.mbb-resize-w { left: 0; }
+.mbb-resize-ne, .mbb-resize-nw, .mbb-resize-se, .mbb-resize-sw { width: 20px; height: 20px; }
+.mbb-resize-ne { top: 0; right: 0; cursor: nesw-resize; }
+.mbb-resize-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.mbb-resize-nw { top: 0; left: 0; cursor: nwse-resize; }
+.mbb-resize-se { bottom: 0; right: 0; cursor: nwse-resize; }
+@media (pointer: coarse) {
+  .mbb-resize-n, .mbb-resize-s { height: 14px; left: 26px; right: 26px; }
+  .mbb-resize-e, .mbb-resize-w { width: 14px; top: 26px; bottom: 26px; }
+  .mbb-resize-ne, .mbb-resize-nw, .mbb-resize-se, .mbb-resize-sw { width: 28px; height: 28px; }
+}
+/* rolled up: only the sides resize (the height is the title bar) */
+.mbb-window.minimized .mbb-resize-n, .mbb-window.minimized .mbb-resize-s,
+.mbb-window.minimized .mbb-resize-ne, .mbb-window.minimized .mbb-resize-nw,
+.mbb-window.minimized .mbb-resize-se, .mbb-window.minimized .mbb-resize-sw { display: none; }
+
+/* ---- close prompt ---- */
+.mbb-close-prompt {
+  position: fixed;
+  inset: 0;
+  z-index: 4500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.35);
+}
+.mbb-close-box {
+  width: min(460px, 100%);
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px 14px;
+  padding: 18px 18px 14px;
+  background: var(--theme-panel-bg, var(--mc-fffbfe, #fffbfe));
+  color: var(--ink, #3d2846);
+  border: var(--border-main, 2px solid #3d2846);
+  border-radius: 12px;
+  box-shadow: 4px 4px 0 var(--ink, #3d2846);
+}
+body.theme-vscode-100 .mbb-close-box {
+  background: var(--theme-panel-bg, #1f1f1f);
+  color: var(--theme-fg, #cccccc);
+  border: 1px solid var(--theme-border, #454545) !important;
+  border-radius: 4px !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5) !important;
+}
+.mbb-close-icon { font-size: 26px; line-height: 1; color: #cca700; }
+.mbb-close-q { font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+.mbb-close-note { font-size: 12.5px; opacity: 0.8; }
+.mbb-close-files { margin: 8px 0 0 16px; font-size: 12px; opacity: 0.85; }
+.mbb-close-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.mbb-close-btn {
+  padding: 6px 14px;
+  font: inherit;
+  font-size: 13px;
+  border-radius: 8px;
+  border: 2px solid var(--ink, #3d2846);
+  background: var(--mc-ffffff, #fff);
+  color: var(--ink, #3d2846);
+  cursor: pointer;
+}
+.mbb-close-btn.primary { background: var(--mochi-accent, #ff9fd0); font-weight: 700; }
+body.theme-vscode-100 .mbb-close-btn { border: 1px solid transparent !important; border-radius: 2px !important; background: var(--theme-button-secondary-bg, #313131); color: var(--theme-fg, #cccccc); }
+body.theme-vscode-100 .mbb-close-btn.primary { background: var(--theme-button-bg, #0078d4); color: #fff; }
+.mbb-closed-screen {
+  position: fixed; inset: 0; z-index: 4600;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  background: var(--theme-panel-bg, #181818); color: var(--theme-fg, #cccccc); font-size: 14px;
+}

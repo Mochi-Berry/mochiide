@@ -1,4 +1,4 @@
-# Mochi IDE — Kotlin Multiplatform hosts (v0.0.4_alpha)
+# Mochi IDE — Kotlin Multiplatform hosts (v0.0.5_alpha)
 
 The IDE itself is the web workbench in `ide/public` served by an IDE server. The repository root holds
 the native hosts that start that server and give every platform a terminal.

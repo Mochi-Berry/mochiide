@@ -154,10 +154,15 @@ window.__MBB.define("components/modals/CommandPalette", (_require, _exports, mod
           return rows;
         }
         if (activeMode.value === "command") {
+          // VS Code: a command is found by its title in the UI language and by its English title
+          const i18n = window.__MBB_I18N;
           for (const cmd of props.commands) {
-            const hit = t ? fuzzy(cmd.title, t) : { score: 1, indexes: [] };
-            if (t && !hit) continue;
-            rows.push({ kind: "command", icon: cmd.icon || "⚙️", label: cmd.title, desc: cmd.category || "", shortcut: cmd.shortcut || "", hl: hit ? highlight(cmd.title, hit.indexes) : escapeHtml(cmd.title), ref: cmd, sort: hit ? hit.score : 1 });
+            const local = (i18n && i18n.translateText && i18n.translateText(cmd.title)) || cmd.title;
+            const localHit = t ? fuzzy(local, t) : { score: 1, indexes: [] };
+            const enHit = t && local !== cmd.title ? fuzzy(cmd.title, t) : null;
+            if (t && !localHit && !enHit) continue;
+            const best = Math.max(localHit ? localHit.score : 0, enHit ? enHit.score : 0) || 1;
+            rows.push({ kind: "command", icon: cmd.icon || "⚙️", label: local, desc: cmd.category || "", shortcut: cmd.shortcut || "", hl: localHit ? highlight(local, localHit.indexes) : escapeHtml(local), ref: cmd, sort: best });
           }
           rows.sort((a, b) => b.sort - a.sort);
         } else if (activeMode.value === "symbol-file" || activeMode.value === "symbol-workspace") {

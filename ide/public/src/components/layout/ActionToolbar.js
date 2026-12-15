@@ -33,6 +33,8 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
     ],
     View: [
       { id: "colorTheme", emoji: "", icon: "color-mode", label: "Color Theme…", shortcut: "Ctrl+K Ctrl+T" },
+      { id: "toggleTransparentBackground", emoji: "", icon: "window", label: "Make to transparent background" },
+      { id: "resetWindowPosition", emoji: "", icon: "screen-normal", label: "Reset Window Size and Position" },
       { divider: true },
       { id: "toggleExplorer", emoji: "📂", icon: "files", label: "Toggle Explorer Drawer" },
       { id: "toggleStatusBar", emoji: "📊", icon: "layout-statusbar", label: "Toggle Status Bar" },

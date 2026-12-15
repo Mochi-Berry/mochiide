@@ -60,7 +60,9 @@ const CSS_FILES = [
   "styles/tokens.css",
   "styles/workbench.css",
   "styles/extra-keys.css",
-  "styles/themes.css"
+  "styles/themes.css",
+  "styles/starter-pack.css",
+  "styles/window-frame.css"
 ];
 
 const BUNDLE_MODULE_FILES = [
@@ -76,6 +78,8 @@ const BUNDLE_MODULE_FILES = [
   "src/services/builtinExtensions.js",
   "src/services/ideTrace.js",
   "src/services/featureFlags.js",
+  "src/services/starterPack.js",
+  "src/services/windowFrame.js",
   "src/services/touchTiming.js",
   "src/services/mobileExtraKeys.js",
   "src/services/hermesjs.js",
@@ -144,6 +148,7 @@ const BUNDLE_MODULE_FILES = [
   "src/components/modals/QrCodeModal.js",
   "src/components/modals/HvmBuildModal.js",
   "src/components/modals/CommandPalette.js",
+  "src/components/modals/StarterPackModal.js",
   "src/App.js",
   "src/main.js"
 ];

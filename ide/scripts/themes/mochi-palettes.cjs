@@ -97,6 +97,15 @@ module.exports = [
     pg: ["#d3efff", "#e6f6ff", "#fff6cc"], pn: "#ffffff", a: "#ffd27a", b: "#9fd8ff", c: "#cfe2ff", y: "#fff0a8", m: "#d2f3ea", k: "#24405e", e: "#fbfdff", x: Y2K, ms: "chan" },
   { cat: "y2k", label: "Y2K Scrapbook Lilac", desc: "Varian scrapbook bernuansa ungu lilac dan putih.",
     pg: ["#ece0ff", "#f3ebff", "#faf6ff"], pn: "#ffffff", a: "#d9b3ff", b: "#e3d8ff", c: "#cdb6f5", y: "#f6eeff", m: "#e9e6fb", k: "#46306b", e: "#fdfbff", x: Y2K, ms: "duo" },
+  /* Welcome Starter Pack: beige / non-beige x hard shadow / flat (thumbnails: services/starterPack.js).
+   * Non-beige + shadow is Y2K Scrapbook (Default). Beige keeps the paper binder (spiral) between
+   * the Explorer and the editor; non-beige is plain. */
+  { cat: "y2k", label: "Y2K Scrapbook Beige", desc: "Kertas krem beige dengan penjilid kertas di antara Explorer dan editor, garis tinta tebal dan bayangan brutal.",
+    pg: ["#f6ebd6", "#f3e4c8", "#efe0c2"], pn: "#fffaf0", a: "#ff9fd0", b: "#5bc0eb", c: "#c9b2e6", y: "#ffe7a8", m: "#bfe8c9", k: "#3d2846", e: "#fffaf0", x: "paper spiral polaroid washi", ms: "duo", st: "brutal" },
+  { cat: "y2k", label: "Y2K Scrapbook Beige Flat", desc: "Kertas krem beige dengan penjilid kertas, tanpa bayangan: garis tinta tipis yang tenang.",
+    pg: ["#f6ebd6", "#f3e4c8", "#efe0c2"], pn: "#fffaf0", a: "#ff9fd0", b: "#5bc0eb", c: "#c9b2e6", y: "#ffe7a8", m: "#bfe8c9", k: "#3d2846", e: "#fffaf0", x: "paper spiral", ms: "duo", st: "flat" },
+  { cat: "y2k", label: "Y2K Scrapbook Flat", desc: "Putih dan lilac tanpa penjilid dan tanpa bayangan: Y2K paling bersih.",
+    pg: ["#fdf6fa", "#f5f0ff", "#ffffff"], pn: "#ffffff", a: "#ff7eb6", b: "#9be0ff", c: "#d9ccff", y: "#fff1c2", m: "#c9f2dc", k: "#3d2846", e: "#ffffff", x: "polaroid", ms: "duo", st: "flat" },
 
   /* ---------------- 4. Dessert Yogurt Mochi ---------------- */
   { cat: "yogurt", label: "Dessert Yogurt Mochi", desc: "Putih yogurt lembut dengan selai pink manis, tema utama kategori ini.",
@@ -286,7 +295,15 @@ module.exports = [
   { cat: "garden", label: "Berry Harvest", desc: "Perpaduan hijau daun dan kuning keemasan musim panen.",
     pg: ["#f6edc8", "#eef0cf", "#fbf6e2"], pn: "#fffdf3", a: "#d98a4e", b: "#cfe0a6", c: "#e8dcb0", y: "#f3cf5e", m: "#a9cf7a", k: "#3e3417", e: "#fffcf0", x: "leaves polaroid", ms: "chan" },
   { cat: "garden", label: "Berry Morning", desc: "Hijau embun pagi yang cerah dengan latar putih bersih.",
-    pg: ["#eafaf0", "#f4fcf6", "#ffffff"], pn: "#ffffff", a: "#ffb8cc", b: "#c9eedb", c: "#e0f0e6", y: "#fbf7dc", m: "#9fe2b8", k: "#24483a", e: "#ffffff", x: "leaves city", ms: "sprout", st: "soft" }
+    pg: ["#eafaf0", "#f4fcf6", "#ffffff"], pn: "#ffffff", a: "#ffb8cc", b: "#c9eedb", c: "#e0f0e6", y: "#fbf7dc", m: "#9fe2b8", k: "#24483a", e: "#ffffff", x: "leaves city", ms: "sprout", st: "soft" },
+
+  /* ---------------- 12. High Contrast (Welcome Starter Pack) ---------------- */
+  { cat: "contrast", label: "MochiBerry High Contrast Dark", desc: "Hitam pekat dengan garis putih tebal dan aksen pink, biru, kuning terang: mudah dibaca di layar mana pun.", d: true,
+    pg: ["#000000", "#000000", "#000000"], pn: "#000000", a: "#ff6ec7", b: "#6fc3df", c: "#d2b0f5", y: "#ffd75e", m: "#7ee787", k: "#ffffff", ks: "#e6e6e6", e: "#000000", x: "", ms: "duo", st: "brutal",
+    syn: { keyword: "#ff8ad8", control: "#d2b0f5", func: "#91cbff", string: "#ffb38a", number: "#b5f0a0", type: "#6fe3d0", comment: "#9fe08a", tag: "#ff8ad8", attr: "#91cbff" } },
+  { cat: "contrast", label: "MochiBerry High Contrast Light", desc: "Putih bersih dengan garis tinta hitam tebal dan aksen berry pekat.",
+    pg: ["#ffffff", "#ffffff", "#ffffff"], pn: "#ffffff", a: "#c0006a", b: "#0f4a85", c: "#8a00ad", y: "#8a5a00", m: "#00733b", k: "#000000", ks: "#1a1a1a", e: "#ffffff", x: "", ms: "duo", st: "brutal",
+    syn: { keyword: "#b0005f", control: "#8a00ad", func: "#0f4a85", string: "#a31515", number: "#00733b", type: "#005f73", comment: "#3c6e00", tag: "#b0005f", attr: "#0f4a85" } }
 ];
 
 module.exports.CATEGORIES = [
@@ -300,5 +317,6 @@ module.exports.CATEGORIES = [
   ["pastel", "Aesthetic Anime / Pastel Dream"],
   ["retro", "Retro Old Cute"],
   ["sid", "Sid-tan Chaos"],
-  ["garden", "Nature / Sprout / Berry Garden"]
+  ["garden", "Nature / Sprout / Berry Garden"],
+  ["contrast", "High Contrast"]
 ];
