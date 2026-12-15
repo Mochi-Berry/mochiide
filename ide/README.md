@@ -11,6 +11,13 @@ Release history lives in [`CHANGELOG.md`](CHANGELOG.md).
 
 ### New in v0.0.5_alpha
 
+- **Mochi IDE for Linux** (`MochiIDE-<version>-linux-{x86_64,aarch64}-{musl,gnu}.tar.gz`): MochiBerry and the IDE
+  in one folder, no Node.js, Java or npm. Unpack and run `./mochi-ide` (`--no-window`, `--port`, `--projects`,
+  `--stop`). *musl* for Alpine, *gnu* for Debian/Ubuntu/Fedora/Arch/Artix. Built by
+  `scripts/ci/package-linux.sh` and tested end to end by `scripts/ci/linux-bundle-test.sh` on every CI run;
+  tested by hand in Alpine 3.25 on an lkvm guest (kernel 6.18.52-VXTux-UMS512, aarch64).
+- **Releases carry every build** with the version in the file name: Linux bundles, Android APK, desktop
+  binaries, MochiBerry for each OS, iOS framework, plus SHA256SUMS.
 - **Project sandbox (Android)**: a new project lives either in *Internal* app storage (full Linux, runs ELF
   programs; files move in and out through DocumentsUI / a file manager) or in *user-friendly /sdcard*
   (`/sdcard/mochiide`, any file manager; shared storage cannot run ELF). Both stores sit under a hidden

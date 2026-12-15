@@ -198,6 +198,30 @@ jobs:
         with:
           name: mochiberry-${{ matrix.target }}
           path: mochiberry-${{ matrix.target }}.tar.gz
+      # Mochi IDE for Linux: MochiBerry + the IDE in one folder (MochiIDE-<version>-<target>.tar.gz),
+      # then started and driven end to end on its own libc: musl in Alpine, glibc on the runner.
+      - name: Mochi IDE Linux bundle (package + end-to-end test)
+        if: ${{ startsWith(matrix.target, 'linux-') }}
+        shell: bash
+        run: |
+          set -o pipefail
+          bash ide/scripts/ci/package-linux.sh ${{ matrix.target }} out dist-ide
+          dir=$(ls -d dist-ide/MochiIDE-*-${{ matrix.target }} | head -1)
+          if [ "${{ matrix.alpine }}" = true ]; then
+            run=(docker run --rm -v "$PWD:/w" -w /w alpine:3.22 sh ide/scripts/ci/linux-bundle-test.sh "$dir")
+          else
+            run=(sh ide/scripts/ci/linux-bundle-test.sh "$dir")
+          fi
+          if ! "${run[@]}" 2>&1 | tee bundle-test.log; then
+            msg=$(grep -E '^FAIL|boot failed|Error' bundle-test.log | head -15)
+            echo "::error title=Mochi IDE ${{ matrix.target }} bundle failed::$(printf '%s' "$msg" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ startsWith(matrix.target, 'linux-') }}
+        with:
+          name: mochi-ide-bundle-${{ matrix.target }}
+          path: dist-ide/MochiIDE-*.tar.gz
 
   android:
     name: Android APK (Alpine + proot)
@@ -307,26 +331,51 @@ jobs:
           name: mochi-ide-android-${{ env.MOCHI_APK_VERSION }}-${{ github.sha }}
           path: apk-out/*.apk
 
-  # Tags (v*): every MochiBerry prefix (engine + Node layer) as a release asset.
+  # Tags (v*): every build of the run as a release asset, each named with the release version:
+  #   MochiIDE-<v>-linux-<arch>-<libc>.tar.gz   Mochi IDE for Linux (MochiBerry + IDE, no Node/Java)
+  #   MochiIDE-<v>-android-arm64.apk            Android app (Alpine + proot + MochiBerry)
+  #   MochiIDE-<v>-desktop-<os>.{exe,tar.gz}    desktop native binary (Kotlin server, GraalVM)
+  #   MochiBerry-<v>-<target>.tar.gz            the engine + Node layer alone, every OS
+  #   MochiShared-<v>-ios-framework.zip         iOS framework
+  # A build that failed is left out; the others are still released.
   release:
-    name: Release MochiBerry builds
-    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-    needs: mochiberry
+    name: Release (every build, versioned names)
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && !cancelled() }}
+    needs: [mochiberry, android, desktop, ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: mochiberry-*
-          merge-multiple: true
-          path: dist
+          path: art
+      - name: Name every file with the release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          V=${GITHUB_REF_NAME#v}
+          mkdir -p dist
+          ls -R art | head -80 || true
+          for f in art/mochi-ide-bundle-*/MochiIDE-*.tar.gz; do if [ -f "$f" ]; then cp "$f" dist/; fi; done
+          for f in art/mochiberry-*/mochiberry-*.tar.gz; do
+            [ -f "$f" ] || continue
+            t=$(basename "$f" .tar.gz); cp "$f" "dist/MochiBerry-$V-${t#mochiberry-}.tar.gz"
+          done
+          for f in art/mochi-ide-android-*/*.apk; do if [ -f "$f" ]; then cp "$f" "dist/MochiIDE-$V-android-arm64.apk"; break; fi; done
+          if [ -f art/mochi-ide-windows-x64/mochi-ide.exe ]; then cp art/mochi-ide-windows-x64/mochi-ide.exe "dist/MochiIDE-$V-desktop-windows-x64.exe"; fi
+          for d in linux-x64 macos-arm64; do
+            b=art/mochi-ide-$d/mochi-ide
+            [ -f "$b" ] || continue
+            mkdir -p "pkg/MochiIDE-$V-desktop-$d" && cp "$b" "pkg/MochiIDE-$V-desktop-$d/mochi-ide" && chmod 755 "pkg/MochiIDE-$V-desktop-$d/mochi-ide"
+            tar czf "dist/MochiIDE-$V-desktop-$d.tar.gz" -C pkg "MochiIDE-$V-desktop-$d"
+          done
+          if [ -d art/MochiShared-ios-framework ]; then (cd art/MochiShared-ios-framework && zip -qr "../../dist/MochiShared-$V-ios-framework.zip" .); fi
+          (cd dist && sha256sum * > SHA256SUMS)
+          ls -la dist
       - name: Upload to the tag's release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -la dist
-          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
           gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/* -R "$GITHUB_REPOSITORY" --clobber
