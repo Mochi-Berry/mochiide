@@ -1704,6 +1704,11 @@
     return err.name === "TypeError" || /network ?error|failed to fetch|load failed|networkerror|connection (reset|closed|refused)|ERR_[A-Z0-9_]+|socket hang up|ECONNRESET|EPIPE/i.test(msg);
   }
 
+  /* Once the WebView has shown it cannot reach the provider directly (CORS), every later
+   * call goes straight through the same-origin gateway: no repeated failed request, no
+   * repeated notice. */
+  let preferGateway = false;
+
   /** true when the page can reach the IDE server's curl gateway (same origin). */
   function localGatewayAvailable() {
     try {
@@ -1825,7 +1830,7 @@
           try {
             const headers = { "Content-Type": "application/json", ...(this.resolveCfg("apiKey") ? { Authorization: `Bearer ${this.resolveCfg("apiKey")}` } : {}) };
             const bodyText = JSON.stringify(body);
-            res = viaGateway
+            res = viaGateway || preferGateway
               ? await gatewayChat(url, this.resolveCfg("apiKey") || "", bodyText, ctl.signal)
               : await fetch(url, { method: "POST", headers, body: bodyText, signal: ctl.signal });
           } catch (err) {
@@ -1835,7 +1840,7 @@
              * the IDE server's curl gateway (same origin), like MochiBrowser does for pages. */
             if (!viaGateway && !watchdogReason && localGatewayAvailable()) {
               viaGateway = true;
-              onNotice("↻ Connection blocked by CORS — using the local gateway.");
+              preferGateway = true;
               continue;
             }
             if (attempt < maxRetries) {

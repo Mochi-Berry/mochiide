@@ -6051,6 +6051,47 @@ body.theme-vscode-100 .agm-row.used { background: var(--vc-04395e, #04395e); }
 body.theme-vscode-100 .agm-rule { border-color: var(--vc-454545, #454545); }
 body.theme-vscode-100 .agm-trigger { background: var(--vc-2a2a2a, #2a2a2a); color: var(--vc-cccccc, #ccc); border-color: var(--vc-3c3c3c, #3c3c3c); box-shadow: none; }
 
+/* VS Code is flat: the provider surfaces (model popover, Hermes setup, agent menus) are square. */
+body.theme-vscode-100 .agm-pop,
+body.theme-vscode-100 .agm-row,
+body.theme-vscode-100 .agm-filter,
+body.theme-vscode-100 .agm-mini,
+body.theme-vscode-100 .agm-trigger,
+body.theme-vscode-100 .ag-hermes-settings,
+body.theme-vscode-100 .ag-hermes-input,
+body.theme-vscode-100 .hs-provider,
+body.theme-vscode-100 .ag-chip-btn,
+body.theme-vscode-100 .ag-more-menu,
+body.theme-vscode-100 .ag-more-item,
+body.theme-vscode-100 .ag-pop-think-btn,
+body.theme-vscode-100 .ag-pop-think-menu,
+body.theme-vscode-100 .ag-pop-think-item,
+body.theme-vscode-100 .hs-preset-menu,
+body.theme-vscode-100 .hs-preset-item {
+  border-radius: 0;
+}
+
+/* Hermes setup: provider preset picker (custom web menu — never the native <select> sheet) */
+.hs-preset { position: relative; flex: 1 1 120px; min-width: 0; }
+.hs-preset-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; cursor: pointer; }
+.hs-preset-caret { flex-shrink: 0; font-size: 10px; opacity: 0.75; }
+.hs-preset-menu {
+  position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px);
+  max-height: 42vh; overflow-y: auto; padding: 4px;
+  background: var(--white, #fff); border: 1.5px solid var(--ink, #2d1e38);
+  border-radius: 8px; box-shadow: var(--shadow-sm, 2px 2px 0 var(--ink, #2d1e38));
+}
+.hs-preset-item {
+  display: block; width: 100%; border: 0; border-radius: 6px; background: transparent;
+  color: inherit; font: inherit; font-weight: 600; font-size: 11.5px; text-align: left;
+  padding: 5px 7px; cursor: pointer;
+}
+.hs-preset-item:hover { background: var(--pink-100, #fff0f6); }
+.hs-preset-item.current { background: var(--yellow-100, #fff3c4); font-weight: 800; }
+body.theme-vscode-100 .hs-preset-menu { background: var(--vc-252526, #252526); border-color: var(--vc-3c3c3c, #3c3c3c); box-shadow: 0 4px 16px rgba(0,0,0,.5); }
+body.theme-vscode-100 .hs-preset-item:hover { background: var(--vc-2a2d2e, #2a2d2e); }
+body.theme-vscode-100 .hs-preset-item.current { background: var(--vc-04395e, #04395e); }
+
 /* Hermes setup form */
 .hs-form { max-height: 60vh; overflow-y: auto; }
 .hs-section { margin-top: 4px; font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.4px; }
@@ -6683,6 +6724,16 @@ body.theme-vscode-100.theme-vscode-dark .ext-markdown-body kbd, body.theme-vscod
   }
   .right-panel.ag-agent-panel .rp-resizer { display: none; }
 
+  /* Portrait phone: the themed panel keeps the desktop card look, but inset on BOTH sides.
+   * Its desktop margin (8px right, 0 left) used to push the full-width panel past the left
+   * edge of the window, so it looked off-centre and clipped. */
+  body:not(.theme-vscode-100) .right-panel.ag-agent-panel {
+    left: 6px;
+    right: 6px;
+    width: auto !important;
+    margin: 0 !important;
+  }
+
   /* Phone: center the agent conversation column instead of hugging the left edge. */
   .ag-messages,
   .ag-side-messages {
@@ -7012,8 +7063,21 @@ body.theme-vscode-100.theme-vscode-dark .ext-markdown-body kbd, body.theme-vscod
 .ag-pop-toggle input { margin: 0 4px 0 0; }
 .ag-pop-note { font-size: 10px; opacity: .65; padding: 2px 8px 4px; line-height: 1.3; }
 .ag-pop-think { align-items: center; }
-.ag-pop-think select { margin-left: auto; font: inherit; font-size: 11px; background: transparent; color: inherit; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 4px; padding: 1px 4px; }
-.ag-pop-think select option { color: initial; }
+.ag-pop-think-btn {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 4px;
+  background: transparent; color: inherit; border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 4px; font: inherit; font-size: 11px; padding: 1px 5px; cursor: pointer;
+}
+.ag-pop-think-btn:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.ag-pop-think-caret { font-size: 9px; opacity: 0.75; }
+.ag-pop-think-menu { margin: 2px 0 4px 24px; display: flex; flex-direction: column; gap: 1px; }
+.ag-pop-think-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; border: 0; border-radius: 4px; background: transparent; color: inherit;
+  font: inherit; font-size: 11.5px; text-align: left; padding: 4px 6px; cursor: pointer;
+}
+.ag-pop-think-item:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.ag-pop-think-item.current { font-weight: 700; }
 .ag-sandbox-btn.sb-full { color: var(--mc-e11d48, #e11d48); }
 .ag-sandbox-btn.sb-strict { color: var(--mc-16a34a, #16a34a); }
 .ag-plus-pop { left: 0; right: auto; top: auto; bottom: calc(100% + 6px); width: min(250px, calc(100vw - 24px)); }

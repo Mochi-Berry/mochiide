@@ -192,6 +192,7 @@ window.__MBB.define("components/workbench/HermesSetup", (require, _exports, modu
       const draft = ref(JSON.parse(JSON.stringify(props.providers)));
       const draftSettings = ref(JSON.parse(JSON.stringify(props.settings)));
       const presetName = ref(hp.PRESETS[0].name);
+      const presetOpen = ref(false);
       const testState = ref({});
       // Every prompt part the next Hermes call would send (base + language + pane + diary…),
       // rebuilt live from the draft so nothing stays hidden in the script.
@@ -223,10 +224,10 @@ window.__MBB.define("components/workbench/HermesSetup", (require, _exports, modu
       function save() {
         emit("save", { providers: draft.value, settings: draftSettings.value });
       }
-      return { PRESETS: hp.PRESETS, draft, draftSettings, presetName, testState, preview, addProvider, removeProvider, testProvider, save };
+      return { PRESETS: hp.PRESETS, draft, draftSettings, presetName, presetOpen, testState, preview, addProvider, removeProvider, testProvider, save };
     },
     template: `
-      <form class="ag-hermes-settings hs-form" @submit.prevent="save">
+      <form class="ag-hermes-settings hs-form" @submit.prevent="save" @click="presetOpen = false">
         <div class="ag-hermes-title">⚙ Hermes — providers &amp; gateway</div>
 
         <div class="hs-section">Providers</div>
@@ -242,9 +243,23 @@ window.__MBB.define("components/workbench/HermesSetup", (require, _exports, modu
           <div v-if="testState[p.id]" class="hs-test">{{ testState[p.id] }}</div>
         </div>
         <div class="hs-row">
-          <select v-model="presetName" class="ag-hermes-input hs-grow">
-            <option v-for="pr in PRESETS" :key="pr.name" :value="pr.name">{{ pr.name }}</option>
-          </select>
+          <div class="hs-preset">
+            <button type="button" class="ag-hermes-input hs-preset-btn" :aria-expanded="presetOpen ? 'true' : 'false'" @click.stop="presetOpen = !presetOpen">
+              <span>{{ presetName }}</span><span class="hs-preset-caret">▾</span>
+            </button>
+            <div v-if="presetOpen" class="hs-preset-menu" role="listbox" @click.stop>
+              <button
+                v-for="pr in PRESETS"
+                :key="pr.name"
+                type="button"
+                class="hs-preset-item"
+                :class="{ current: presetName === pr.name }"
+                role="option"
+                :aria-selected="presetName === pr.name ? 'true' : 'false'"
+                @click="presetName = pr.name; presetOpen = false"
+              >{{ pr.name }}</button>
+            </div>
+          </div>
           <button type="button" class="ag-chip-btn" @click="addProvider">+ Add provider</button>
         </div>
 

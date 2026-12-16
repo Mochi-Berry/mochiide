@@ -736,6 +736,14 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
       /* ---- agent picker + agent settings (top bar) ---- */
       const agentMenuOpen = ref(false);
       const settingsMenuOpen = ref(false);
+      const thinkOpen = ref(false);
+      const THINK_OPTIONS = [
+        { value: "default", label: "Default" },
+        { value: "off", label: "Off" },
+        { value: "low", label: "Low" },
+        { value: "medium", label: "Medium" },
+        { value: "high", label: "High" }
+      ];
       const AGENTS = [
         { id: "hermes", icon: "☤", label: "Hermes Agent", desc: "LLM agent with tools (terminal, files, search, todo, clarify)" },
         { id: "host", icon: "⌘", label: "Host Exec", desc: "Run shell commands on this machine" },
@@ -750,6 +758,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         agentMenuOpen.value = false;
         settingsMenuOpen.value = false;
         sandboxMenuOpen.value = false;
+        thinkOpen.value = false;
       }
       // the pop-ups are fixed to the viewport (the panel clips anything that leaves it)
       const topPopStyle = ref({});
@@ -1776,6 +1785,8 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         toggleTodo,
         sideChoice,
         mainThink,
+        thinkOpen,
+        THINK_OPTIONS,
         sideThink,
         sideSelectMode,
         sideSelectModel,
@@ -1967,13 +1978,23 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                 <button type="button" class="ag-more-item" @click="hermesSetupOpen = true; toggleTopMenu('settings')"><span>☤</span><span>Models, providers &amp; system prompt…</span></button>
                 <div class="ag-more-item ag-pop-think">
                   <span>💭</span><span>Reasoning effort</span>
-                  <select :value="mainThink" @change="mainThink = $event.target.value" @click.stop>
-                    <option value="default">Default</option>
-                    <option value="off">Off</option>
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
-                  </select>
+                  <button type="button" class="ag-pop-think-btn" :aria-expanded="thinkOpen ? 'true' : 'false'" @click.stop="thinkOpen = !thinkOpen">
+                    {{ (THINK_OPTIONS.find(o => o.value === mainThink) || THINK_OPTIONS[0]).label }} <span class="ag-pop-think-caret">▾</span>
+                  </button>
+                </div>
+                <div v-if="thinkOpen" class="ag-pop-think-menu" role="menu" @click.stop>
+                  <button
+                    v-for="o in THINK_OPTIONS"
+                    :key="o.value"
+                    type="button"
+                    class="ag-pop-think-item"
+                    :class="{ current: mainThink === o.value }"
+                    role="menuitemradio"
+                    :aria-checked="mainThink === o.value ? 'true' : 'false'"
+                    @click="mainThink = o.value; thinkOpen = false"
+                  >
+                    <span>{{ o.label }}</span><span class="ag-pop-check">{{ mainThink === o.value ? '✓' : '' }}</span>
+                  </button>
                 </div>
                 <button type="button" class="ag-more-item" @click="toggleTopMenu('sandbox')"><span>{{ sandboxLevel.icon }}</span><span>Sandbox: {{ sandboxLevel.label }}</span></button>
                 <button type="button" class="ag-more-item" @click="sideQuestionOpen = true; diaryOpen = true; toggleTopMenu('settings')"><span>📓</span><span>Open Agent Diary</span></button>
