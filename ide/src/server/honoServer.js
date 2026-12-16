@@ -44,14 +44,32 @@ const KEEPALIVE_IDLE_MS = 2000;
 const MAX_REQ_PER_CONN = 100;
 const tick = (ms) => new Promise((r) => hostOs.setTimeout(r, ms));
 
+/* Content-Length counts UTF-8 bytes, but the socket buffer is a JS string (`buf.length`
+ * is UTF-16 units). With emoji/non-ASCII in the body the old check never saw a complete
+ * request and the deadline closed the connection ("Failed to fetch"); walk the body to
+ * the code unit where the last needed byte ends instead. */
+function bodyEnd(buf, start, need) {
+  let bytes = 0;
+  let i = start;
+  while (i < buf.length && bytes < need) {
+    const c = buf.charCodeAt(i);
+    if (c < 0x80) { bytes += 1; i += 1; }
+    else if (c < 0x800) { bytes += 2; i += 1; }
+    else if (c >= 0xD800 && c <= 0xDBFF) { bytes += 4; i += 2; }
+    else { bytes += 3; i += 1; }
+  }
+  return bytes < need ? -1 : i;
+}
+
 function takeRequest(buf) {
   const i = buf.indexOf("\r\n\r\n");
   if (i < 0) return null;
   const bodyStart = i + 4;
   const cl = /content-length:\s*(\d+)/i.exec(buf.slice(0, i));
   const need = cl ? parseInt(cl[1], 10) : 0;
-  if (buf.length - bodyStart < need) return null;
-  return { req: parseRequest(buf.slice(0, bodyStart + need)), rest: buf.slice(bodyStart + need) };
+  const end = bodyEnd(buf, bodyStart, need);
+  if (end < 0) return null;
+  return { req: parseRequest(buf.slice(0, end)), rest: buf.slice(end) };
 }
 
 function safeWrite(conn, data) {
