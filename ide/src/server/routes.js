@@ -929,10 +929,12 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   }
   app.post("/api/hermes/models", async (req, res) => {
     const body = readJsonBody(req);
-    const base = providerTarget(body.url);
-    if (!base) { res.status(400).json({ error: { message: "Only plain http(s) provider URLs are allowed." } }); return; }
+    const target = providerTarget(body.url);
+    if (!target) { res.status(400).json({ error: { message: "Only plain http(s) provider URLs are allowed." } }); return; }
+    /* Accept both a base (…/v1) and the full list URL the page resolves (…/v1/models). */
+    const listUrl = /\/models$/i.test(target) ? target : target + "/models";
     sendProviderReply(res, await callProvider({
-      url: base + "/models",
+      url: listUrl,
       apiKey: body.apiKey,
       timeoutMs: 45000
     }));
@@ -946,7 +948,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
       apiKey: body.apiKey,
       method: "POST",
       payload: typeof body.body === "string" ? body.body : "",
-      timeoutMs: 180000,
+      timeoutMs: 300000,
       maxBytes: 24 * 1024 * 1024
     }));
   });

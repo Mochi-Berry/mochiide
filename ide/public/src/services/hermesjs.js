@@ -1816,7 +1816,9 @@
           if (signal.aborted) throw new Error("Interrupted");
           signal.addEventListener("abort", onUserAbort, { once: true });
         }
-        arm(firstByteMs, `no response from the provider in ${Math.round(firstByteMs / 1000)}s`);
+        /* The local gateway buffers the whole answer (curl), so the wait covers generation too. */
+        const waitMs = viaGateway ? Math.max(firstByteMs, 300000) : firstByteMs;
+        arm(waitMs, `no response from the provider in ${Math.round(waitMs / 1000)}s`);
 
         try {
           let res;
