@@ -609,7 +609,7 @@ export function createHttpApp() {
   hono.onError((err, c) => {
     if (errorHandler) {
       const q = createHttpRes();
-      c.set(EXPRESS_RES, q);
+      c.set(HTTP_RES, q);
       try {
         errorHandler(err, httpRequest(c), q, () => {});
       } catch (handlerError) {

@@ -1599,8 +1599,8 @@ export const workspaceStore = createWorkspaceStore({ projectsRoot: OWNER_PROJECT
  * watcher — safe on Alpine/proot/Android and cheap enough to poll every couple of seconds.
  * A change in the set of files/folders or any size => a different hash => the client reloads.
  */
-export function workspaceFingerprint() {
-  const root = workspaceStore.getDiskWorkspaceRoot();
+export function workspaceFingerprint(store = workspaceStore) {
+  const root = store.getDiskWorkspaceRoot();
   let hash = 0x811c9dc5;
   let count = 0;
   const LIMIT = 20000;

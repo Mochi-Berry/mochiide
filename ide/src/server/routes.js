@@ -34,7 +34,8 @@ import {
   movePath,
   copyPath,
   renamePath,
-  updateFile
+  updateFile,
+  workspaceFingerprint
 } from "./workspaceService.js";
 import {
   activateInstalledExtension,
@@ -434,7 +435,6 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     getWorkspace,
     getDiskWorkspaceRoot,
     updateFile,
-  workspaceFingerprint,
     createFile,
     createFolder,
     dropFilesToStorage,
@@ -966,7 +966,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
    * The client polls this every ~2.5s; a changed hash means files were added/removed/resized
    * on disk (another hotspot device, git checkout, an external editor) and the Explorer reloads. */
   app.get("/api/workspace/fingerprint", (_req, res) => {
-    res.json(workspaceFingerprint());
+    res.json(workspaceFingerprint(ctx.workspace));
   });
 
   app.put("/api/workspace/files", (req, res) => {
