@@ -117,6 +117,27 @@ jobs:
           name: MochiShared-ios-framework
           path: shared/build/bin/iosArm64/releaseFramework/
 
+  prep:
+    name: Build plan
+    runs-on: ubuntu-latest
+    outputs:
+      mochiberry: ${{ steps.matrix.outputs.mochiberry }}
+    steps:
+      - id: matrix
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          TARGETS: ${{ inputs.targets }}
+        run: |
+          ALL='[{"target":"linux-aarch64-musl","os":"ubuntu-24.04-arm","alpine":true,"e2e":true},{"target":"linux-x86_64-musl","os":"ubuntu-latest","alpine":true,"e2e":true},{"target":"linux-aarch64-gnu","os":"ubuntu-24.04-arm","e2e":true},{"target":"linux-x86_64-gnu","os":"ubuntu-latest","e2e":true},{"target":"macos-aarch64","os":"macos-latest","e2e":true},{"target":"windows-x86_64","os":"windows-latest","msys":true}]'
+          MOBILE='[{"target":"linux-aarch64-musl","os":"ubuntu-24.04-arm","alpine":true,"e2e":true}]'
+          if [ "$EVENT" = "pull_request" ] || { [ "$EVENT" = "push" ] && [ "$REF_TYPE" = "tag" ]; } || { [ "$EVENT" = "workflow_dispatch" ] && [ "$TARGETS" = "all" ]; }; then
+            echo "mochiberry=$ALL" >> "$GITHUB_OUTPUT"
+          else
+            echo "mochiberry=$MOBILE" >> "$GITHUB_OUTPUT"
+          fi
+
   # MochiBerry for every OS, from the pinned public trees (mochiberry/PINS) plus overlay/ and
   # patches/ (0001 local engine, 0002 Node module resolution, 0003 libc fixes), built by
   # mochiberry/build.sh, then given the Node layer (mochiberry/install-node-layer.sh): every
@@ -126,24 +147,11 @@ jobs:
   # linux-aarch64-musl is the one embedded in the Android Alpine rootfs.
   mochiberry:
     name: MochiBerry ${{ matrix.target }}
-    if: >-
-      ${{
-        github.event_name == 'pull_request' ||
-        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-        (github.event_name == 'push' && matrix.target == 'linux-aarch64-musl') ||
-        (github.event_name == 'workflow_dispatch' && (inputs.targets == 'all' || (inputs.targets == 'android' && matrix.target == 'linux-aarch64-musl')))
-      }}
+    needs: prep
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { target: linux-aarch64-musl, os: ubuntu-24.04-arm, alpine: true, e2e: true }
-          - { target: linux-x86_64-musl, os: ubuntu-latest, alpine: true, e2e: true }
-          - { target: linux-aarch64-gnu, os: ubuntu-24.04-arm, e2e: true }
-          - { target: linux-x86_64-gnu, os: ubuntu-latest, e2e: true }
-          - { target: macos-aarch64, os: macos-latest, e2e: true }
-          # Windows: engine + net; no Node-API addons yet (mochinapi is POSIX-only)
-          - { target: windows-x86_64, os: windows-latest, msys: true }
+        include: ${{ fromJSON(needs.prep.outputs.mochiberry) }}
     runs-on: ${{ matrix.os }}
     steps:
       # same bytes on every OS: Windows runners default to autocrlf=true, which would rewrite
