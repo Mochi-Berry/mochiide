@@ -36,6 +36,10 @@ try {
  * connection in try/catch and bounds each handler, so one bad request can't stop the server.
  */
 const HANDLER_LIMIT_MS = 120000;
+/* The buffered Hermes gateway waits for the whole provider answer (curl); the page and the
+ * route already allow 300s, so this one route must outlive the default handler bound. */
+const LONG_HANDLER_LIMIT_MS = 310000;
+const LONG_HANDLER_PATH = /^\/api\/hermes\/chat$/;
 const KEEPALIVE_IDLE_MS = 2000;
 const MAX_REQ_PER_CONN = 100;
 const tick = (ms) => new Promise((r) => hostOs.setTimeout(r, ms));
@@ -84,8 +88,11 @@ async function serveConnection(conn, handler) {
     const keepAlive = wantsKeepAlive(taken.req) && served < MAX_REQ_PER_CONN;
     const res = makeResponse(safeWrite, conn, keepAlive);
     let timer = null;
+    const handlerLimitMs = LONG_HANDLER_PATH.test(String(taken.req && taken.req.path || ""))
+      ? LONG_HANDLER_LIMIT_MS
+      : HANDLER_LIMIT_MS;
     const limit = new Promise((resolve) => {
-      timer = hostOs.setTimeout(() => resolve("timeout"), HANDLER_LIMIT_MS);
+      timer = hostOs.setTimeout(() => resolve("timeout"), handlerLimitMs);
     });
     let outcome;
     try {
@@ -97,7 +104,7 @@ async function serveConnection(conn, handler) {
       try { hostOs.clearTimeout(timer); } catch { /* ignore */ }
     }
     if (outcome !== "ok") {
-      if (outcome === "timeout") console.error("[mbbide] request exceeded " + HANDLER_LIMIT_MS + "ms:", taken.req && taken.req.url);
+      if (outcome === "timeout") console.error("[mbbide] request exceeded " + handlerLimitMs + "ms:", taken.req && taken.req.url);
       try {
         res.statusCode = outcome === "timeout" ? 504 : 500;
         res.end(JSON.stringify({ ok: false, error: outcome === "timeout" ? "Request timed out" : "Internal error" }), "application/json; charset=utf-8");

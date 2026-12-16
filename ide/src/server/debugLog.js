@@ -495,6 +495,21 @@ function failText(text) {
   return "";
 }
 
+/* The Hermes gateway body carries the provider apiKey; a log file must never store it. */
+function redactProviderKeys(path, body) {
+  if (!/^\/api\/hermes(?:\/|$)/.test(path) || body == null) return body;
+  let obj = body;
+  if (typeof body === "string") {
+    const trimmed = body.trim();
+    if (!trimmed.startsWith("{")) return body;
+    try { obj = JSON.parse(trimmed); } catch { return body; }
+  }
+  if (!obj || typeof obj !== "object") return body;
+  const copy = { ...obj };
+  if ("apiKey" in copy) copy.apiKey = copy.apiKey ? "***" : "";
+  return typeof body === "string" ? JSON.stringify(copy) : copy;
+}
+
 export function apiLogMiddleware(req, res, next) {
   const path = String(req.path || req.url || "");
   if (!path.startsWith("/api") || QUIET_PATHS.has(path)) return next();
@@ -541,7 +556,7 @@ export function apiLogMiddleware(req, res, next) {
         id: `#${id}`,
         trace: trace || undefined,
         req: `${req.method} ${req.url || path}`,
-        body: req.method === "GET" ? undefined : req.body,
+        body: req.method === "GET" ? undefined : redactProviderKeys(path, req.body),
         status,
         ms,
         slow: ms > 2000 ? "yes" : undefined,
