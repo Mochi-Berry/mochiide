@@ -159,6 +159,15 @@ window.__MBB.define("App", (require, _exports, module) => {
       }
       const windowDirs = windowFrame.DIRS;
       const windowFrameStyle = computed(() => windowFrame.frameStyle(isMaximized.value, isMinimized.value));
+      watch(isMaximized, (on) => {
+        if (nativeFloating.value) windowFrame.setNativeFullscreen(on);
+      });
+      watch(nativeFloating, (on) => {
+        if (on) windowFrame.setNativeFullscreen(isMaximized.value);
+      });
+      window.addEventListener("mochi-floating-fullscreen", (e) => {
+        if (e.detail) isMaximized.value = Boolean(e.detail.on);
+      });
       function startWindowDrag(dir, ev) {
         windowFrame.startDrag(dir, ev, { maximized: isMaximized.value, minimized: isMinimized.value });
       }
@@ -851,6 +860,13 @@ window.__MBB.define("App", (require, _exports, module) => {
 
       /* View: Toggle Full Screen (F11): the Android host's immersive mode, the Fullscreen API elsewhere */
       function toggleFullScreen() {
+        if (nativeFloating.value) {
+          const next = !windowFrame.isNativeFullscreen();
+          if (windowFrame.setNativeFullscreen(next)) {
+            isMaximized.value = next;
+            return;
+          }
+        }
         if (typeof window.MochiAndroid !== "undefined" && window.MochiAndroid.toggleFullscreen) {
           window.MochiAndroid.toggleFullscreen();
           return;
@@ -943,6 +959,7 @@ window.__MBB.define("App", (require, _exports, module) => {
           starterPack.setMode("manual");
           const now = find(themeId);
           if (now) extensionsMgr.applyContributedTheme(now);
+          else if (themeId) extensionsMgr.applyThemeById(themeId);
         }
         starterPack.markDone();
         modals.closeModal();

@@ -151,6 +151,13 @@ class AlpineHost(private val context: Context, private val log: (String) -> Unit
             } else if (Files.isDirectory(o.toPath(), LinkOption.NOFOLLOW_LINKS) && Files.isDirectory(nPath, LinkOption.NOFOLLOW_LINKS) &&
                 !Files.isSymbolicLink(o.toPath()) && !Files.isSymbolicLink(nPath)) {
                 moved += mergeUserExtras(o, n, path)
+            } else if (!Files.isSymbolicLink(o.toPath()) && Files.isSymbolicLink(nPath) &&
+                Files.isRegularFile(o.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                // The fresh image ships a busybox applet symlink, the old one has a real binary:
+                // a package installed by the user (coreutils, grep, ...) replaced that symlink,
+                // and must not disappear on an APK update.
+                n.delete()
+                if (o.renameTo(n)) moved++
             }
         }
         return moved

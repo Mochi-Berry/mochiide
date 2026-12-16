@@ -71,7 +71,7 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
             if (fresh) applyContributedTheme(fresh);
           }
           if (activeTheme.value && activeTheme.value.source === "extension" && !list.some((t) => t.id === activeTheme.value.id)) {
-            applyContributedTheme(Y2K_PASTEL_THEME); // its extension was removed or disabled
+            if (!applyPersistedTheme()) applyContributedTheme(Y2K_PASTEL_THEME); // its extension was removed or disabled
           }
         } catch {
           /* offline */
@@ -203,9 +203,21 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
      * the preferred light / dark themes; Manual keeps mbbide_theme_id. */
     const starter = require("services/starterPack");
     let stopSystemWatch = null;
+    let themesRetryTimer = null;
+    let themesRetryCount = 0;
     function applyThemeById(id, { save = true } = {}) {
-      const match = availableThemes.value.find((t) => t.id === id);
-      if (!match) return false;
+      let key = id || "";
+      try { key = migrateThemeId(key); } catch { /* ignore */ }
+      const match = availableThemes.value.find((t) => t.id === key);
+      if (!match) {
+        // The theme list may still be on its way (Android boot races the server): keep the pick
+        // for the next refresh instead of silently falling back to the default theme.
+        if (save && key) {
+          try { localStorage.setItem("mbbide_theme_id", key); } catch { /* ignore */ }
+          scheduleThemesRetry();
+        }
+        return false;
+      }
       applyEffectiveTheme(match);
       if (save) {
         try { localStorage.setItem("mbbide_theme_id", match.id); } catch { /* ignore */ }
@@ -223,25 +235,41 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
       stopSystemWatch = starter.onSystemChange(() => applyAutoTheme());
       window.addEventListener("mbbide:theme-mode", () => applyAutoTheme());
     }
+    function scheduleThemesRetry() {
+      if (themesRetryTimer || themesRetryCount >= 6) return;
+      const delay = Math.min(10000, 500 * Math.pow(2, themesRetryCount));
+      themesRetryCount += 1;
+      themesRetryTimer = setTimeout(() => {
+        themesRetryTimer = null;
+        loadThemes();
+      }, delay);
+    }
+    function applyPersistedTheme() {
+      if (applyAutoTheme()) return true;
+      try {
+        const savedPanel = localStorage.getItem("mbbide_panel_style");
+        if (savedPanel) panelStyleOverride.value = savedPanel;
+      } catch { /* ignore */ }
+      let savedId = "";
+      try { savedId = migrateThemeId(localStorage.getItem("mbbide_theme_id") || ""); } catch { /* ignore */ }
+      if (!savedId) return false;
+      const match = availableThemes.value.find((t) => t.id === savedId);
+      if (!match) {
+        scheduleThemesRetry();
+        return false;
+      }
+      if (activeTheme.value && activeTheme.value.id === match.id) return true;
+      applyEffectiveTheme(match);
+      return true;
+    }
 
     async function loadThemes() {
       try {
         await refreshThemeList();
         watchSystemTheme();
-        if (applyAutoTheme()) return;
-        try {
-          const savedId = migrateThemeId(localStorage.getItem("mbbide_theme_id") || "");
-          const savedPanel = localStorage.getItem("mbbide_panel_style");
-          if (savedPanel) panelStyleOverride.value = savedPanel;
-          if (savedId) {
-            const match = availableThemes.value.find((t) => t.id === savedId);
-            if (match) applyEffectiveTheme(match);
-          }
-        } catch {
-          /* ignore */
-        }
+        if (applyPersistedTheme()) themesRetryCount = 0;
       } catch {
-        /* keep default Y2K theme */
+        scheduleThemesRetry();
       }
     }
 

@@ -122,7 +122,6 @@ html.mbb-native-floating body .mbb-window {
   border-radius: 10px !important;
 }
 html.mbb-native-floating .mbb-titlebar { touch-action: none; }
-html.mbb-native-floating .mbb-xkeys { display: none !important; }
 
 /* ---- project storage / password (New Project) and the Workspace Manager ---- */
 .mbb-storage-choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }

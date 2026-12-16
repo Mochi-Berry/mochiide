@@ -67,6 +67,8 @@ class MainActivity : Activity() {
     /** "Switch to floating": the WebView lives in an overlay window over other apps. */
     private var floatingRoot: FrameLayout? = null
     private var floatParams: WindowManager.LayoutParams? = null
+    private var floatFullscreen = false
+    private val floatSavedBounds = IntArray(4)
     private var pendingFloating = false
 
     private data class Insets(val top: Int, val right: Int, val bottom: Int, val left: Int)
@@ -205,13 +207,14 @@ class MainActivity : Activity() {
 
     private fun pushInsetsToPage() {
         if (!::web.isInitialized) return
-        val i = insetsCss
+        val i = if (floatingRoot != null) Insets(0, 0, 0, 0) else insetsCss
+        val fs = fullscreen || floatFullscreen
         web.evaluateJavascript(
             """(function(){var s=document.documentElement;if(!s)return;s.classList.add('mochi-android');
-            |s.classList.toggle('mochi-fullscreen',$fullscreen);
+            |s.classList.toggle('mochi-fullscreen',$fs);
             |s.style.setProperty('--mochi-inset-top','${i.top}px');s.style.setProperty('--mochi-inset-right','${i.right}px');
             |s.style.setProperty('--mochi-inset-bottom','${i.bottom}px');s.style.setProperty('--mochi-inset-left','${i.left}px');
-            |window.dispatchEvent(new CustomEvent('mochi-insets',{detail:{top:${i.top},right:${i.right},bottom:${i.bottom},left:${i.left},fullscreen:$fullscreen}}));})();""".trimMargin(),
+            |window.dispatchEvent(new CustomEvent('mochi-insets',{detail:{top:${i.top},right:${i.right},bottom:${i.bottom},left:${i.left},fullscreen:$fs}}));})();""".trimMargin(),
             null
         )
     }
@@ -269,8 +272,9 @@ class MainActivity : Activity() {
         @JavascriptInterface fun canFloat(): Boolean = true
         @JavascriptInterface fun isFloating(): Boolean = floatingRoot != null
         @JavascriptInterface fun setFloating(on: Boolean) = runOnUiThread { if (on) enterFloating() else exitFloating(bringToFront = true) }
-        /** Move / resize the floating window by CSS pixels (the page's title bar and edge handles). */
         @JavascriptInterface fun floatBy(dx: Float, dy: Float, dw: Float, dh: Float) = runOnUiThread { moveFloating(dx, dy, dw, dh) }
+        @JavascriptInterface fun setFloatingFullscreen(on: Boolean) = runOnUiThread { this@MainActivity.setFloatingFullscreen(on) }
+        @JavascriptInterface fun isFloatingFullscreen(): Boolean = floatFullscreen
         /** The window's X (or Back) after the page has asked about unsaved files: leave the app. */
         @JavascriptInterface fun exitApp() = runOnUiThread { exitFloating(bringToFront = false); finish() }
         /** The page reports its theme: dark=true switches the bar icons to white. */
@@ -614,7 +618,15 @@ class MainActivity : Activity() {
         }
         floatingRoot = frame
         floatParams = lp
+        floatFullscreen = false
+        frame.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP && floatFullscreen) {
+                setFloatingFullscreen(false)
+                true
+            } else false
+        }
         notifyFloating(true)
+        pushInsetsToPage()
         moveTaskToBack(true)
     }
 
@@ -624,6 +636,7 @@ class MainActivity : Activity() {
         try { windowManager.removeView(frame) } catch (_: Exception) { }
         floatingRoot = null
         floatParams = null
+        floatFullscreen = false
         root.addView(web, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         notifyFloating(false)
         pushInsetsToPage()
@@ -632,7 +645,48 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun setFloatingFullscreen(on: Boolean) {
+        val frame = floatingRoot ?: return
+        val lp = floatParams ?: return
+        if (on == floatFullscreen) return
+        if (on) {
+            floatSavedBounds[0] = lp.x
+            floatSavedBounds[1] = lp.y
+            floatSavedBounds[2] = lp.width
+            floatSavedBounds[3] = lp.height
+            lp.x = 0
+            lp.y = 0
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT
+            lp.height = WindowManager.LayoutParams.MATCH_PARENT
+            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_FULLSCREEN
+        } else {
+            lp.x = floatSavedBounds[0]
+            lp.y = floatSavedBounds[1]
+            lp.width = floatSavedBounds[2]
+            lp.height = floatSavedBounds[3]
+            lp.flags = lp.flags and (WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_FULLSCREEN).inv()
+        }
+        try { windowManager.updateViewLayout(frame, lp) } catch (_: Exception) { }
+        floatFullscreen = on
+        if (Build.VERSION.SDK_INT >= 30) {
+            val c = frame.windowInsetsController
+            if (c != null) {
+                if (on) {
+                    c.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    c.hide(WindowInsets.Type.systemBars())
+                } else {
+                    c.show(WindowInsets.Type.systemBars())
+                }
+            }
+        }
+        pushInsetsToPage()
+        if (::web.isInitialized) web.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('mochi-floating-fullscreen',{detail:{on:$on}}));", null
+        )
+    }
+
     private fun moveFloating(dx: Float, dy: Float, dw: Float, dh: Float) {
+        if (floatFullscreen) return
         val frame = floatingRoot ?: return
         val lp = floatParams ?: return
         val dm = resources.displayMetrics

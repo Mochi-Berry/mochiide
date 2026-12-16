@@ -109,7 +109,10 @@ window.__MBB.define("services/windowFrame", (_require, exports) => {
 
   /* pointer drag: dir = "move" or one of DIRS */
   function startDrag(dir, ev, { maximized = false, minimized = false } = {}) {
-    if (nativeFloating.value) { nativeDrag(dir, ev); return; }
+    if (nativeFloating.value) {
+      if (!maximized) nativeDrag(dir, ev);
+      return;
+    }
     if (!transparent.value || maximized) return;
     if (ev.button !== undefined && ev.button !== 0) return;
     if (dir === "move" && ev.target.closest("button, input, select, textarea, a, [contenteditable], .no-drag")) return;
@@ -185,6 +188,18 @@ window.__MBB.define("services/windowFrame", (_require, exports) => {
     try { localStorage.removeItem(GEOM_KEY); } catch (_e) { /* ignore */ }
   }
 
+  function setNativeFullscreen(on) {
+    if (!nativeFloating.value) return false;
+    const b = bridge();
+    if (!b || typeof b.setFloatingFullscreen !== "function") return false;
+    try { b.setFloatingFullscreen(Boolean(on)); } catch (_e) { return false; }
+    return true;
+  }
+  function isNativeFullscreen() {
+    const b = bridge();
+    return Boolean(b && typeof b.isFloatingFullscreen === "function" && b.isFloatingFullscreen());
+  }
+
   /* the screen changed size (rotation, keyboard, browser window): pull the window back on screen */
   window.addEventListener("resize", () => { if (geom.value || transparent.value) geom.value = clamp(geom.value || defaultGeom()); });
   applyClass();
@@ -201,4 +216,6 @@ window.__MBB.define("services/windowFrame", (_require, exports) => {
   exports.frameStyle = frameStyle;
   exports.startDrag = startDrag;
   exports.resetGeometry = resetGeometry;
+  exports.setNativeFullscreen = setNativeFullscreen;
+  exports.isNativeFullscreen = isNativeFullscreen;
 });
