@@ -174,6 +174,31 @@
     }
   }
 
+  /* ---------------- same-origin gateway (IDE server + curl) ---------------- */
+  /** True when a page can borrow the IDE server's curl: no CORS, works on Android. */
+  function canUseLocalGateway() {
+    try {
+      return typeof window !== "undefined" && typeof window.fetch === "function" &&
+        Boolean(window.location && /^https?:$/i.test(window.location.protocol));
+    } catch (_e) {
+      return false;
+    }
+  }
+  async function gatewayPost(path, payload, timeoutMs = MODELS_TIMEOUT_MS) {
+    const ctl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+    try {
+      return await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        ...(ctl ? { signal: ctl.signal } : {})
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   /* ---------------- providers ---------------- */
   function normalizeProvider(p) {
     if (!p || typeof p !== "object") return null;
@@ -284,32 +309,50 @@
     const errors = [];
     for (const base of candidates) {
       const url = `${base}/models`;
+      let payload = null;
+      let directError = "";
       try {
         const res = await doFetch(url, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, timeoutMs });
-        if (!res.ok) {
-          errors.push(`${url}: HTTP ${res.status}`);
-          continue;
-        }
-        const payload = await res.json().catch(() => null);
-        let models = normalizeModels(payload);
-        if (!models.length) {
-          errors.push(`${url}: empty model list`);
-          continue;
-        }
-        if (prefix) {
-          models = models.map((m) => ({
-            id: m.id.startsWith(prefix) ? m.id.slice(prefix.length) : m.id,
-            name: m.name,
-            fullId: m.id
-          }));
-        }
-        rememberBase(rawBase, base);
-        memCache[key] = { at: Date.now(), models };
-        writeJson(MODELS_CACHE_KEY, memCache);
-        return models;
+        if (res.ok) payload = await res.json().catch(() => null);
+        else directError = `${url}: HTTP ${res.status}`;
       } catch (err) {
-        errors.push(`${url}: ${err && err.message ? err.message : err}`);
+        directError = `${url}: ${err && err.message ? err.message : err}`;
       }
+      /* The WebView blocks the CORS preflight many providers refuse: retry through the
+       * IDE server (curl on this machine, same origin), exactly like MochiBrowser. */
+      if (!payload && canUseLocalGateway()) {
+        try {
+          const res = await gatewayPost("/api/hermes/models", { url, apiKey }, timeoutMs + 10000);
+          if (res.ok) payload = await res.json().catch(() => null);
+          else {
+            const detail = await res.text().catch(() => "");
+            errors.push(`${url}: gateway HTTP ${res.status}${detail ? ` - ${String(detail).replace(/\s+/g, " ").slice(0, 240)}` : ""}`);
+            continue;
+          }
+        } catch (err) {
+          errors.push(`${url}: gateway ${err && err.message ? err.message : err}`);
+          continue;
+        }
+      } else if (!payload) {
+        errors.push(directError || `${url}: no response`);
+        continue;
+      }
+      let models = normalizeModels(payload);
+      if (!models.length) {
+        errors.push(`${url}: empty model list`);
+        continue;
+      }
+      if (prefix) {
+        models = models.map((m) => ({
+          id: m.id.startsWith(prefix) ? m.id.slice(prefix.length) : m.id,
+          name: m.name,
+          fullId: m.id
+        }));
+      }
+      rememberBase(rawBase, base);
+      memCache[key] = { at: Date.now(), models };
+      writeJson(MODELS_CACHE_KEY, memCache);
+      return models;
     }
     throw new Error(errors.join(" | "));
   }

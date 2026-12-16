@@ -692,7 +692,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
    * hotspot administration. A guest app answers 404 for all of them, so a guest
    * cannot read the owner's SSH config, ssh into docker, or manage the workspace. */
   if (!isOwner) {
-    const OWNER_ONLY = ["/api/remote", "/api/scm", "/api/extensions", "/api/themes", "/api/media", "/api/browser", "/api/mochisetup/run", "/api/hotspot/status", "/api/hotspot/devices", "/api/hotspot/enable"];
+    const OWNER_ONLY = ["/api/remote", "/api/scm", "/api/extensions", "/api/themes", "/api/media", "/api/browser", "/api/hermes", "/api/mochisetup/run", "/api/hotspot/status", "/api/hotspot/devices", "/api/hotspot/enable"];
     app.use((req, res, next) => {
       const path = String(req.path || "");
       if (OWNER_ONLY.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) {
@@ -857,6 +857,98 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     writeText: (file, text) => { const f = std.open(file, "w"); f.puts(text); f.close(); },
     execBounded,
     exec
+  });
+
+  /* Hermes provider gateway. The workbench is a browser page, so POSTing a provider with an
+   * Authorization header triggers a CORS preflight that many OpenAI-compatible servers refuse.
+   * This runtime has no TLS in Node either, so curl performs the call exactly like MochiBrowser
+   * does for pages. Same-origin for the page, owner-only, and the API key never leaves the machine. */
+  function providerTarget(raw) {
+    const url = String(raw || "").trim();
+    const m = /^(https?):\/\/([^/?#\s]+)(\/[^\s]*)?$/i.exec(url);
+    if (!m || /["\\\r\n]/.test(url)) return null;
+    const host = m[2].replace(/^[^@]*@/, "");
+    if (!host) return null;
+    return `${m[1].toLowerCase()}://${host}${(m[3] || "").replace(/\/+$/, "")}`;
+  }
+  function curlValue(value) {
+    return String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]/g, " ");
+  }
+  function parseCurlReply(text) {
+    const parts = String(text || "").split("\u0001MBB\u0001");
+    if (parts.length < 3) return { status: 0, contentType: "", body: String(text || "") };
+    const status = Number(parts.pop()) || 0;
+    const contentType = parts.pop() || "";
+    return { status, contentType, body: parts.join("\u0001MBB\u0001") };
+  }
+  async function callProvider({ url, apiKey = "", method = "GET", payload = "", timeoutMs = 60000, maxBytes = 8 * 1024 * 1024 }) {
+    const dir = IDE_ROOT + "/.ide/hermes";
+    try { os.mkdir(dir); } catch { /* exists */ }
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const cfg = `${dir}/${id}.curl`;
+    const data = payload ? `${dir}/${id}.body` : "";
+    const lines = [
+      `url = "${curlValue(url)}"`,
+      "silent", "show-error", "location", "compressed", "max-redirs = 5",
+      `max-time = ${Math.max(5, Math.round(timeoutMs / 1000))}`,
+      `max-filesize = ${maxBytes}`,
+      'header = "Accept: application/json, text/event-stream;q=0.9, */*;q=0.8"'
+    ];
+    if (method !== "GET") lines.push(`request = "${curlValue(method)}"`);
+    if (payload) {
+      const f = std.open(data, "w");
+      f.puts(payload);
+      f.close();
+      lines.push('header = "Content-Type: application/json"');
+      lines.push(`data-binary = "@${curlValue(data)}"`);
+    }
+    if (apiKey) lines.push(`header = "Authorization: Bearer ${curlValue(apiKey)}"`);
+    lines.push('write-out = "\u0001MBB\u0001%{content_type}\u0001MBB\u0001%{http_code}"');
+    const f = std.open(cfg, "w");
+    f.puts(lines.join("\n") + "\n");
+    f.close();
+    const cmd = (IS_WINDOWS_HOST ? "curl.exe" : "curl") + ` -K "${cfg}"`;
+    let out = null;
+    try { out = await execBounded(cmd, { timeoutMs: timeoutMs + 5000, maxBytes }); } catch { out = null; }
+    if (!out) {
+      try { out = exec(cmd, { mergeStderr: true }); } catch { out = null; }
+    }
+    try { os.remove(cfg); } catch { /* ignore */ }
+    if (data) { try { os.remove(data); } catch { /* ignore */ } }
+    return parseCurlReply(String((out && (out.output != null ? out.output : out.stdout)) || ""));
+  }
+  function sendProviderReply(res, reply) {
+    if (!reply.status) {
+      res.status(502).json({ error: { message: String(reply.body || "The provider could not be reached.").slice(0, 400) } });
+      return;
+    }
+    res.status(reply.status);
+    if (reply.contentType) res.set("Content-Type", reply.contentType);
+    res.set("Cache-Control", "no-store");
+    res.send(reply.body);
+  }
+  app.post("/api/hermes/models", async (req, res) => {
+    const body = readJsonBody(req);
+    const base = providerTarget(body.url);
+    if (!base) { res.status(400).json({ error: { message: "Only plain http(s) provider URLs are allowed." } }); return; }
+    sendProviderReply(res, await callProvider({
+      url: base + "/models",
+      apiKey: body.apiKey,
+      timeoutMs: 45000
+    }));
+  });
+  app.post("/api/hermes/chat", async (req, res) => {
+    const body = readJsonBody(req);
+    const url = providerTarget(body.url);
+    if (!url) { res.status(400).json({ error: { message: "Only plain http(s) provider URLs are allowed." } }); return; }
+    sendProviderReply(res, await callProvider({
+      url,
+      apiKey: body.apiKey,
+      method: "POST",
+      payload: typeof body.body === "string" ? body.body : "",
+      timeoutMs: 180000,
+      maxBytes: 24 * 1024 * 1024
+    }));
   });
 
   app.post("/api/browser/zoom", (req, res) => {

@@ -1704,6 +1704,25 @@
     return err.name === "TypeError" || /network ?error|failed to fetch|load failed|networkerror|connection (reset|closed|refused)|ERR_[A-Z0-9_]+|socket hang up|ECONNRESET|EPIPE/i.test(msg);
   }
 
+  /** true when the page can reach the IDE server's curl gateway (same origin). */
+  function localGatewayAvailable() {
+    try {
+      return typeof window !== "undefined" && typeof fetch === "function" &&
+        Boolean(window.location && /^https?:$/i.test(window.location.protocol));
+    } catch (_e) {
+      return false;
+    }
+  }
+  /** The IDE server performs the same POST with curl, so CORS never applies. */
+  function gatewayChat(url, apiKey, bodyText, signal) {
+    return fetch("/api/hermes/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, apiKey, body: bodyText }),
+      signal
+    });
+  }
+
   class HermesAgent {
     /**
      * @param {object} cfg
@@ -1777,6 +1796,7 @@
         if (signal) signal.addEventListener("abort", () => { clearTimeout(t); reject(new Error("Interrupted")); }, { once: true });
       });
 
+      let viaGateway = false;
       for (let attempt = 0; ; attempt += 1) {
         const body = { model: this.resolveCfg("model"), messages: this.buildApiMessages(), stream: true, ...this.reasoningParams() };
         if (this.tools.size && !this.cfg.disableNativeTools) body.tools = this.openaiTools();
@@ -1801,15 +1821,21 @@
         try {
           let res;
           try {
-            res = await fetch(url, {
-              method: "POST",
-              headers: { "Content-Type": "application/json", ...(this.resolveCfg("apiKey") ? { Authorization: `Bearer ${this.resolveCfg("apiKey")}` } : {}) },
-              body: JSON.stringify(body),
-              signal: ctl.signal
-            });
+            const headers = { "Content-Type": "application/json", ...(this.resolveCfg("apiKey") ? { Authorization: `Bearer ${this.resolveCfg("apiKey")}` } : {}) };
+            const bodyText = JSON.stringify(body);
+            res = viaGateway
+              ? await gatewayChat(url, this.resolveCfg("apiKey") || "", bodyText, ctl.signal)
+              : await fetch(url, { method: "POST", headers, body: bodyText, signal: ctl.signal });
           } catch (err) {
             if (signal && signal.aborted) throw new Error("Interrupted");
             const why = watchdogReason || (err && err.message) || String(err);
+            /* The WebView blocks the provider's CORS preflight: retry the same request through
+             * the IDE server's curl gateway (same origin), like MochiBrowser does for pages. */
+            if (!viaGateway && !watchdogReason && localGatewayAvailable()) {
+              viaGateway = true;
+              onNotice("↻ Connection blocked by CORS — using the local gateway.");
+              continue;
+            }
             if (attempt < maxRetries) {
               const wait = Math.min(8000, retryBase * 2 ** attempt) + Math.floor(Math.random() * 400);
               onNotice(`⚠️ Connection problem (${why}) — retrying in ${(wait / 1000).toFixed(1)}s (${attempt + 1}/${maxRetries})`);

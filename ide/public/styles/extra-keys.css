@@ -350,3 +350,17 @@ html.mbb-xkeys-aligned .mbb-xkeys {
   margin: 0;
   box-sizing: border-box;
 }
+
+/* ── Android native floating ─────────────────────────────────────────────────
+   The dock floats over other apps inside the overlay WebView: it has no panel
+   of its own — no rounded frame, border or shadow, only the keys themselves. */
+html.mbb-native-floating .mbb-xkeys,
+html.mbb-native-floating .mbb-xkeys.fn-expanded,
+html.mbb-native-floating body.theme-vscode-100 .mbb-xkeys,
+html.mbb-native-floating body.theme-vscode-100 .mbb-xkeys.fn-expanded {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}

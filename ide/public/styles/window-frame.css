@@ -121,6 +121,13 @@ html.mbb-native-floating body .mbb-window {
   height: 100% !important;
   border-radius: 10px !important;
 }
+/* maximized / immersive: no cut corners or frame — the page really fills the screen */
+html.mbb-native-floating body .mbb-window.maximized,
+html.mbb-native-floating.mochi-fullscreen body .mbb-window {
+  border-radius: 0 !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
 html.mbb-native-floating .mbb-titlebar { touch-action: none; }
 
 /* ---- project storage / password (New Project) and the Workspace Manager ---- */
