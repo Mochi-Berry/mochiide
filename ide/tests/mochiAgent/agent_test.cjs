@@ -1,6 +1,6 @@
 /*
- * HermesAgent loop test against a deliberately misbehaving OpenAI-compatible mock.
- *   node tests/hermesjs/agent_test.cjs
+ * MochiAgent loop test against a deliberately misbehaving OpenAI-compatible mock.
+ *   node tests/mochiAgent/agent_test.cjs
  */
 const http = require("http");
 const assert = require("assert");
@@ -52,7 +52,7 @@ async function main() {
     delta({ content: " hidden</think>The README " }),
     delta({ content: "says hello." }, "stop")
   ]));
-  const agent = new h.HermesAgent({ baseUrl, model: "mock", tools, systemPrompt: "You are Hermes." });
+  const agent = new h.MochiAgent({ baseUrl, model: "mock", tools, systemPrompt: "You are Mochi." });
   const notices = [];
   let streamed = "";
   const r1 = await agent.runConversation("What does the README say?", { onDelta: (t) => { streamed += t; }, onNotice: (n) => notices.push(n) });
@@ -70,7 +70,7 @@ async function main() {
   assert.ok(!("tool_name" in toolMsg), "internal tool_name must not go on the wire");
   console.log("ok  scenario 1: broken SSE chunk + misspelled tool + leaked <think>");
 
-  // --- Scenario 2: model without native tools writes a ChatML/Hermes <tool_call> in text. ---
+  // --- Scenario 2: model without native tools writes a ChatML/Mochi <tool_call> in text. ---
   script.push((res) => sse(res, [
     delta({ content: "Let me run it.\n<tool_call>\n{\"id\": \"t1\", \"type\": \"function\", \"function\": {\"name\": \"terminal\", \"arguments\": {\"command\": \"dir\"}}}\n</tool_call>" }, "stop")
   ]));
@@ -91,7 +91,7 @@ async function main() {
   assert.strictEqual(r3.finalResponse, "Sorry, retried fine.");
   assert.ok(notes3.some((n) => n.includes("Invalid JSON in tool call arguments for 'terminal': Expecting ',' delimiter: line 1 column 18 (char 17)")));
   const recovery = agent.messages.filter((m) => m.role === "tool").pop();
-  // Like Hermes: the next request's history repair rewrote the broken args to "{}" and
+  // Like Mochi: the next request's history repair rewrote the broken args to "{}" and
   // prepended the corruption marker to the existing recovery result.
   assert.ok(recovery.content.startsWith(h.TOOL_CALL_ARGUMENTS_CORRUPTION_MARKER + "\nError: Invalid JSON arguments. Expecting ',' delimiter"));
   const brokenAsst = agent.messages.filter((m) => m.role === "assistant" && m.tool_calls).pop();
@@ -115,7 +115,7 @@ async function main() {
 
   // --- Scenario 6: transient HTTP 500 (gateway "no channel") is retried, then succeeds. ---
   const fast = { retryBaseMs: 10, firstByteTimeoutMs: 2000, streamStallTimeoutMs: 400 };
-  const a6 = new h.HermesAgent({ baseUrl, model: "mock", tools, ...fast });
+  const a6 = new h.MochiAgent({ baseUrl, model: "mock", tools, ...fast });
   script.push((res) => { res.writeHead(500, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: { message: "No available channel for model x under group auto (retry)", code: "get_channel_failed" } })); });
   script.push((res) => sse(res, [delta({ content: "recovered" }, "stop")]));
   const n6 = [];
@@ -135,14 +135,14 @@ async function main() {
 `); /* never ends */ });
   script.push((res) => sse(res, [delta({ content: "after stall" }, "stop")]));
   const n8 = [];
-  const a8 = new h.HermesAgent({ baseUrl, model: "mock", tools, ...fast });
+  const a8 = new h.MochiAgent({ baseUrl, model: "mock", tools, ...fast });
   const r8 = await a8.runConversation("stall", { onNotice: (n) => n8.push(n) });
   assert.strictEqual(r8.finalResponse, "after stall");
   assert.ok(n8.some((n) => n.includes("the stream stalled")));
   console.log("ok  scenario 8: stalled stream aborted by watchdog and retried");
 
   // --- Scenario 9: provider rejects reasoning_effort -> dropped once; thinking is streamed. ---
-  const a9 = new h.HermesAgent({ baseUrl, model: "mock", tools, reasoningEffort: "high", ...fast });
+  const a9 = new h.MochiAgent({ baseUrl, model: "mock", tools, reasoningEffort: "high", ...fast });
   script.push((res) => { res.writeHead(400, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: { message: "Unrecognized request argument supplied: reasoning_effort" } })); });
   script.push((res) => sse(res, [
     delta({ reasoning_content: "Let me think" }),
@@ -158,8 +158,8 @@ async function main() {
   assert.ok(!("reasoning_effort" in sentBodies[1]), "rejected reasoning param must be dropped on retry");
   console.log("ok  scenario 9: reasoning param dropped after rejection; thinking streamed live");
 
-  // --- Scenario 10: HTTP 422 content-safety rejection -> no retry, Hermes failure copy. ---
-  const a10 = new h.HermesAgent({ baseUrl, model: "mock", tools, providerLabel: "MyGateway", ...fast });
+  // --- Scenario 10: HTTP 422 content-safety rejection -> no retry, Mochi failure copy. ---
+  const a10 = new h.MochiAgent({ baseUrl, model: "mock", tools, providerLabel: "MyGateway", ...fast });
   const before10 = seenRequests.length;
   script.push((res) => { res.writeHead(422, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: { message: "input rejected by content safety screening" } })); });
   const r10 = await a10.runConversation("something", {});
@@ -169,10 +169,10 @@ async function main() {
   assert.ok(r10.finalResponse.endsWith("Provider said: input rejected by content safety screening"));
   assert.strictEqual(seenRequests.length - before10, 1, "content-policy blocks must not be retried");
   assert.strictEqual(a10.messages.length, 0, "the rejected user turn is dropped from history");
-  console.log("ok  scenario 10: HTTP 422 content-safety block -> no retry, clear Hermes copy");
+  console.log("ok  scenario 10: HTTP 422 content-safety block -> no retry, clear Mochi copy");
 
   // --- Scenario 11: multi-turn memory — turn 2 must carry turn 1's user+assistant. ---
-  const a11 = new h.HermesAgent({ baseUrl, model: "mock", tools, ...fast });
+  const a11 = new h.MochiAgent({ baseUrl, model: "mock", tools, ...fast });
   script.push((res) => sse(res, [delta({ content: "first answer" }, "stop")]));
   script.push((res) => sse(res, [delta({ content: "second answer" }, "stop")]));
   await a11.runConversation("first question", {});
@@ -185,7 +185,7 @@ async function main() {
 
   // --- Scenario 12: resume after a reload that interrupted a tool call (checkpointed history). ---
   const checkpoints12 = [];
-  const a12 = new h.HermesAgent({ baseUrl, model: "mock", tools, ...fast });
+  const a12 = new h.MochiAgent({ baseUrl, model: "mock", tools, ...fast });
   a12.messages = [
     { role: "user", content: "read the readme" },
     { role: "assistant", content: "", tool_calls: [{ id: "call_r1", type: "function", function: { name: "read_file", arguments: "{\"path\": \"README.md\"}" } }] }
@@ -205,7 +205,7 @@ async function main() {
   console.log("ok  scenario 12: resume re-runs only the interrupted tool call, then continues");
 
   // --- Scenario 13: connection dropped mid-stream (Chrome: "TypeError: network error") -> retried. ---
-  const a13 = new h.HermesAgent({ baseUrl, model: "mock", tools, ...fast });
+  const a13 = new h.MochiAgent({ baseUrl, model: "mock", tools, ...fast });
   script.push((res) => {
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.write("data: " + JSON.stringify({ choices: [{ index: 0, delta: { content: "half an ans" } }] }) + "\n\n");

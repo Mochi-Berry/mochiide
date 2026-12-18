@@ -199,9 +199,19 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
       return z > 0 ? z : 1;
     }
 
+    /* App shell height follows the visual viewport, so the soft keyboard never covers the
+     * composer or the extra keys bar (tokens.css uses var(--vvh, 100dvh)). */
+    function syncViewportHeight() {
+      const vv = win.visualViewport;
+      const h = vv ? Math.round(vv.height) : win.innerHeight;
+      doc.documentElement.style.setProperty("--vvh", h + "px");
+      if (vv && vv.offsetTop > 0) win.scrollTo(0, 0);
+    }
+
     function syncLayout() {
       let kb = 0;
       const vv = win.visualViewport;
+      syncViewportHeight();
       // Android host: the keyboard is already in --mochi-inset-bottom (the WebView is not resized)
       if (vv && !root.classList.contains("mochi-android")) {
         kb = Math.max(0, Math.round(win.innerHeight - (vv.height + vv.offsetTop)));

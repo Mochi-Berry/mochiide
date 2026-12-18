@@ -11,12 +11,12 @@ window.__MBB.define("services/preferencesBackup", (_require, exports) => {
    *   skipped    key unknown to this IDE version    -> ignored (forward compatibility)
    * Each outcome is reported so the Settings UI can show a compatibility report.
    *
-   * Secrets: hermes provider API keys are excluded from exports unless includeSecrets is set,
+   * Secrets: mochi provider API keys are excluded from exports unless includeSecrets is set,
    * mirroring how VS Code keeps machine-scoped / credential data out of Settings Sync.
    */
 
   const PREFIX = "mbbide";
-  const SENSITIVE_KEYS = new Set([`${PREFIX}_hermes_providers_v1`]);
+  const SENSITIVE_KEYS = new Set([`${PREFIX}_mochi_providers_v1`]);
 
   /* Every localStorage key we know, with the shape we accept. Keys added by a newer IDE are
    * simply "skipped" here — that is the version fallback. type "json" is parsed before use. */
@@ -30,10 +30,10 @@ window.__MBB.define("services/preferencesBackup", (_require, exports) => {
     "mbbide.feature.extensionHost": { type: "flag", category: "features", live: true },
     "mbbide.feature.editorMenuButton": { type: "flag", category: "features", live: true },
     "mbbide.feature.autoSave": { type: "flag", category: "features", live: true },
-    [`${PREFIX}_agent_mode_v1`]: { type: "enum", values: ["host", "assistant", "hermes"], category: "agent", live: false },
-    [`${PREFIX}_hermes_providers_v1`]: { type: "json", category: "agent", live: false, sensitive: true },
-    [`${PREFIX}_hermes_settings_v1`]: { type: "json", category: "agent", live: false },
-    [`${PREFIX}_hermes_models_cache_v1`]: { type: "json", category: "agent", live: false },
+    [`${PREFIX}_agent_mode_v1`]: { type: "enum", values: ["host", "assistant", "mochi"], category: "agent", live: false },
+    [`${PREFIX}_mochi_providers_v1`]: { type: "json", category: "agent", live: false, sensitive: true },
+    [`${PREFIX}_mochi_settings_v1`]: { type: "json", category: "agent", live: false },
+    [`${PREFIX}_mochi_models_cache_v1`]: { type: "json", category: "agent", live: false },
     [`${PREFIX}_editor_groups_v1`]: { type: "json", category: "layout", live: false }
   };
 

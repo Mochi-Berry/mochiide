@@ -13,7 +13,7 @@ window.__MBB.define("services/windowFrame", (_require, exports) => {
    * The native hosts are told through window.MochiAndroid.setTransparent(on) and the
    * mbbide:transparent-background event.
    */
-  const { ref, computed } = window.Vue;
+  const { ref, computed, watch } = window.Vue;
 
   const KEY = "mbbide_transparent_bg";
   const GEOM_KEY = "mbbide_window_geom";
@@ -95,13 +95,41 @@ window.__MBB.define("services/windowFrame", (_require, exports) => {
   function setTransparent(on) {
     transparent.value = Boolean(on);
     write(KEY, transparent.value ? "1" : "0");
-    applyClass();
+  applyClass();
+  scheduleHitRects();
   }
   function toggleTransparent() { setTransparent(!transparent.value); }
 
+  /* Touch pass-through: the native overlay is fullscreen and transparent; report the screen rects
+   * of the visible HTML objects so that a touch which misses them all goes to the app below
+   * (MainActivity.FloatingFrame). Empty string = not in the transparent floating mode. */
+  function pushHitRects() {
+    const b = window.MochiAndroid;
+    if (!b || typeof b.setHitRects !== "function") return;
+    if (!nativeFloating.value || !transparent.value) { b.setHitRects(""); return; }
+    const rects = [];
+    document.querySelectorAll(".mbb-window, .mbb-close-prompt, .mbb-closed-screen, .pastel-popup-menu, [role='dialog'], [role='menu']").forEach((el) => {
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0) return;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) rects.push([r.left, r.top, r.width, r.height].map(Math.round).join(","));
+    });
+    b.setHitRects(rects.join(";"));
+  }
+  let hitPending = false;
+  function scheduleHitRects() {
+    if (hitPending) return;
+    hitPending = true;
+    requestAnimationFrame(() => { hitPending = false; pushHitRects(); });
+  }
+  watch([geom, nativeFloating, transparent], scheduleHitRects);
+  try {
+    new MutationObserver(scheduleHitRects).observe(document.documentElement, { subtree: true, childList: true });
+  } catch (_e) { /* no DOM */ }
+
   /** inline style of .mbb-window: a positioned box only while it floats */
   function frameStyle(maximized, minimized) {
-    if (nativeFloating.value || !transparent.value || maximized) return {};
+    if (!transparent.value || maximized) return {};
     const g = current();
     // CSS variables: the theme layers size .mbb-window with !important, the .floating rule wins
     return { "--win-x": g.x + "px", "--win-y": g.y + "px", "--win-w": g.w + "px", "--win-h": minimized ? "auto" : g.h + "px" };
@@ -109,7 +137,8 @@ window.__MBB.define("services/windowFrame", (_require, exports) => {
 
   /* pointer drag: dir = "move" or one of DIRS */
   function startDrag(dir, ev, { maximized = false, minimized = false } = {}) {
-    if (nativeFloating.value) {
+    // Transparent + floating: the native overlay is fullscreen, the box is moved in the page.
+    if (nativeFloating.value && !transparent.value) {
       if (!maximized) nativeDrag(dir, ev);
       return;
     }
@@ -201,7 +230,7 @@ window.__MBB.define("services/windowFrame", (_require, exports) => {
   }
 
   /* the screen changed size (rotation, keyboard, browser window): pull the window back on screen */
-  window.addEventListener("resize", () => { if (geom.value || transparent.value) geom.value = clamp(geom.value || defaultGeom()); });
+  window.addEventListener("resize", () => { if (geom.value || transparent.value) geom.value = clamp(geom.value || defaultGeom()); scheduleHitRects(); });
   applyClass();
 
   exports.DIRS = DIRS;

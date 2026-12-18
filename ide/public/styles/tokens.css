@@ -49,6 +49,7 @@ body {
   color: var(--ink);
   height: 100vh;
   height: 100dvh;
+  height: var(--vvh, 100dvh);
   width: 100vw;
   overflow: hidden;
   background: linear-gradient(180deg, var(--mochi-page-1) 0%, var(--mochi-page-2) 50%, var(--mochi-page-3) 100%);

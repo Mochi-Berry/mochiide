@@ -9,23 +9,13 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
-    inputs:
-      targets:
-        description: "Build targets"
-        required: true
-        default: android
-        type: choice
-        options:
-          - android
-          - all
 
 permissions:
   contents: read
 
 jobs:
   web:
-    name: Web + hermesjs tests
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.targets == 'all') }}
+    name: Web + mochiAgent tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -36,8 +26,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: hermesjs agent loop tests
-        run: node tests/hermesjs/agent_test.cjs
+      - name: mochiAgent agent loop tests
+        run: node tests/mochiAgent/agent_test.cjs
       - name: Node backend terminal smoke test (PTY via script)
         run: bash scripts/ci/terminal-smoke.sh
 
@@ -46,7 +36,6 @@ jobs:
     # Linux/macOS. No Java, Node or mbjs needed; the workbench is embedded and the window is the
     # OS's own Chromium engine (Edge --app on Windows).
     name: Desktop native binary (${{ matrix.os }})
-    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.targets == 'all') }}
     strategy:
       fail-fast: false
       matrix:
@@ -101,7 +90,6 @@ jobs:
 
   ios:
     name: iOS framework (macOS)
-    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.targets == 'all') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
@@ -117,27 +105,6 @@ jobs:
           name: MochiShared-ios-framework
           path: shared/build/bin/iosArm64/releaseFramework/
 
-  prep:
-    name: Build plan
-    runs-on: ubuntu-latest
-    outputs:
-      mochiberry: ${{ steps.matrix.outputs.mochiberry }}
-    steps:
-      - id: matrix
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-          REF_TYPE: ${{ github.ref_type }}
-          TARGETS: ${{ inputs.targets }}
-        run: |
-          ALL='[{"target":"linux-aarch64-musl","os":"ubuntu-24.04-arm","alpine":true,"e2e":true},{"target":"linux-x86_64-musl","os":"ubuntu-latest","alpine":true,"e2e":true},{"target":"linux-aarch64-gnu","os":"ubuntu-24.04-arm","e2e":true},{"target":"linux-x86_64-gnu","os":"ubuntu-latest","e2e":true},{"target":"macos-aarch64","os":"macos-latest","e2e":true},{"target":"windows-x86_64","os":"windows-latest","msys":true}]'
-          MOBILE='[{"target":"linux-aarch64-musl","os":"ubuntu-24.04-arm","alpine":true,"e2e":true}]'
-          if [ "$EVENT" = "pull_request" ] || { [ "$EVENT" = "push" ] && [ "$REF_TYPE" = "tag" ]; } || { [ "$EVENT" = "workflow_dispatch" ] && [ "$TARGETS" = "all" ]; }; then
-            echo "mochiberry=$ALL" >> "$GITHUB_OUTPUT"
-          else
-            echo "mochiberry=$MOBILE" >> "$GITHUB_OUTPUT"
-          fi
-
   # MochiBerry for every OS, from the pinned public trees (mochiberry/PINS) plus overlay/ and
   # patches/ (0001 local engine, 0002 Node module resolution, 0003 libc fixes), built by
   # mochiberry/build.sh, then given the Node layer (mochiberry/install-node-layer.sh): every
@@ -147,11 +114,17 @@ jobs:
   # linux-aarch64-musl is the one embedded in the Android Alpine rootfs.
   mochiberry:
     name: MochiBerry ${{ matrix.target }}
-    needs: prep
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.prep.outputs.mochiberry) }}
+        include:
+          - { target: linux-aarch64-musl, os: ubuntu-24.04-arm, alpine: true, e2e: true }
+          - { target: linux-x86_64-musl, os: ubuntu-latest, alpine: true, e2e: true }
+          - { target: linux-aarch64-gnu, os: ubuntu-24.04-arm, e2e: true }
+          - { target: linux-x86_64-gnu, os: ubuntu-latest, e2e: true }
+          - { target: macos-aarch64, os: macos-latest, e2e: true }
+          # Windows: engine + net; no Node-API addons yet (mochinapi is POSIX-only)
+          - { target: windows-x86_64, os: windows-latest, msys: true }
     runs-on: ${{ matrix.os }}
     steps:
       # same bytes on every OS: Windows runners default to autocrlf=true, which would rewrite
@@ -256,7 +229,7 @@ jobs:
     needs: mochiberry
     # MochiBerry is part of the APK's Linux image: without the linux-aarch64-musl build there is
     # no APK (an image without mbjs cannot start the IDE). Other matrix legs do not block it.
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.targets == 'all' || inputs.targets == 'android'))) }}
+    if: ${{ !cancelled() }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5

@@ -34,12 +34,12 @@ restore-from-URL / snapshot / compatibility report).
 ## What lives where
 
 - **Browser (`localStorage`)** — theme id, panel style, sidebar width, extra keys, language,
-  trace level, feature flags, agent mode, hermes providers/settings. Collected/restored by
+  trace level, feature flags, agent mode, mochi providers/settings. Collected/restored by
   `public/src/services/preferencesBackup.js` with **per-key validation**.
 - **Server (disk)** — workspace state (`.mbbide-workspace.json`) and the active **theme**
   (embedded as a VS Code color-theme JSON, re-installed on import). Handled by
   `src/server/preferencesService.js`.
-- **Secrets** — hermes provider **API keys are excluded from exports by default** (opt-in
+- **Secrets** — mochi provider **API keys are excluded from exports by default** (opt-in
   checkbox), mirroring how VS Code keeps credential data out of Settings Sync.
 
 ## Version gating + fallback (never hard-fails)

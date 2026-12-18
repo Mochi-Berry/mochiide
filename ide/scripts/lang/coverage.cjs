@@ -1,4 +1,4 @@
-/* temporary: how many visible UI strings of the Hermes panel are missing from the packs */
+/* temporary: how many visible UI strings of the Mochi panel are missing from the packs */
 const fs = require("fs");
 const path = require("path");
 const IDE = path.resolve(__dirname, "../..");

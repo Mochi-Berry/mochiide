@@ -76,7 +76,7 @@ function compileNativeProcIfNeeded() {
 /* Which pseudo-console implementation mochiproc picked (see mochiproc.c). */
 /*
  * One-shot shell command with a hard time limit, for /api/terminal/exec (Host Exec and the
- * Hermes `terminal` tool). The old path (mochinode exec = synchronous popen through
+ * Mochi `terminal` tool). The old path (mochinode exec = synchronous popen through
  * `cmd /v:on`) had three failure modes that froze the whole single-threaded server:
  *   - stdin was never closed, so `findstr`, `more`, `set /p`, a bare `python`... waited forever;
  *   - no timeout, so a long-running command (dev server, `ping -t`) never returned;

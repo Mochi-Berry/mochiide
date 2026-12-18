@@ -1,6 +1,6 @@
 /*
- * Differential test: hermesjs (JS) vs the original Hermes Python functions.
- *   node tests/hermesjs/diff_test.cjs [--seed N] [--scale K] [--python PATH] [--repo PATH]
+ * Differential test: mochiAgent (JS) vs the original Mochi Python functions.
+ *   node tests/mochiAgent/diff_test.cjs [--seed N] [--scale K] [--python PATH] [--repo PATH]
  * Every case runs through both implementations; any output difference is a failure.
  */
 const { spawnSync } = require("child_process");
@@ -101,7 +101,7 @@ add("flatten", [{ type: "text", text: "a" }, "b", { type: "thinking", text: "hid
 add("flatten", { text: "", content: "zz" });
 add("strip_think_blocks", [{ type: "text", text: "<think>x</think>visible" }, { type: "reasoning", text: "r" }]);
 
-// text tool-call bridge (ChatML / Hermes <tool_call> format)
+// text tool-call bridge (ChatML / Mochi <tool_call> format)
 const CALL_JSONS = [
   '{"id": "c1", "type": "function", "function": {"name": "terminal", "arguments": "{\\"command\\": \\"ls\\"}"}}',
   '{"type": "function", "function": {"name": "read_file", "arguments": {"path": "a.txt", "n": 1.0}}}',
@@ -301,11 +301,11 @@ cases.forEach((c, i) => {
     failures.push({ fn: c.fn, args: c.args, python: pyResults[i], js: jsResults[i] });
   }
 });
-console.log(`hermesjs differential test — seed ${SEED}, ${cases.length} cases`);
+console.log(`mochiAgent differential test — seed ${SEED}, ${cases.length} cases`);
 for (const [fn, s] of Object.entries(byFn)) console.log(`  ${s.fail ? "FAIL" : "ok  "} ${fn.padEnd(32)} ${s.total - s.fail}/${s.total}`);
 if (failures.length) {
   console.log(`\n${failures.length} mismatches; first ones:`);
   for (const f of failures.slice(0, Number(opt("show", 6)))) console.log(JSON.stringify(f, null, 1).slice(0, 1500), "\n---");
   process.exit(1);
 }
-console.log("\nALL MATCH: hermesjs == Hermes Python on every case.");
+console.log("\nALL MATCH: mochiAgent == Mochi Python on every case.");

@@ -2,11 +2,11 @@
   const api = factory(root);
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root && root.__MBB && typeof root.__MBB.define === "function") {
-    root.__MBB.define("services/hermesProviders", (_require, exports) => Object.assign(exports, api));
+    root.__MBB.define("services/mochiProviders", (_require, exports) => Object.assign(exports, api));
   }
-})(typeof window !== "undefined" ? window : globalThis, function hermesProvidersFactory(root) {
+})(typeof window !== "undefined" ? window : globalThis, function mochiProvidersFactory(root) {
   /*
-   * Provider + gateway settings for hermesjs (Agent panel "Hermes" mode).
+   * Provider + gateway settings for mochiAgent (Agent panel "Mochi" mode).
    * Providers are OpenAI-compatible endpoints; their model lists come from GET {api}/models.
    * The optional gateway (LiteLLM / OpenRouter-style proxy, or any OpenAI-compatible router)
    * receives every request instead of the provider, optionally with "provider/model" names.
@@ -19,10 +19,10 @@
    *     (gateway + provider prefix), so menu ids always match what is sent;
    *   - settings: deep-merged over the defaults, so partial/old payloads never leave holes.
    */
-  const PROVIDERS_KEY = "mbbide_hermes_providers_v1";
-  const SETTINGS_KEY = "mbbide_hermes_settings_v1";
-  const MODELS_CACHE_KEY = "mbbide_hermes_models_cache_v1";
-  const RESOLVED_BASE_KEY = "mbbide_hermes_resolved_base_v1";
+  const PROVIDERS_KEY = "mbbide_mochi_providers_v1";
+  const SETTINGS_KEY = "mbbide_mochi_settings_v1";
+  const MODELS_CACHE_KEY = "mbbide_mochi_models_cache_v1";
+  const RESOLVED_BASE_KEY = "mbbide_mochi_resolved_base_v1";
   const MODELS_TTL_MS = 10 * 60 * 1000;
   const MODELS_TIMEOUT_MS = 20000;
 
@@ -38,13 +38,13 @@
   ];
 
   const LEGACY_SYSTEM_PROMPT =
-    "You are Hermes Agent running inside MochiBerry BundleIDE. You can run shell commands " +
+    "You are Mochi Agent running inside MochiBerry BundleIDE. You can run shell commands " +
     "and read/write files in the user's open workspace with the provided tools. Prefer small, " +
     "verifiable steps; read before you edit; report what you changed.";
 
   // Previous built-in prompt (v2): behaviour now lives in diary.md's Guide, not here.
   const V2_SYSTEM_PROMPT =
-    "You are Hermes Agent, a friendly assistant inside MochiBerry BundleIDE.\n" +
+    "You are Mochi Agent, a friendly assistant inside MochiBerry BundleIDE.\n" +
     "Talk naturally and reply in the user's language.\n" +
     "Tool policy: greetings, small talk, opinions and general questions are answered directly in text — " +
     "do NOT call any tool for them. Use tools only when the user asks you to look at, run, search or change " +
@@ -53,7 +53,7 @@
     "summary of what you found or changed — never paste raw command output as your whole answer.\n" +
     "Use diary_write for decisions or progress worth remembering across chats.";
 
-  // Neutral on purpose: the prompt itself lives in the IDE (Settings > Hermes, or diary.md's
+  // Neutral on purpose: the prompt itself lives in the IDE (Settings > Mochi, or diary.md's
   // Guide) so nothing is hardcoded here. This is only the empty default.
   const DEFAULT_SYSTEM_PROMPT = "";
 
@@ -217,8 +217,8 @@
   function loadProviders() {
     const list = readJson(PROVIDERS_KEY, null);
     if (Array.isArray(list)) return list.map(normalizeProvider).filter(Boolean);
-    // Migrate the single-endpoint config from the first Hermes version.
-    const legacy = readJson("mbbide_hermes_cfg_v1", null);
+    // Migrate the single-endpoint config from the first Mochi version.
+    const legacy = readJson("mbbide_mochi_cfg_v1", null);
     if (legacy && legacy.baseUrl) {
       return [normalizeProvider({ id: makeId(), name: "My endpoint", baseUrl: legacy.baseUrl, apiKey: legacy.apiKey || "", slug: "custom", enabled: true })];
     }
@@ -238,7 +238,7 @@
   };
 
   function loadSettings() {
-    const legacy = readJson("mbbide_hermes_cfg_v1", {}) || {};
+    const legacy = readJson("mbbide_mochi_cfg_v1", {}) || {};
     const stored = readJson(SETTINGS_KEY, {}) || {};
     const merged = deepMerge(deepMerge(DEFAULT_SETTINGS, { model: legacy.model || "", systemPrompt: legacy.systemPrompt || DEFAULT_SYSTEM_PROMPT }), stored);
     // Untouched old default prompt -> new default (tool policy for small talk).
@@ -322,7 +322,7 @@
        * IDE server (curl on this machine, same origin), exactly like MochiBrowser. */
       if (!payload && canUseLocalGateway()) {
         try {
-          const res = await gatewayPost("/api/hermes/models", { url, apiKey }, timeoutMs + 10000);
+          const res = await gatewayPost("/api/mochi/models", { url, apiKey }, timeoutMs + 10000);
           if (res.ok) payload = await res.json().catch(() => null);
           else {
             const detail = await res.text().catch(() => "");

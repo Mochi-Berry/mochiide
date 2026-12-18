@@ -1,7 +1,7 @@
 window.__MBB.define("services/agentDiary", (_require, exports) => {
   /*
    * Agent Diary backed by a real markdown file, diary.md (served by /api/agent/diary).
-   * Hermes is told to read it: the "Guide" section holds the user's instructions for the agent
+   * Mochi is told to read it: the "Guide" section holds the user's instructions for the agent
    * (instead of hard-coding behaviour in the system prompt) and the other sections are shared
    * memory written by the AI (diary_write) or the user. Each entry is a "## Title" section with
    * an invisible meta comment; sections added by hand in the file are picked up too.
@@ -70,7 +70,7 @@ window.__MBB.define("services/agentDiary", (_require, exports) => {
     const head = [
       "# Agent Diary",
       "",
-      "> Shared notebook for Hermes Agent and you. Hermes is told to read this file before working",
+      "> Shared notebook for Mochi Agent and you. Mochi is told to read this file before working",
       "> and to follow the **Guide** section. Edit anything; each entry is a `## ` section.",
       ""
     ];
@@ -168,7 +168,7 @@ window.__MBB.define("services/agentDiary", (_require, exports) => {
     return out.trim();
   }
 
-  /** Hermes tools bound to diary.md. */
+  /** Mochi tools bound to diary.md. */
   function tools(pane) {
     return [
       {

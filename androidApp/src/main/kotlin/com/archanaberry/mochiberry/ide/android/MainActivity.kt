@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.provider.Settings
 import android.net.Uri
 import android.graphics.Typeface
@@ -15,6 +16,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -68,8 +70,16 @@ class MainActivity : Activity() {
     private var floatingRoot: FrameLayout? = null
     private var floatParams: WindowManager.LayoutParams? = null
     private var floatFullscreen = false
-    private val floatSavedBounds = IntArray(4)
     private var pendingFloating = false
+    /** Overlay window currently MATCH_PARENT (transparent mode / fullscreen) instead of the box. */
+    private var floatExpanded = false
+    /** The floating box (x, y, w, h) to return to when the overlay is expanded. */
+    private val floatBox = IntArray(4)
+    /** The overlay is NOT_TOUCHABLE: touches fall through to the app below. */
+    private var floatPassThrough = false
+    /** Visible HTML object rects (CSS px) reported by the page; decides touch or pass-through. */
+    private val floatHitRects = ArrayList<RectF>()
+    private var floatHandle: View? = null
 
     private data class Insets(val top: Int, val right: Int, val bottom: Int, val left: Int)
 
@@ -275,6 +285,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun floatBy(dx: Float, dy: Float, dw: Float, dh: Float) = runOnUiThread { moveFloating(dx, dy, dw, dh) }
         @JavascriptInterface fun setFloatingFullscreen(on: Boolean) = runOnUiThread { this@MainActivity.setFloatingFullscreen(on) }
         @JavascriptInterface fun isFloatingFullscreen(): Boolean = floatFullscreen
+        /** The page reports the screen rects (CSS px, "l,t,w,h;...") of its visible HTML objects. */
+        @JavascriptInterface fun setHitRects(spec: String) = runOnUiThread { updateHitRects(spec) }
         /** The window's X (or Back) after the page has asked about unsaved files: leave the app. */
         @JavascriptInterface fun exitApp() = runOnUiThread { exitFloating(bringToFront = false); finish() }
         /** The page reports its theme: dark=true switches the bar icons to white. */
@@ -597,16 +609,28 @@ class MainActivity : Activity() {
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
         val lp = WindowManager.LayoutParams(
             w, h, type,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            floatingFlags(fullscreen = false),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = (dm.widthPixels - w) / 2
             y = (dm.heightPixels * 0.15f).roundToInt()
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
+        floatBox[0] = lp.x
+        floatBox[1] = lp.y
+        floatBox[2] = lp.width
+        floatBox[3] = lp.height
+        floatExpanded = false
+        floatPassThrough = false
+        floatHitRects.clear()
+        lp.flags = floatingFlags(fullscreen = false)
         root.removeView(web)
-        val frame = FrameLayout(this)
+        val frame = FloatingFrame()
+        frame.setBackgroundColor(Color.TRANSPARENT)
         frame.addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         try {
             windowManager.addView(frame, lp)
@@ -619,6 +643,8 @@ class MainActivity : Activity() {
         floatingRoot = frame
         floatParams = lp
         floatFullscreen = false
+        // Transparent mode: the overlay is the whole screen, the IDE window floats inside it.
+        if (transparentBg) layoutFloating(fullscreen = true)
         frame.setOnKeyListener { _, keyCode, event ->
             if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP && floatFullscreen) {
                 setFloatingFullscreen(false)
@@ -632,11 +658,13 @@ class MainActivity : Activity() {
 
     private fun exitFloating(bringToFront: Boolean) {
         val frame = floatingRoot ?: return
+        setTouchPassThrough(false)
         frame.removeView(web)
         try { windowManager.removeView(frame) } catch (_: Exception) { }
         floatingRoot = null
         floatParams = null
         floatFullscreen = false
+        floatExpanded = false
         root.addView(web, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         notifyFloating(false)
         pushInsetsToPage()
@@ -646,30 +674,12 @@ class MainActivity : Activity() {
     }
 
     private fun setFloatingFullscreen(on: Boolean) {
-        val frame = floatingRoot ?: return
-        val lp = floatParams ?: return
+        if (floatingRoot == null) return
         if (on == floatFullscreen) return
-        if (on) {
-            floatSavedBounds[0] = lp.x
-            floatSavedBounds[1] = lp.y
-            floatSavedBounds[2] = lp.width
-            floatSavedBounds[3] = lp.height
-            lp.x = 0
-            lp.y = 0
-            lp.width = WindowManager.LayoutParams.MATCH_PARENT
-            lp.height = WindowManager.LayoutParams.MATCH_PARENT
-            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_FULLSCREEN
-        } else {
-            lp.x = floatSavedBounds[0]
-            lp.y = floatSavedBounds[1]
-            lp.width = floatSavedBounds[2]
-            lp.height = floatSavedBounds[3]
-            lp.flags = lp.flags and (WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_FULLSCREEN).inv()
-        }
-        try { windowManager.updateViewLayout(frame, lp) } catch (_: Exception) { }
         floatFullscreen = on
+        layoutFloating(fullscreen = on || transparentBg)
         if (Build.VERSION.SDK_INT >= 30) {
-            val c = frame.windowInsetsController
+            val c = floatingRoot?.windowInsetsController
             if (c != null) {
                 if (on) {
                     c.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -686,7 +696,7 @@ class MainActivity : Activity() {
     }
 
     private fun moveFloating(dx: Float, dy: Float, dw: Float, dh: Float) {
-        if (floatFullscreen) return
+        if (floatExpanded) return
         val frame = floatingRoot ?: return
         val lp = floatParams ?: return
         val dm = resources.displayMetrics
@@ -698,6 +708,133 @@ class MainActivity : Activity() {
         lp.x = (lp.x + dx * d).roundToInt().coerceIn(-lp.width + minW / 2, dm.widthPixels - minW / 2)
         lp.y = (lp.y + dy * d).roundToInt().coerceIn(0, dm.heightPixels - (40 * d).roundToInt())
         try { windowManager.updateViewLayout(frame, lp) } catch (_: Exception) { }
+    }
+
+    /* ---------------- floating overlay: size / touch pass-through ---------------- */
+
+    /**
+     * Window flags of the floating overlay. LAYOUT_IN_SCREEN + LAYOUT_NO_LIMITS let the overlay
+     * cover the whole display (behind the system bars too) instead of being clipped to a box;
+     * NOT_TOUCHABLE is the pass-through state (touches go to the app below).
+     */
+    private fun floatingFlags(fullscreen: Boolean): Int {
+        var flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (fullscreen) flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        if (floatPassThrough) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        return flags
+    }
+
+    /** Expands the overlay to the whole screen (transparent mode / fullscreen) or back to the box. */
+    private fun layoutFloating(fullscreen: Boolean) {
+        val frame = floatingRoot ?: return
+        val lp = floatParams ?: return
+        if (fullscreen && !floatExpanded) {
+            floatBox[0] = lp.x
+            floatBox[1] = lp.y
+            floatBox[2] = lp.width
+            floatBox[3] = lp.height
+        }
+        if (fullscreen) {
+            lp.x = 0
+            lp.y = 0
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT
+            lp.height = WindowManager.LayoutParams.MATCH_PARENT
+        } else if (floatExpanded) {
+            lp.x = floatBox[0]
+            lp.y = floatBox[1]
+            lp.width = floatBox[2]
+            lp.height = floatBox[3]
+        }
+        floatExpanded = fullscreen
+        lp.flags = floatingFlags(fullscreen)
+        if (Build.VERSION.SDK_INT >= 30) {
+            // API 30+: the documented replacement for the LAYOUT_* flags on floating windows.
+            lp.setFitInsetsTypes(if (fullscreen) 0 else WindowInsets.Type.systemBars())
+        }
+        try { windowManager.updateViewLayout(frame, lp) } catch (_: Exception) { }
+        // The translucent WebView keeps stale tiles after a window resize; force a full redraw.
+        web.postInvalidate()
+    }
+
+    /**
+     * Touch pass-through: the overlay stops catching touches (FLAG_NOT_TOUCHABLE) so the app
+     * below gets them; the small handle brings the overlay back. Android has no per-pixel
+     * passthrough, so the page reports where its visible HTML objects are and a touch that
+     * misses them all switches this on (that first touch is consumed by the hit test).
+     */
+    private fun setTouchPassThrough(on: Boolean) {
+        if (floatPassThrough == on) return
+        floatPassThrough = on
+        val frame = floatingRoot
+        val lp = floatParams
+        if (frame != null && lp != null) {
+            lp.flags = floatingFlags(floatExpanded)
+            try { windowManager.updateViewLayout(frame, lp) } catch (_: Exception) { }
+        }
+        if (on) showFloatingHandle() else hideFloatingHandle()
+    }
+
+    private fun updateHitRects(spec: String) {
+        floatHitRects.clear()
+        if (spec.isBlank()) return
+        for (part in spec.split(';')) {
+            val n = part.split(',').mapNotNull { it.trim().toFloatOrNull() }
+            if (n.size == 4 && n[2] > 0f && n[3] > 0f) {
+                floatHitRects.add(RectF(n[0], n[1], n[0] + n[2], n[1] + n[3]))
+            }
+        }
+    }
+
+    private fun showFloatingHandle() {
+        if (floatHandle != null) return
+        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+        val handle = TextView(this).apply {
+            text = Lang.t("android.floating_handle", "IDE")
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24).toFloat()
+                setColor(Color.parseColor("#CC3D2846"))
+            }
+            setOnClickListener { setTouchPassThrough(false) }
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = dp(12)
+            y = dp(72)
+        }
+        try { windowManager.addView(handle, lp) } catch (_: Exception) { return }
+        floatHandle = handle
+    }
+
+    private fun hideFloatingHandle() {
+        val handle = floatHandle ?: return
+        floatHandle = null
+        try { windowManager.removeView(handle) } catch (_: Exception) { }
+    }
+
+    /** Overlay root: decides whether a touch belongs to the page or to the app below it. */
+    private inner class FloatingFrame : FrameLayout(this@MainActivity) {
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            if (transparentBg && !floatPassThrough && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                val d = resources.displayMetrics.density
+                val x = ev.x / d
+                val y = ev.y / d
+                if (floatHitRects.isNotEmpty() && floatHitRects.none { it.contains(x, y) }) {
+                    setTouchPassThrough(true)
+                    return true // consumed: the next touch goes to the app below
+                }
+            }
+            return super.dispatchTouchEvent(ev)
+        }
     }
 
     private fun notifyFloating(on: Boolean, denied: Boolean = false) {
@@ -717,6 +854,10 @@ class MainActivity : Activity() {
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
             root.background = rootBackground
+        }
+        if (floatingRoot != null) {
+            if (!on) setTouchPassThrough(false)
+            layoutFloating(fullscreen = on || floatFullscreen)
         }
     }
 

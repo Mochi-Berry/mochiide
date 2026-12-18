@@ -116,7 +116,7 @@ body.theme-vscode-100 .mbb-close-btn.primary { background: var(--theme-button-bg
 
 /* ---- Android "Switch to floating": the WebView is an overlay window; the page fills it ---- */
 html.mochi-android.mbb-native-floating body { padding: 0 !important; }
-html.mbb-native-floating body .mbb-window {
+html.mbb-native-floating:not(.mbb-transparent) body .mbb-window {
   width: 100% !important;
   height: 100% !important;
   border-radius: 10px !important;

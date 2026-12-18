@@ -265,9 +265,10 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
         if (existing) disposeXterm(tab.id);
 
         const term = new window.Terminal({
-          fontFamily: 'Consolas, "Cascadia Mono", "JetBrains Mono", Menlo, monospace',
+          fontFamily: '"Cascadia Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace',
           fontSize: 13,
-          lineHeight: 1.15,
+          lineHeight: 1,
+          letterSpacing: 0,
           cursorBlink: true,
           scrollback: 5000,
           allowProposedApi: true,

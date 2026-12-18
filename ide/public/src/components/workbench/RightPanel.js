@@ -1,17 +1,21 @@
 window.__MBB.define("components/workbench/RightPanel", (require, _exports, module) => {
   const { defineComponent, ref, computed, watch, nextTick, onMounted, onBeforeUnmount } = window.Vue;
   const { apiClient } = require("services/apiClient");
-  const hermesjs = require("services/hermesjs");
+  const mochiAgent = require("services/mochiAgent");
   /* text the IDE writes into the chat (not model output) in the UI language; fallback English */
   const i18nT = (key, params, fallback) => {
     const I = window.__MBB_I18N;
     return I ? I.t(key, params, fallback) : String(fallback).replace(/\{(\w+)\}/g, (m, k) => (params && params[k] !== undefined ? params[k] : m));
   };
 
-  const hp = require("services/hermesProviders");
+  const hp = require("services/mochiProviders");
   const AgentModelMenu = require("components/workbench/AgentModelMenu");
-  const HermesSetup = require("components/workbench/HermesSetup");
+  const MochiSetup = require("components/workbench/MochiSetup");
   const ThinkMenu = require("components/workbench/ThinkMenu");
+  const PermMenu = require("components/workbench/PermMenu");
+  const AgentJoystick = require("components/workbench/AgentJoystick");
+  const AgentMembersModal = require("components/workbench/AgentMembersModal");
+  const ms = require("services/mochiSession");
   const diary = require("services/agentDiary");
 
   function clip(text, max = 12000) {
@@ -19,7 +23,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
     return t.length > max ? t.slice(0, max) + `\n…[truncated ${t.length - max} chars]` : t;
   }
 
-  /** IDE tools exposed to Hermes (names/params follow Hermes' own tool names). */
+  /** IDE tools exposed to Mochi (names/params follow Mochi' own tool names). */
   /**
    * ctx.gateCommand(command) -> Promise<{ ok, reason }>: the sandbox decides (and may ask the user)
    * ctx.gateWrite(path)      -> Promise<{ ok, reason }>
@@ -84,7 +88,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         }
       },
       ...(ctx.askUser ? [{
-        // Hermes Agent's clarify tool (also Claude Code's AskUserQuestion / opencode's question):
+        // Mochi Agent's clarify tool (also Claude Code's AskUserQuestion / opencode's question):
         // the question shows in the chat with its choices and a free-text answer box
         name: "clarify",
         description: "Ask the user a clarifying question when the request is ambiguous or a decision is theirs. Give 2-4 short choices when they exist; the user can also type their own answer. Returns the user's answer.",
@@ -125,7 +129,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
     }
   }
 
-  /* Hermes-style slash commands (typed at the start of the composer) */
+  /* Mochi-style slash commands (typed at the start of the composer) */
   const SLASH_COMMANDS = [
     { cmd: "/help", desc: "Show the commands" },
     { cmd: "/new", desc: "Start a new chat" },
@@ -135,8 +139,8 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
     { cmd: "/stop", desc: "Stop the running answer" },
     { cmd: "/model", desc: "Pick the model" },
     { cmd: "/provider", desc: "Set up providers & gateway" },
-    { cmd: "/agent", arg: "host|hermes|assistant", desc: "Switch the agent" },
-    { cmd: "/think", arg: "default|off|low|medium|high", desc: "Set the reasoning effort" },
+    { cmd: "/agent", arg: "host|mochi|assistant", desc: "Switch the agent" },
+    { cmd: "/think", arg: "default|off|low|medium|high|xhigh", desc: "Set the reasoning effort" },
     { cmd: "/sandbox", arg: "strict|ask|full", desc: "Set the sandbox level" },
     { cmd: "/tools", desc: "List the agent's tools" },
     { cmd: "/todo", desc: "Show the task list" },
@@ -193,7 +197,11 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
           ts: Date.now()
         }
       ],
-      sideMessages: []
+      sideMessages: [],
+      members: [],
+      events: [],
+      turnMode: "one_by_one",
+      teamReplies: false
     };
   }
 
@@ -208,7 +216,11 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             title: s.title || "Mochi Agent Chat",
             updatedAt: Number(s.updatedAt) || Date.now(),
             messages: Array.isArray(s.messages) ? s.messages : [],
-            sideMessages: Array.isArray(s.sideMessages) ? s.sideMessages : []
+            sideMessages: Array.isArray(s.sideMessages) ? s.sideMessages : [],
+            members: Array.isArray(s.members) ? s.members : [],
+            events: Array.isArray(s.events) ? s.events : [],
+            turnMode: s.turnMode === "all_at_once" ? "all_at_once" : "one_by_one",
+            teamReplies: Boolean(s.teamReplies)
           }));
         }
       }
@@ -228,7 +240,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
 
   module.exports = defineComponent({
     name: "RightPanel",
-    components: { AgentModelMenu, HermesSetup, ThinkMenu },
+    components: { AgentModelMenu, MochiSetup, ThinkMenu, PermMenu, AgentJoystick, AgentMembersModal },
     props: {
       runOutput: { type: String, default: "" },
       isRunning: { type: Boolean, default: false }
@@ -253,13 +265,13 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
       const moreMenuRef = ref(null);
 
       const composerText = ref("");
-      const composerMode = ref(window.localStorage.getItem("mbbide_agent_mode_v1") || "host"); // 'host' | 'assistant' | 'hermes'
+      const composerMode = ref(window.localStorage.getItem("mbbide_agent_mode_v1") || "host"); // 'host' | 'assistant' | 'mochi'
       const isSending = ref(false);
-      const hermesProviders = ref(hp.loadProviders());
-      const hermesSettings = ref(hp.loadSettings());
-      const hermesSetupOpen = ref(false);
-      const hermesAgents = new Map(); // `${sessionId}:${pane}` -> { agent, sig }
-      const hermesAborts = new Map(); // `${sessionId}:${pane}` -> AbortController (a run per pane/session)
+      const mochiProviders = ref(hp.loadProviders());
+      const mochiSettings = ref(hp.loadSettings());
+      const mochiSetupOpen = ref(false);
+      const mochiAgents = new Map(); // `${sessionId}:${pane}` -> { agent, sig }
+      const mochiAborts = new Map(); // `${sessionId}:${pane}` -> AbortController (a run per pane/session)
       const diaryOpen = ref(false);
       const diaryEntries = diary.entries;
       const diaryPath = diary.filePath;
@@ -578,12 +590,12 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         return text + "\n\n## Attachments\n" + blocks.join("\n\n");
       }
 
-      // Main pane choice lives in composerMode + hermesSettings.{providerId,model,think};
-      // the Side Chat has its own choice in hermesSettings.side.
-      const sideChoice = computed(() => hermesSettings.value.side || { mode: "host", providerId: "", model: "", think: "default" });
+      // Main pane choice lives in composerMode + mochiSettings.{providerId,model,think};
+      // the Side Chat has its own choice in mochiSettings.side.
+      const sideChoice = computed(() => mochiSettings.value.side || { mode: "host", providerId: "", model: "", think: "default" });
       const mainThink = computed({
-        get: () => hermesSettings.value.think || "default",
-        set: (v) => { hermesSettings.value = { ...hermesSettings.value, think: v }; hp.saveSettings(hermesSettings.value); }
+        get: () => mochiSettings.value.think || "default",
+        set: (v) => { mochiSettings.value = { ...mochiSettings.value, think: v }; hp.saveSettings(mochiSettings.value); }
       });
       const sideThink = computed({
         get: () => sideChoice.value.think || "default",
@@ -595,35 +607,35 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
       });
 
       function patchSide(patch) {
-        hermesSettings.value = { ...hermesSettings.value, side: { ...sideChoice.value, ...patch } };
-        hp.saveSettings(hermesSettings.value);
+        mochiSettings.value = { ...mochiSettings.value, side: { ...sideChoice.value, ...patch } };
+        hp.saveSettings(mochiSettings.value);
       }
       function selectMode(mode) {
         composerMode.value = mode;
       }
       function selectModel({ providerId, model }) {
-        hermesSettings.value = { ...hermesSettings.value, providerId, model };
-        hp.saveSettings(hermesSettings.value);
-        composerMode.value = "hermes";
+        mochiSettings.value = { ...mochiSettings.value, providerId, model };
+        hp.saveSettings(mochiSettings.value);
+        composerMode.value = "mochi";
       }
       function sideSelectMode(mode) {
         patchSide({ mode });
       }
       function sideSelectModel({ providerId, model }) {
-        patchSide({ providerId, model, mode: "hermes" });
+        patchSide({ providerId, model, mode: "mochi" });
       }
-      function saveHermesSetup({ providers, settings }) {
-        hermesProviders.value = providers;
-        hermesSettings.value = { ...hermesSettings.value, ...settings };
+      function saveMochiSetup({ providers, settings }) {
+        mochiProviders.value = providers;
+        mochiSettings.value = { ...mochiSettings.value, ...settings };
         hp.saveProviders(providers);
-        hp.saveSettings(hermesSettings.value);
-        hermesSetupOpen.value = false;
+        hp.saveSettings(mochiSettings.value);
+        mochiSetupOpen.value = false;
       }
 
-      /* ---- todo_list (Hermes TodoStore) per chat pane, survives model switches ---- */
-      const todoStores = new Map(); // `${sessionId}:${pane}` -> hermesjs.TodoStore
+      /* ---- todo_list (Mochi TodoStore) per chat pane, survives model switches ---- */
+      const todoStores = new Map(); // `${sessionId}:${pane}` -> mochiAgent.TodoStore
       function todoStoreFor(key) {
-        if (!todoStores.has(key)) todoStores.set(key, new hermesjs.TodoStore());
+        if (!todoStores.has(key)) todoStores.set(key, new mochiAgent.TodoStore());
         return todoStores.get(key);
       }
       /** User ticks a task: merge the new status into the store the agent reads. */
@@ -639,9 +651,9 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         persistSessions();
       }
 
-      function stopHermes(pane = "main", session = null) {
+      function stopMochi(pane = "main", session = null) {
         const target = session || activeSession.value;
-        const ctl = target ? hermesAborts.get(`${target.id}:${pane}`) : null;
+        const ctl = target ? mochiAborts.get(`${target.id}:${pane}`) : null;
         if (ctl) ctl.abort();
         // a question waiting for an answer in that pane is dropped too
         for (const [id, pending] of askResolvers) {
@@ -716,7 +728,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
       function agentToolCtx(session, pane) {
         return {
           gateCommand: async (command) => {
-            const verdict = hermesjs.assessCommand(command, { sandboxed: sandbox.value.level === "strict" });
+            const verdict = mochiAgent.assessCommand(command, { sandboxed: sandbox.value.level === "strict" });
             if (verdict.tier === "hardline") return { ok: false, reason: "blocked (" + (verdict.description || verdict.patternKey) + ")" };
             if (sandbox.value.level === "full") return { ok: true };
             if (verdict.tier === "safe") return { ok: true };
@@ -724,7 +736,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
           },
           gateWrite: async (path) => {
             if (sandbox.value.readOnly) return { ok: false, reason: "the sandbox is read-only" };
-            const sensitive = hermesjs.isSensitiveWritePath(path);
+            const sensitive = mochiAgent.isSensitiveWritePath(path);
             if (sandbox.value.level === "full" && !sensitive) return { ok: true };
             if (sandbox.value.level === "ask" && !sensitive) return { ok: true };
             return approve(session, pane, trText("Write this file?"), path + (sensitive ? "\n⚠ sensitive file" : ""));
@@ -735,17 +747,11 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
 
       /* ---- agent picker + agent settings (top bar) ---- */
       const agentMenuOpen = ref(false);
+      const joystickOpen = ref(false);
+      const membersModalOpen = ref(false);
       const settingsMenuOpen = ref(false);
-      const thinkOpen = ref(false);
-      const THINK_OPTIONS = [
-        { value: "default", label: "Default" },
-        { value: "off", label: "Off" },
-        { value: "low", label: "Low" },
-        { value: "medium", label: "Medium" },
-        { value: "high", label: "High" }
-      ];
       const AGENTS = [
-        { id: "hermes", icon: "☤", label: "Hermes Agent", desc: "LLM agent with tools (terminal, files, search, todo, clarify)" },
+        { id: "mochi", icon: "🍡", label: "Mochi Agent", desc: "LLM agent with tools (terminal, files, search, todo, clarify)" },
         { id: "host", icon: "⌘", label: "Host Exec", desc: "Run shell commands on this machine" },
         { id: "assistant", icon: "✦", label: "Assistant", desc: "Tips and quick commands, no model" }
       ];
@@ -758,7 +764,6 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         agentMenuOpen.value = false;
         settingsMenuOpen.value = false;
         sandboxMenuOpen.value = false;
-        thinkOpen.value = false;
       }
       // the pop-ups are fixed to the viewport (the panel clips anything that leaves it)
       const topPopStyle = ref({});
@@ -824,7 +829,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         openAttachmentPicker();
       }
 
-      /* ---- / : Hermes-style slash commands ---- */
+      /* ---- / : Mochi-style slash commands ---- */
       const slashIndex = ref(0);
       const slashResults = computed(() => {
         const text = composerText.value;
@@ -874,7 +879,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             while (i >= 0 && targetMessages[i].role !== "user") i--;
             if (i < 0) { say(trText("Nothing to undo.")); return true; }
             targetMessages.splice(i);
-            const entry = hermesAgents.get(`${session.id}:main`);
+            const entry = mochiAgents.get(`${session.id}:main`);
             if (entry) {
               const msgs = entry.agent.messages;
               let j = msgs.length - 1;
@@ -884,11 +889,11 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             return true;
           }
           case "/stop":
-            stopHermes("main", session);
+            stopMochi("main", session);
             return true;
           case "/model":
           case "/provider":
-            hermesSetupOpen.value = true;
+            mochiSetupOpen.value = true;
             return true;
           case "/agent":
           case "/mode": {
@@ -899,8 +904,8 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
           }
           case "/think": {
             const v = arg.toLowerCase();
-            if (["default", "off", "low", "medium", "high"].includes(v)) { mainThink.value = v; say(trText("Reasoning effort:") + " " + v); }
-            else say(trText("Reasoning effort:") + " " + mainThink.value + "  (default|off|low|medium|high)");
+            if (["default", "off", "low", "medium", "high", "xhigh"].includes(v)) { mainThink.value = v; say(trText("Reasoning effort:") + " " + v); }
+            else say(trText("Reasoning effort:") + " " + mainThink.value + "  (default|off|low|medium|high|xhigh)");
             return true;
           }
           case "/sandbox": {
@@ -910,7 +915,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             return true;
           }
           case "/tools": {
-            const tools = [...buildIdeTools({ askUser: () => Promise.resolve("") }), ...diary.tools("main"), hermesjs.makeTodoTool(todoStoreFor(`${session.id}:main`))];
+            const tools = [...buildIdeTools({ askUser: () => Promise.resolve("") }), ...diary.tools("main"), mochiAgent.makeTodoTool(todoStoreFor(`${session.id}:main`))];
             say(tools.map((t) => `• ${t.name} — ${String(t.description || "").split(". ")[0]}`).join("\n"));
             return true;
           }
@@ -1000,7 +1005,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
 
       /**
        * Rebuild the model's conversation history from the visible chat transcript.
-       * HermesAgent instances are in-memory only, so after a panel reload / session
+       * MochiAgent instances are in-memory only, so after a panel reload / session
        * switch a fresh agent would otherwise start with zero context (the model could
        * not see the previous messages). This mirrors the persistent-history gateway
        * bots (Telegram/WhatsApp/Discord). The current in-flight user turn is dropped
@@ -1039,26 +1044,26 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
       }
       /** System prompt rebuilt on every call so each pane sees the other pane + diary live. */
       function systemPromptFor(session, pane) {
-        return systemPromptParts(hermesSettings.value, session, pane).join("\n\n");
+        return systemPromptParts(mochiSettings.value, session, pane).join("\n\n");
       }
-      /** Live preview for Settings: every prompt part the next Hermes call would send. */
+      /** Live preview for Settings: every prompt part the next Mochi call would send. */
       function promptPreview(draft) {
         const session = activeSession.value;
         if (!session) return "";
         try {
-          return systemPromptParts(draft || hermesSettings.value, session, "main").join("\n\n");
+          return systemPromptParts(draft || mochiSettings.value, session, "main").join("\n\n");
         } catch (_e) {
           return "";
         }
       }
 
       /*
-       * Resume-after-reload. hermesjs runs in the page, so a reload kills an in-flight turn.
+       * Resume-after-reload. mochiAgent runs in the page, so a reload kills an in-flight turn.
        * The agent's exact history (incl. tool calls + results) is checkpointed to localStorage at
        * every step with an "inFlight" flag; on the next load an unfinished turn is continued from
        * the last checkpoint (continueConversation), so finished tool calls are not re-run.
        */
-      const RUN_STATE_KEY = "mbbide_hermes_runs_v1";
+      const RUN_STATE_KEY = "mbbide_mochi_runs_v1";
       const RESUME_WINDOW_MS = 15 * 60 * 1000;
       // A reload aborts the in-flight fetch; its catch handler must not mark the turn finished.
       let pageUnloading = false;
@@ -1095,29 +1100,29 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         return r && Array.isArray(r.messages) ? r : null;
       }
 
-      async function runHermes(text, session, pane = "main", { resume = false } = {}) {
+      async function runMochi(text, session, pane = "main", { resume = false } = {}) {
         const list = pane === "main" ? session.messages : session.sideMessages;
         const choice = pane === "main"
-          ? { providerId: hermesSettings.value.providerId, model: hermesSettings.value.model, think: mainThink.value }
+          ? { providerId: mochiSettings.value.providerId, model: mochiSettings.value.model, think: mainThink.value }
           : { providerId: sideChoice.value.providerId, model: sideChoice.value.model, think: sideThink.value };
-        const provider = hermesProviders.value.find((p) => p.id === choice.providerId) || null;
-        const ep = hp.resolveEndpoint(hermesSettings.value, provider, choice.model);
+        const provider = mochiProviders.value.find((p) => p.id === choice.providerId) || null;
+        const ep = hp.resolveEndpoint(mochiSettings.value, provider, choice.model);
         const scroll = () => scrollMessages(pane === "main" ? messagesRef : sideMessagesRef);
         if (!provider || !choice.model || !ep.baseUrl) {
-          hermesSetupOpen.value = !hermesProviders.value.length;
-          list.push({ id: makeId("msg"), role: "assistant", text: "Pick a Hermes model from the ▴ menu, or add a provider in ⚙ Setup providers & gateway.", isError: true, ui: true, ts: Date.now() });
+          mochiSetupOpen.value = !mochiProviders.value.length;
+          list.push({ id: makeId("msg"), role: "assistant", text: "Pick a Mochi model from the ▴ menu, or add a provider in ⚙ Setup providers & gateway.", isError: true, ui: true, ts: Date.now() });
           return;
         }
         const key = `${session.id}:${pane}`;
         const sig = [ep.baseUrl, ep.model, ep.apiKey ? 1 : 0, choice.think].join("|");
-        let entry = hermesAgents.get(key);
+        let entry = mochiAgents.get(key);
         if (!entry || entry.sig !== sig) {
-          const agent = new hermesjs.HermesAgent({
+          const agent = new mochiAgent.MochiAgent({
             baseUrl: ep.baseUrl, apiKey: ep.apiKey, model: ep.model,
             reasoningEffort: choice.think,
             providerLabel: provider.name,
             systemPrompt: () => systemPromptFor(session, pane),
-            tools: [...buildIdeTools(agentToolCtx(session, pane)), ...diary.tools(pane), hermesjs.makeTodoTool(todoStoreFor(key))]
+            tools: [...buildIdeTools(agentToolCtx(session, pane)), ...diary.tools(pane), mochiAgent.makeTodoTool(todoStoreFor(key))]
           });
           if (entry) {
             agent.messages = entry.agent.messages; // keep the conversation across model switches
@@ -1128,7 +1133,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             agent.messages = saved && saved.messages.length ? saved.messages : historyForAgent(session, pane);
           }
           entry = { agent, sig };
-          hermesAgents.set(key, entry);
+          mochiAgents.set(key, entry);
         }
 
         // One bubble per streamed segment; a tool call or notice closes the current one.
@@ -1160,14 +1165,14 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         };
         const toolCards = new Map();
         const ctl = new AbortController();
-        hermesAborts.set(key, ctl);
+        mochiAborts.set(key, ctl);
         try {
           const runOpts = {
             signal: ctl.signal,
             // Never checkpoint during page teardown: a tool aborted by the reload would be saved as
             // "Error: Failed to fetch" instead of being re-run on resume.
             onCheckpoint: (msgs) => { if (!pageUnloading) writeRun(key, msgs, true); },
-            // The connection dropped mid-answer and hermesjs is asking again: discard the partial
+            // The connection dropped mid-answer and mochiAgent is asking again: discard the partial
             // bubble so the retried answer is not shown twice.
             onStreamRestart: () => {
               if (tw) tw.flushNow();
@@ -1215,7 +1220,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                 card.toolDone = true;
                 card.toolError = /^(error|exit_code:\s*[1-9])/i.test(String(result || "").trim());
                 if (card.toolName === "todo_list") {
-                  // Render the Hermes task list as a checklist the user can tick.
+                  // Render the Mochi task list as a checklist the user can tick.
                   try {
                     const parsed = JSON.parse(result);
                     if (Array.isArray(parsed.todos)) {
@@ -1236,7 +1241,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
           // the typewriter's rAF drain would stall the run forever in the background.
           if (tw) tw.flushNow();
           if (twThink) twThink.flushNow();
-          // The last streamed bubble shows the canonical final answer (think-stripped by hermesjs).
+          // The last streamed bubble shows the canonical final answer (think-stripped by mochiAgent).
           const final = result.finalResponse || "";
           const last = bubbles.length ? bubbles[bubbles.length - 1] : null;
           if (last && last === list[list.length - 1]) last.text = final || last.text;
@@ -1251,18 +1256,140 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
           if (tw) tw.flushNow();
           if (twThink) twThink.flushNow();
           dropEmptyBubbles();
-          list.push({ id: makeId("msg"), role: "assistant", text: aborted ? trText("Stopped.") : trText("Hermes error:") + " " + (err && err.message ? err.message : String(err)), isError: !aborted, ts: Date.now() });
+          list.push({ id: makeId("msg"), role: "assistant", text: aborted ? trText("Stopped.") : trText("Mochi error:") + " " + (err && err.message ? err.message : String(err)), isError: !aborted, ts: Date.now() });
         } finally {
           closeBubble();
           for (const b of bubbles) b.streaming = false;
           if (tw) tw.flushNow();
           if (twThink) twThink.flushNow();
-          if (hermesAborts.get(key) === ctl) hermesAborts.delete(key);
+          if (mochiAborts.get(key) === ctl) mochiAborts.delete(key);
           session.updatedAt = Date.now();
           persistSessions();
           scroll();
         }
       }
+      /* ---- group session members: agents behave like users (join/leave/subagents) ---- */
+      function pushSessionEvent(session, type, text) {
+        if (!session) return;
+        if (!Array.isArray(session.events)) session.events = [];
+        const ev = { type, text, ts: Date.now() };
+        session.events.push(ev);
+        session.messages.push({ id: makeId("msg"), role: "system", eventType: type, text, ts: ev.ts });
+        persistSessions();
+      }
+
+      function addSessionMember(member) {
+        const session = activeSession.value;
+        if (!session) return;
+        if (!Array.isArray(session.members)) session.members = [];
+        session.members.push(member);
+        pushSessionEvent(session, "join", `${member.displayName} telah ditambahkan`);
+        if (member.subagents && member.subagents.length) {
+          pushSessionEvent(session, "subagent_attach", `${member.displayName} membawa subagent: ${member.subagents.join(", ")}`);
+        }
+        scrollMessages(messagesRef);
+      }
+
+      function removeSessionMember(id) {
+        const session = activeSession.value;
+        if (!session || !Array.isArray(session.members)) return;
+        const i = session.members.findIndex((m) => m.id === id);
+        if (i < 0) return;
+        const [m] = session.members.splice(i, 1);
+        pushSessionEvent(session, "leave", `${m.displayName} telah keluar sesi`);
+      }
+
+      function setTeamReplies(v) {
+        if (!activeSession.value) return;
+        activeSession.value.teamReplies = Boolean(v);
+        persistSessions();
+      }
+
+      function memberStickyNote(session, member) {
+        try {
+          return ms.injectStickyNote("", ms.createStickyNote(member.id, {
+            pinnedRules: Array.isArray(member.rules) ? member.rules : [],
+            dmSummary: member.dmSummary || "",
+            groupContext: `Sesi grup "${session.title}": ` + (session.members || []).map((m) => `${m.displayName} (${m.role || "worker"})`).join(", "),
+            diaryHighlights: diary.digest(2, 600)
+          }));
+        } catch (_e) { return ""; }
+      }
+
+      /* One-by-one team replies: after the main agent answers, each member answers
+       * in turn with its own model. No tools here: members only talk.
+       * ponytail: bounded autonomy - one proactive follow-up, one nonstop retry,
+       * subagents inherit the member's model. A real timer/scheduler is the upgrade path. */
+      function groupHistory(session) {
+        const history = historyForAgent(session, "main");
+        const lastUser = history.map((h) => h.role).lastIndexOf("user");
+        if (lastUser >= 0) history.splice(lastUser, 1); // runConversation(text) re-adds it
+        return history;
+      }
+
+      /* Speak as one agent; returns { text, isError, bubble }. silent = only post the bubble at the end. */
+      async function speakAs(session, who, member, history, text, { silent = false } = {}) {
+        const provider = mochiProviders.value.find((p) => p.id === member.providerId) || mochiProviders.value[0] || null;
+        const ep = hp.resolveEndpoint(mochiSettings.value, provider, member.model);
+        if (!ep.baseUrl) return { text: "", isError: true, bubble: null };
+        const bubble = { id: makeId("msg"), role: "assistant", agentName: who, text: "", ts: Date.now(), streaming: true };
+        if (!silent) { session.messages.push(bubble); persistSessions(); scrollMessages(messagesRef); }
+        const agent = new mochiAgent.MochiAgent({
+          baseUrl: ep.baseUrl,
+          apiKey: ep.apiKey,
+          model: ep.model,
+          reasoningEffort: member.think || mainThink.value,
+          providerLabel: provider ? provider.name : "",
+          systemPrompt: [
+            `You are ${who}, role ${member.role || "worker"}, in a group session with the user and other agents.`,
+            "Answer briefly in your own voice, build on the others, never claim to be another agent.",
+            memberStickyNote(session, member)
+          ].filter(Boolean).join("\n\n")
+        });
+        agent.messages = history;
+        try {
+          await agent.runConversation(text, {
+            onDelta: (d) => { bubble.text += d; if (!silent) scrollMessages(messagesRef); }
+          });
+        } catch (err) {
+          bubble.text = bubble.text || `Error: ${err && err.message ? err.message : err}`;
+          bubble.isError = true;
+        } finally {
+          bubble.streaming = false;
+          session.updatedAt = Date.now();
+          persistSessions();
+        }
+        return { text: bubble.text, isError: !!bubble.isError, bubble };
+      }
+
+      async function runTeamReplies(text, session) {
+        const members = Array.isArray(session.members) ? session.members : [];
+        for (const member of members) {
+          if (!member.model) continue;
+          const history = groupHistory(session);
+          const who = member.displayName;
+          let res = await speakAs(session, who, member, history, text);
+          if (member.nonstop && (res.isError || !res.text.trim())) {
+            res = await speakAs(session, who, member, history, `${text}\n\n(Jawaban sebelumnya gagal atau kosong. Coba sekali lagi.)`);
+          }
+          if (member.proactive && res.text.trim()) {
+            const probeHistory = [...history, { role: "assistant", content: res.text }];
+            const probe = await speakAs(session, who, member, probeHistory,
+              "Cek percakapan sejauh ini. Kalau ada hal penting yang belum beres, tulis satu kalimat singkat. Kalau tidak ada, balas persis: SKIP",
+              { silent: true });
+            if (probe.text.trim() && !/^\s*SKIP[.!]?\s*$/i.test(probe.text)) {
+              session.messages.push({ ...probe.bubble, id: makeId("msg"), streaming: false });
+              persistSessions();
+              scrollMessages(messagesRef);
+            }
+          }
+          for (const sub of member.subagents || []) {
+            await speakAs(session, `${who} › ${sub}`, member, history,
+              `Kamu subagent "${sub}" milik ${who}. Kerjakan bagianmu dari permintaan berikut, ringkas hasilnya dalam beberapa kalimat:\n\n${text}`);
+          }
+        }
+      }
+
       const messagesRef = ref(null);
 
       const sideInputText = ref("");
@@ -1497,8 +1624,12 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         isSending.value = true;
         try {
           const outgoing = await buildOutgoingMessage(text, pendingAttachments);
-          if (composerMode.value === "hermes" && !text.startsWith("/")) await runHermes(outgoing, session, "main");
-          else await runPromptText(text, session.messages, composerMode.value);
+          if (composerMode.value === "mochi" && !text.startsWith("/")) {
+            await runMochi(outgoing, session, "main");
+            if (session.teamReplies && Array.isArray(session.members) && session.members.length) {
+              await runTeamReplies(outgoing, session);
+            }
+          } else await runPromptText(text, session.messages, composerMode.value);
         } finally {
           isSending.value = false;
           scrollMessages(messagesRef);
@@ -1524,7 +1655,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
 
         isSideSending.value = true;
         try {
-          if (sideChoice.value.mode === "hermes" && !text.startsWith("/")) await runHermes(text, session, "side");
+          if (sideChoice.value.mode === "mochi" && !text.startsWith("/")) await runMochi(text, session, "side");
           else await runPromptText(text, session.sideMessages, sideChoice.value.mode === "assistant" ? "assistant" : "host");
         } finally {
           isSideSending.value = false;
@@ -1695,7 +1826,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         else window.addEventListener("load", resume, { once: true });
       });
 
-      /** Continue any Hermes turn that a page reload interrupted (both panes, every chat). */
+      /** Continue any Mochi turn that a page reload interrupted (both panes, every chat). */
       function resumeInterruptedRuns() {
         const runs = readRuns();
         for (const [key, run] of Object.entries(runs)) {
@@ -1720,7 +1851,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
           list.push({ id: makeId("msg"), role: "assistant", text: "↻ Continuing after page reload…", notice: true, ui: true, ts: Date.now() });
           const flag = pane === "main" ? isSending : isSideSending;
           flag.value = true;
-          runHermes(null, session, pane, { resume: true }).finally(() => {
+          runMochi(null, session, pane, { resume: true }).finally(() => {
             flag.value = false;
             scrollMessages(pane === "main" ? messagesRef : sideMessagesRef);
           });
@@ -1774,19 +1905,17 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         chooseMention,
         removeAttachment,
         isSending,
-        hermesProviders,
-        hermesSettings,
-        hermesSetupOpen,
+        mochiProviders,
+        mochiSettings,
+        mochiSetupOpen,
         selectMode,
         selectModel,
-        saveHermesSetup,
+        saveMochiSetup,
         promptPreview,
-        stopHermes,
+        stopMochi,
         toggleTodo,
         sideChoice,
         mainThink,
-        thinkOpen,
-        THINK_OPTIONS,
         sideThink,
         sideSelectMode,
         sideSelectModel,
@@ -1836,6 +1965,11 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         SANDBOX_LEVELS,
         setSandbox,
         agentMenuOpen,
+        joystickOpen,
+        membersModalOpen,
+        addSessionMember,
+        removeSessionMember,
+        setTeamReplies,
         settingsMenuOpen,
         AGENTS,
         currentAgent,
@@ -1926,7 +2060,9 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                   <span class="ag-pop-check">{{ composerMode === a.id ? '✓' : '' }}</span>
                 </button>
                 <div class="ag-more-sep"></div>
-                <button type="button" class="ag-more-item" @click="hermesSetupOpen = true; toggleTopMenu('agent')"><span>⚙</span><span>Setup providers &amp; gateway…</span></button>
+                <button type="button" class="ag-more-item" @click="membersModalOpen = true; toggleTopMenu('agent')"><span>👥</span><span>Kelola Pengguna Agent…</span></button>
+                <button type="button" class="ag-more-item" @click="joystickOpen = true; toggleTopMenu('agent')"><span>🎮</span><span>Agent Joystick (DM privat)…</span></button>
+                <button type="button" class="ag-more-item" @click="mochiSetupOpen = true; toggleTopMenu('agent')"><span>⚙</span><span>Setup providers &amp; gateway…</span></button>
               </div>
             </div>
 
@@ -1975,26 +2111,16 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
               ><span class="ico-emoji" aria-hidden="true">⚙</span><i class="ico-code codicon codicon-settings-gear" aria-hidden="true"></i></button>
               <div v-if="settingsMenuOpen" class="ag-more-menu ag-top-pop" :style="topPopStyle" role="menu" @click.stop>
                 <div class="ag-pop-title">Agent Settings</div>
-                <button type="button" class="ag-more-item" @click="hermesSetupOpen = true; toggleTopMenu('settings')"><span>☤</span><span>Models, providers &amp; system prompt…</span></button>
+                <button type="button" class="ag-more-item" @click="mochiSetupOpen = true; toggleTopMenu('settings')"><span>🍡</span><span>Models, providers &amp; system prompt…</span></button>
                 <div class="ag-more-item ag-pop-think">
                   <span>💭</span><span>Reasoning effort</span>
-                  <button type="button" class="ag-pop-think-btn" :aria-expanded="thinkOpen ? 'true' : 'false'" @click.stop="thinkOpen = !thinkOpen">
-                    {{ (THINK_OPTIONS.find(o => o.value === mainThink) || THINK_OPTIONS[0]).label }} <span class="ag-pop-think-caret">▾</span>
-                  </button>
-                </div>
-                <div v-if="thinkOpen" class="ag-pop-think-menu" role="menu" @click.stop>
-                  <button
-                    v-for="o in THINK_OPTIONS"
-                    :key="o.value"
-                    type="button"
-                    class="ag-pop-think-item"
-                    :class="{ current: mainThink === o.value }"
-                    role="menuitemradio"
-                    :aria-checked="mainThink === o.value ? 'true' : 'false'"
-                    @click="mainThink = o.value; thinkOpen = false"
-                  >
-                    <span>{{ o.label }}</span><span class="ag-pop-check">{{ mainThink === o.value ? '✓' : '' }}</span>
-                  </button>
+                  <select :value="mainThink" @change="mainThink = $event.target.value" @click.stop>
+                    <option value="default">Default</option>
+                    <option value="off">Off</option>
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
                 </div>
                 <button type="button" class="ag-more-item" @click="toggleTopMenu('sandbox')"><span>{{ sandboxLevel.icon }}</span><span>Sandbox: {{ sandboxLevel.label }}</span></button>
                 <button type="button" class="ag-more-item" @click="sideQuestionOpen = true; diaryOpen = true; toggleTopMenu('settings')"><span>📓</span><span>Open Agent Diary</span></button>
@@ -2103,6 +2229,16 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
           <!-- Main Pane -->
           <div class="ag-main-pane">
             <template v-if="activeView === 'agent'">
+              <div v-if="activeSession && activeSession.members && activeSession.members.length" class="ag-member-strip">
+                <span v-for="mb in activeSession.members" :key="mb.id" class="ag-member-chip" :title="mb.role + ' · ' + mb.model">
+                  <span class="ag-member-av">🧑‍💻</span>
+                  <span class="ag-member-name">{{ mb.displayName }}</span>
+                  <span class="ag-member-model">{{ mb.model }}</span>
+                  <span v-if="mb.subagents && mb.subagents.length" class="ag-member-sub">+{{ mb.subagents.length }}</span>
+                  <button type="button" class="ag-member-x" title="Keluarkan" @click="removeSessionMember(mb.id)">✕</button>
+                </span>
+                <button type="button" class="ag-member-add" @click="membersModalOpen = true">+ Agent</button>
+              </div>
               <div ref="messagesRef" class="ag-messages">
                 <div
                   v-for="m in (activeSession ? activeSession.messages : [])"
@@ -2110,6 +2246,10 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                   class="ag-msg"
                   :class="[m.role, { error: m.isError, 'ag-tool': m.tool, 'ag-notice': m.notice }]"
                 >
+                  <div v-if="m.role === 'system'" class="ag-sys-bubble">
+                    <span class="ag-sys-ic" aria-hidden="true">{{ m.eventType === 'leave' ? '👋' : m.eventType === 'subagent_attach' ? '🧩' : '👥' }}</span>
+                    <span>{{ m.text }}</span>
+                  </div>
                   <details v-if="m.thinking" class="ag-think" :open="m.streaming && !m.text">
                     <summary>💭 Thinking{{ m.streaming && !m.text ? '…' : '' }}</summary>
                     <pre>{{ m.thinking }}</pre>
@@ -2166,7 +2306,8 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                     </ul>
                     <pre v-else class="ag-msg-text">{{ m.text }}</pre>
                   </div>
-                  <template v-else>
+                  <template v-else-if="m.role !== 'system'">
+                    <div v-if="m.agentName" class="ag-msg-agent">🧑‍💻 {{ m.agentName }}</div>
                     <div v-if="m.command" class="ag-msg-cmd">$ {{ m.command }}</div>
                     <pre v-if="m.text || !m.thinking" class="ag-msg-text" :class="{ 'ag-caret': m.streaming }" :data-i18n-allow="m.ui || m.notice ? '' : null">{{ m.text }}</pre>
                     <div v-if="m.attachments && m.attachments.length" class="ag-msg-attachments">
@@ -2175,24 +2316,24 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                       </span>
                     </div>
                   </template>
-                  <div class="ag-msg-actions">
+                  <div v-if="m.role !== 'system'" class="ag-msg-actions">
                     <button type="button" class="ag-mini-act" title="Copy" @click="copyText(m.text)">Copy</button>
                   </div>
                 </div>
                 <div v-if="isSending && !(activeSession && activeSession.messages.some((x) => x.streaming))" class="ag-msg assistant thinking">
-                  <span class="ag-thinking-dots">{{ composerMode === 'hermes' ? 'Hermes is thinking…' : 'Working on host...' }}</span>
+                  <span class="ag-thinking-dots">{{ composerMode === 'mochi' ? 'Mochi is thinking…' : 'Working on host...' }}</span>
                 </div>
               </div>
 
               <!-- Antigravity-style Bottom Composer -->
               <div class="ag-composer-wrap">
-                <HermesSetup
-                  v-if="hermesSetupOpen"
-                  :providers="hermesProviders"
-                  :settings="hermesSettings"
+                <MochiSetup
+                  v-if="mochiSetupOpen"
+                  :providers="mochiProviders"
+                  :settings="mochiSettings"
                   :prompt-preview="promptPreview"
-                  @save="saveHermesSetup"
-                  @close="hermesSetupOpen = false"
+                  @save="saveMochiSetup"
+                  @close="mochiSetupOpen = false"
                 />
                 <div class="ag-composer">
                   <div v-if="slashOpen" class="ag-mention-pop ag-slash-pop" role="listbox" aria-label="Commands">
@@ -2279,20 +2420,28 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                       <button type="button" class="ag-chip-btn" title="Commands" @click="openSlashMenu">/</button>
                       <AgentModelMenu
                         :mode="composerMode"
-                        :providers="hermesProviders"
-                        :settings="hermesSettings"
+                        :providers="mochiProviders"
+                        :settings="mochiSettings"
                         @select-mode="selectMode"
                         @select-model="selectModel"
-                        @open-setup="hermesSetupOpen = true"
+                        @open-setup="mochiSetupOpen = true"
                       />
-                      <ThinkMenu v-if="composerMode === 'hermes'" v-model="mainThink" />
+                      <ThinkMenu v-if="composerMode === 'mochi'" v-model="mainThink" />
+                      <PermMenu
+                        v-if="composerMode === 'mochi'"
+                        :levels="SANDBOX_LEVELS"
+                        :level="sandbox.level"
+                        :read-only="sandbox.readOnly"
+                        @update:level="(v) => setSandbox({ level: v })"
+                        @update:readonly="(v) => setSandbox({ readOnly: v })"
+                      />
                     </div>
                     <button
-                      v-if="isSending && composerMode === 'hermes'"
+                      v-if="isSending && composerMode === 'mochi'"
                       type="button"
                       class="ag-send-btn"
-                      title="Stop Hermes"
-                      @click="stopHermes('main')"
+                      title="Stop Mochi"
+                      @click="stopMochi('main')"
                     >■</button>
                     <button
                       v-else
@@ -2374,11 +2523,11 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                 <button type="button" class="ag-mini-act" title="Reload diary.md from disk" @click="reloadDiary">↻</button>
               </div>
               <div v-if="!diaryEntries.length" class="ag-side-empty">
-                diary.md is empty. Hermes reads it before working and adds notes with <code>diary_write</code>; you can edit everything.
+                diary.md is empty. Mochi reads it before working and adds notes with <code>diary_write</code>; you can edit everything.
               </div>
               <div v-for="e in diaryEntries" :key="e.id" class="ag-diary-entry" :class="'by-' + e.author">
                 <div class="ag-diary-meta">
-                  <span>{{ e.id === 'guide' ? '📌 Guide for Hermes' : (e.author === 'ai' ? '🤖 AI' : '✍️ You') }}{{ e.pane ? ' · ' + e.pane : '' }}</span>
+                  <span>{{ e.id === 'guide' ? '📌 Guide for Mochi' : (e.author === 'ai' ? '🤖 AI' : '✍️ You') }}{{ e.pane ? ' · ' + e.pane : '' }}</span>
                   <span>{{ formatDiaryTime(e.updatedAt) }}</span>
                 </div>
                 <input v-model="e.title" class="ag-diary-title" placeholder="Title" @change="saveDiaryEntry(e)" />
@@ -2393,7 +2542,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
             <template v-else>
               <div ref="sideMessagesRef" class="ag-side-messages">
                 <div v-if="!activeSession || !activeSession.sideMessages || activeSession.sideMessages.length === 0" class="ag-side-empty">
-                  Side Chat is connected to the main chat: Hermes here can see what you discussed there (and the Diary). Ask a quick question, or switch to Host Exec for shell checks.
+                  Side Chat is connected to the main chat: Mochi here can see what you discussed there (and the Diary). Ask a quick question, or switch to Host Exec for shell checks.
                 </div>
                 <div
                   v-for="sm in (activeSession && activeSession.sideMessages ? activeSession.sideMessages : [])"
@@ -2425,7 +2574,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                   <pre v-else-if="sm.text || !sm.thinking" class="ag-msg-text" :class="{ 'ag-caret': sm.streaming }" :data-i18n-allow="sm.ui || sm.notice ? '' : null">{{ sm.text }}</pre>
                 </div>
                 <div v-if="isSideSending && !(activeSession && activeSession.sideMessages && activeSession.sideMessages.some((x) => x.streaming))" class="ag-msg assistant thinking">
-                  <span class="ag-thinking-dots">{{ sideChoice.mode === 'hermes' ? 'Hermes is thinking…' : 'Checking...' }}</span>
+                  <span class="ag-thinking-dots">{{ sideChoice.mode === 'mochi' ? 'Mochi is thinking…' : 'Checking...' }}</span>
                 </div>
               </div>
               <div class="ag-side-composer-wrap">
@@ -2438,11 +2587,11 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                     @keydown="onSideKeydown"
                   ></textarea>
                   <button
-                    v-if="isSideSending && sideChoice.mode === 'hermes'"
+                    v-if="isSideSending && sideChoice.mode === 'mochi'"
                     type="button"
                     class="ag-send-btn small"
                     title="Stop"
-                    @click="stopHermes('side')"
+                    @click="stopMochi('side')"
                   >■</button>
                   <button
                     v-else
@@ -2456,19 +2605,40 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                 <div class="ag-side-tools">
                   <AgentModelMenu
                     :mode="sideChoice.mode"
-                    :providers="hermesProviders"
+                    :providers="mochiProviders"
                     :settings="sideChoice"
                     @select-mode="sideSelectMode"
                     @select-model="sideSelectModel"
-                    @open-setup="hermesSetupOpen = true"
+                    @open-setup="mochiSetupOpen = true"
                   />
-                  <ThinkMenu v-if="sideChoice.mode === 'hermes'" v-model="sideThink" />
+                  <ThinkMenu v-if="sideChoice.mode === 'mochi'" v-model="sideThink" />
                 </div>
               </div>
             </template>
           </aside>
-
         </div>
+
+        <AgentMembersModal
+          v-if="membersModalOpen"
+          :members="activeSession ? activeSession.members || [] : []"
+          :providers="mochiProviders"
+          :settings="mochiSettings"
+          :team-replies="activeSession ? activeSession.teamReplies : false"
+          @add="addSessionMember"
+          @remove="removeSessionMember"
+          @update-team="setTeamReplies"
+          @close="membersModalOpen = false"
+        />
+
+        <AgentJoystick
+          v-if="joystickOpen"
+          :agent-id="composerMode + ':' + (mochiSettings.model || 'mochi')"
+          :model="mochiSettings.model"
+          :provider-id="mochiSettings.providerId"
+          :think-level="mainThink"
+          @update:think-level="mainThink = $event"
+          @close="joystickOpen = false"
+        />
       </aside>
     `
   });

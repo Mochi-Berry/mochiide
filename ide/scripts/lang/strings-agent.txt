@@ -33,9 +33,9 @@
 - || All Providers || Semua Penyedia
 - || Add provider || Tambah penyedia
 - || No providers yet. || Belum ada penyedia.
-- || Hermes — providers &amp; gateway || Hermes — penyedia &amp; gateway
+- || Mochi — providers &amp; gateway || Mochi — penyedia &amp; gateway
 - || Setup providers &amp; gateway… || Atur penyedia &amp; gateway…
-- || Pick a Hermes model from the ▴ menu, or add a provider in ⚙ Setup providers & gateway. || Pilih model Hermes dari menu ▴, atau tambahkan penyedia di ⚙ Atur penyedia & gateway.
+- || Pick a Mochi model from the ▴ menu, or add a provider in ⚙ Setup providers & gateway. || Pilih model Mochi dari menu ▴, atau tambahkan penyedia di ⚙ Atur penyedia & gateway.
 - || Base URL (OpenAI-compatible, …/v1) || Base URL (kompatibel OpenAI, …/v1)
 - || API key (optional for local servers) || API key (opsional untuk server lokal)
 - || No base URL — open setup. || Belum ada base URL — buka pengaturan.
@@ -53,11 +53,11 @@
 - || Filter models… || Saring model…
 - || No models || Tidak ada model
 - || Couldn't list models ( || Model tidak bisa didaftar (
-- || Stop Hermes || Hentikan Hermes
+- || Stop Mochi || Hentikan Mochi
 - || Guide || Panduan
 - || New diary entry || Entri diary baru
 - || Reload diary.md from disk || Muat ulang diary.md dari disk
-- || diary.md is empty. Hermes reads it before working and adds notes with || diary.md kosong. Hermes membacanya sebelum bekerja dan menambah catatan dengan
+- || diary.md is empty. Mochi reads it before working and adds notes with || diary.md kosong. Mochi membacanya sebelum bekerja dan menambah catatan dengan
 - || you can edit everything. || kamu bisa mengubah semuanya.
 - || Write… || Tulis…
 - || commands need approval in sandbox mode || perintah perlu persetujuan dalam mode sandbox
@@ -75,18 +75,18 @@
 - || Volume || Volume
 - || Picture-in-Picture || Gambar-dalam-Gambar
 - || ↻ Continuing after page reload… || ↻ Melanjutkan setelah halaman dimuat ulang…
-# Hermes panel — remaining visible text
+# Mochi panel — remaining visible text
 - || Clear || Bersihkan
 - || Back to Side Chat || Kembali ke Chat Samping
 - || Open Agent Diary || Buka Diary Agen
-- || Side Chat is connected to the main chat: Hermes here can see what you discussed there (and the Diary). Ask a quick question, or switch to Host Exec for shell checks. || Chat Samping terhubung ke chat utama: Hermes di sini bisa melihat yang kamu bahas di sana (dan Diary). Ajukan pertanyaan singkat, atau beralih ke Host Exec untuk cek shell.
+- || Side Chat is connected to the main chat: Mochi here can see what you discussed there (and the Diary). Ask a quick question, or switch to Host Exec for shell checks. || Chat Samping terhubung ke chat utama: Mochi di sini bisa melihat yang kamu bahas di sana (dan Diary). Ajukan pertanyaan singkat, atau beralih ke Host Exec untuk cek shell.
 - || ; you can edit everything. || ; kamu bisa mengedit semuanya.
 - || Mochi Agent Session || Sesi Agen Mochi
 - || Mochi Agent Chat || Chat Agen Mochi
 - || Main Chat || Chat Utama
 - || Stopped. || Dihentikan.
 - || Interrupted || Dihentikan
-- || Hermes error: || Galat Hermes:
+- || Mochi error: || Galat Mochi:
 - || Mochi Agent ready. Type a shell command (e.g. `dir`, `git status`, `mbjs --version`) or open Side Chat on the right for a quick talk. || Agen Mochi siap. Ketik perintah shell (mis. `dir`, `git status`, `mbjs --version`) atau buka Chat Samping di kanan untuk bicara cepat.
 - || No matching diary entries. || Tidak ada entri diary yang cocok.
 - || No matches. || Tidak ada kecocokan.

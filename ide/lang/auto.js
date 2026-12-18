@@ -174,7 +174,7 @@
   /* ---------- DOM ---------- */
   const SKIP = [
     "[data-i18n-skip]", ".code-workspace", ".xterm", ".terminal-lines", ".term-line", ".terminal-body",
-    ".ext-readme", ".md-body", ".markdown-body", ".chat-message", ".agent-msg", ".hermes-msg",
+    ".ext-readme", ".md-body", ".markdown-body", ".chat-message", ".agent-msg", ".mochi-msg",
     ".tree-row .tree-label", ".file-name", ".breadcrumbs", "textarea", "pre", "code", "script", "style",
     ".mbb-debug-summary", ".search-result-line", ".diff-view", ".git-diff",
     // data, not UI text: names of projects/files, terminal tabs, version, keyboard keys, mascot names

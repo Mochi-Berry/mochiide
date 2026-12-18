@@ -692,7 +692,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
    * hotspot administration. A guest app answers 404 for all of them, so a guest
    * cannot read the owner's SSH config, ssh into docker, or manage the workspace. */
   if (!isOwner) {
-    const OWNER_ONLY = ["/api/remote", "/api/scm", "/api/extensions", "/api/themes", "/api/media", "/api/browser", "/api/hermes", "/api/mochisetup/run", "/api/hotspot/status", "/api/hotspot/devices", "/api/hotspot/enable"];
+    const OWNER_ONLY = ["/api/remote", "/api/scm", "/api/extensions", "/api/themes", "/api/media", "/api/browser", "/api/mochi", "/api/mochisetup/run", "/api/hotspot/status", "/api/hotspot/devices", "/api/hotspot/enable"];
     app.use((req, res, next) => {
       const path = String(req.path || "");
       if (OWNER_ONLY.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) {
@@ -859,7 +859,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     exec
   });
 
-  /* Hermes provider gateway. The workbench is a browser page, so POSTing a provider with an
+  /* Mochi provider gateway. The workbench is a browser page, so POSTing a provider with an
    * Authorization header triggers a CORS preflight that many OpenAI-compatible servers refuse.
    * This runtime has no TLS in Node either, so curl performs the call exactly like MochiBrowser
    * does for pages. Same-origin for the page, owner-only, and the API key never leaves the machine. */
@@ -882,7 +882,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     return { status, contentType, body: parts.join("\u0001MBB\u0001") };
   }
   async function callProvider({ url, apiKey = "", method = "GET", payload = "", timeoutMs = 60000, maxBytes = 8 * 1024 * 1024 }) {
-    const dir = IDE_ROOT + "/.ide/hermes";
+    const dir = IDE_ROOT + "/.ide/mochi";
     try { os.mkdir(dir); } catch { /* exists */ }
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     const cfg = `${dir}/${id}.curl`;
@@ -927,7 +927,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     res.set("Cache-Control", "no-store");
     res.send(reply.body);
   }
-  app.post("/api/hermes/models", async (req, res) => {
+  app.post("/api/mochi/models", async (req, res) => {
     const body = readJsonBody(req);
     const target = providerTarget(body.url);
     if (!target) { res.status(400).json({ error: { message: "Only plain http(s) provider URLs are allowed." } }); return; }
@@ -939,7 +939,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
       timeoutMs: 45000
     }));
   });
-  app.post("/api/hermes/chat", async (req, res) => {
+  app.post("/api/mochi/chat", async (req, res) => {
     const body = readJsonBody(req);
     const url = providerTarget(body.url);
     if (!url) { res.status(400).json({ error: { message: "Only plain http(s) provider URLs are allowed." } }); return; }
@@ -2260,7 +2260,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     }
   });
 
-  /* Agent Diary: one markdown file the Hermes agent is told to read (guide + shared memory).
+  /* Agent Diary: one markdown file the Mochi agent is told to read (guide + shared memory).
    * Owner: ${WORKSPACE_ROOT}/.mbbide/diary.md; guests keep theirs inside their own workspace. */
   const diaryPath = () => {
     const base = isOwner ? WORKSPACE_ROOT : String(ctx.workspaceRoot || "").replace(/\\/g, "/").replace(/\/+$/, "");
