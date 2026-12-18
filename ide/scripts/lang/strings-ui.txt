@@ -17,12 +17,12 @@
 - || Save failed 😿 || Gagal simpan 😿
 - || Could not open 😿 || Gagal membuka 😿
 
-# Mochi Agent / Hermes
+# Mochi Agent / Mochi
 - || {count} msg || {count} pesan
 - || now || baru saja
 - || Working on host... || Mengerjakan di host...
 - || Checking... || Memeriksa...
-- || Hermes is thinking… || Hermes sedang berpikir…
+- || Mochi is thinking… || Mochi sedang berpikir…
 - || Thinking || Berpikir
 - || running… || berjalan…
 - || done || selesai
@@ -31,7 +31,7 @@
 - || Attach file from workspace || Lampirkan file dari workspace
 - || Attach URL… || Lampirkan URL…
 - || Setup providers & gateway… || Atur provider & gateway…
-- || Pick a Hermes model from the ▴ menu, or add a provider in ⚙ Setup providers & gateway. || Pilih model Hermes dari menu ▴, atau tambah provider di ⚙ Atur provider & gateway.
+- || Pick a Mochi model from the ▴ menu, or add a provider in ⚙ Setup providers & gateway. || Pilih model Mochi dari menu ▴, atau tambah provider di ⚙ Atur provider & gateway.
 - || Conversation cleared. || Percakapan dihapus.
 agent.scm_changed || Changed files ({count}): || File berubah ({count}):
 - || Quick commands:\n- `/scm` — check Git working tree\n- `/clear` — clear messages\n- Any command (e.g. `git status`, `dir`, `mbjs --version`) executes on host. || Perintah cepat:\n- `/scm` — cek working tree Git\n- `/clear` — hapus pesan\n- Perintah apa pun (mis. `git status`, `dir`, `mbjs --version`) dijalankan di host.
@@ -141,6 +141,6 @@ agent.scm_changed || Changed files ({count}): || File berubah ({count}):
 - || Restore terminal size || Kembalikan ukuran terminal
 - || Toggle Integrated Terminal (Ctrl+`) || Buka/Tutup Terminal Terintegrasi (Ctrl+`)
 - || Ask anything, @ to mention, + to attach, / for commands... || Tanya apa saja, @ untuk menyebut, + untuk melampirkan, / untuk perintah...
-- || Hermes — providers & gateway || Hermes — penyedia & gateway
+- || Mochi — providers & gateway || Mochi — penyedia & gateway
 - || WELCOME TO MBBIDE — MOCHIBERRY BUNDLE IDE || SELAMAT DATANG DI MBBIDE — MOCHIBERRY BUNDLE IDE
 - || RECENT (FILES · FOLDERS · PROJECTS) || TERBARU (FILE · FOLDER · PROYEK)

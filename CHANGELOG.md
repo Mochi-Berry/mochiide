@@ -89,7 +89,7 @@ Nothing yet. The next changes land in `0.0.5_alpha`.
 
 - The mbjs HTTP loop now serves connections concurrently and survives aborted
   requests, so a refresh no longer stalls the server.
-- Hermes agent: resumes an interrupted turn after a page reload and retries
+- Mochi agent: resumes an interrupted turn after a page reload and retries
   dropped streams.
 
 ## 0.0.1_alpha

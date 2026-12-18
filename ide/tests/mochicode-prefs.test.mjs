@@ -28,7 +28,12 @@ function ok(name, cond, extra = "") {
 /* --- build the same served bundle the IDE ships (module registry) --- */
 const cacheSrc = fs.readFileSync(path.join(IDE, "src/server/frontendCache.js"), "utf8");
 const mods = [.../const BUNDLE_MODULE_FILES = \[([\s\S]*?)\];/.exec(cacheSrc)[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
-const bundle = mods.map((rel) => fs.readFileSync(path.join(IDE, "public", rel), "utf8")).join("\n");
+/* built-in extension web modules are served from ide/extensions, not ide/public */
+const readServed = (rel) => {
+  const pub = path.join(IDE, "public", rel);
+  return fs.readFileSync(fs.existsSync(pub) ? pub : path.join(IDE, rel), "utf8");
+};
+const bundle = mods.map(readServed).join("\n");
 
 const sandbox = {};
 sandbox.window = sandbox;
@@ -53,6 +58,7 @@ sandbox.removeEventListener = () => {};
 sandbox.dispatchEvent = () => {};
 sandbox.HTMLElement = class {};
 sandbox.Event = class {};
+sandbox.CustomEvent = class { constructor(type, init) { this.type = type; Object.assign(this, init); } };
 sandbox.Blob = class {};
 sandbox.URL = URL;
 sandbox.document = {

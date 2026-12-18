@@ -1,6 +1,6 @@
 window.__MBB.define("components/workbench/AgentModelMenu", (require, _exports, module) => {
   const { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } = window.Vue;
-  const hp = require("services/hermesProviders");
+  const hp = require("services/mochiProviders");
 
   /*
    * Mode / model picker for the Agent composer. Opens upward as a floating popover (like the
@@ -34,7 +34,7 @@ window.__MBB.define("components/workbench/AgentModelMenu", (require, _exports, m
       const label = computed(() => {
         if (props.mode === "host") return "Host Exec";
         if (props.mode === "assistant") return "Guide";
-        if (!props.settings.model) return "Hermes · pick a model";
+        if (!props.settings.model) return "Mochi · pick a model";
         return `${props.settings.model} · ${activeProvider.value ? activeProvider.value.name : "?"}`;
       });
 
@@ -83,7 +83,7 @@ window.__MBB.define("components/workbench/AgentModelMenu", (require, _exports, m
       }
 
       function isUsed(provider, model) {
-        return props.mode === "hermes" && props.settings.providerId === provider.id && props.settings.model === model.id;
+        return props.mode === "mochi" && props.settings.providerId === provider.id && props.settings.model === model.id;
       }
 
       function pickMode(mode) {
@@ -174,13 +174,13 @@ window.__MBB.define("components/workbench/AgentModelMenu", (require, _exports, m
   });
 });
 
-window.__MBB.define("components/workbench/HermesSetup", (require, _exports, module) => {
+window.__MBB.define("components/workbench/MochiSetup", (require, _exports, module) => {
   const { computed, defineComponent, ref } = window.Vue;
-  const hp = require("services/hermesProviders");
+  const hp = require("services/mochiProviders");
 
-  /* Provider + gateway setup for Hermes mode (inline in the Agent panel). */
+  /* Provider + gateway setup for Mochi mode (inline in the Agent panel). */
   module.exports = defineComponent({
-    name: "HermesSetup",
+    name: "MochiSetup",
     props: {
       providers: { type: Array, default: () => [] },
       settings: { type: Object, required: true },
@@ -192,9 +192,8 @@ window.__MBB.define("components/workbench/HermesSetup", (require, _exports, modu
       const draft = ref(JSON.parse(JSON.stringify(props.providers)));
       const draftSettings = ref(JSON.parse(JSON.stringify(props.settings)));
       const presetName = ref(hp.PRESETS[0].name);
-      const presetOpen = ref(false);
       const testState = ref({});
-      // Every prompt part the next Hermes call would send (base + language + pane + diary…),
+      // Every prompt part the next Mochi call would send (base + language + pane + diary…),
       // rebuilt live from the draft so nothing stays hidden in the script.
       const preview = computed(() => {
         try {
@@ -224,58 +223,44 @@ window.__MBB.define("components/workbench/HermesSetup", (require, _exports, modu
       function save() {
         emit("save", { providers: draft.value, settings: draftSettings.value });
       }
-      return { PRESETS: hp.PRESETS, draft, draftSettings, presetName, presetOpen, testState, preview, addProvider, removeProvider, testProvider, save };
+      return { PRESETS: hp.PRESETS, draft, draftSettings, presetName, testState, preview, addProvider, removeProvider, testProvider, save };
     },
     template: `
-      <form class="ag-hermes-settings hs-form" @submit.prevent="save" @click="presetOpen = false">
-        <div class="ag-hermes-title">⚙ Hermes — providers &amp; gateway</div>
+      <form class="ag-mochi-settings hs-form" @submit.prevent="save">
+        <div class="ag-mochi-title">⚙ Mochi — providers &amp; gateway</div>
 
         <div class="hs-section">Providers</div>
         <div v-for="(p, i) in draft" :key="p.id" class="hs-provider">
           <div class="hs-row">
-            <input v-model.trim="p.name" class="ag-hermes-input hs-name" placeholder="Name" />
+            <input v-model.trim="p.name" class="ag-mochi-input hs-name" placeholder="Name" />
             <label class="hs-check"><input v-model="p.enabled" type="checkbox" /> on</label>
             <button type="button" class="ag-chip-btn" title="List models" @click="testProvider(p)">Test</button>
             <button type="button" class="ag-chip-btn" title="Remove" @click="removeProvider(i)">✕</button>
           </div>
-          <input v-model.trim="p.baseUrl" class="ag-hermes-input" placeholder="Base URL (OpenAI-compatible, …/v1)" />
-          <input v-model.trim="p.apiKey" class="ag-hermes-input" type="password" autocomplete="off" placeholder="API key (optional for local servers)" />
+          <input v-model.trim="p.baseUrl" class="ag-mochi-input" placeholder="Base URL (OpenAI-compatible, …/v1)" />
+          <input v-model.trim="p.apiKey" class="ag-mochi-input" type="password" autocomplete="off" placeholder="API key (optional for local servers)" />
           <div v-if="testState[p.id]" class="hs-test">{{ testState[p.id] }}</div>
         </div>
         <div class="hs-row">
-          <div class="hs-preset">
-            <button type="button" class="ag-hermes-input hs-preset-btn" :aria-expanded="presetOpen ? 'true' : 'false'" @click.stop="presetOpen = !presetOpen">
-              <span>{{ presetName }}</span><span class="hs-preset-caret">▾</span>
-            </button>
-            <div v-if="presetOpen" class="hs-preset-menu" role="listbox" @click.stop>
-              <button
-                v-for="pr in PRESETS"
-                :key="pr.name"
-                type="button"
-                class="hs-preset-item"
-                :class="{ current: presetName === pr.name }"
-                role="option"
-                :aria-selected="presetName === pr.name ? 'true' : 'false'"
-                @click="presetName = pr.name; presetOpen = false"
-              >{{ pr.name }}</button>
-            </div>
-          </div>
+          <select v-model="presetName" class="ag-mochi-input hs-grow">
+            <option v-for="pr in PRESETS" :key="pr.name" :value="pr.name">{{ pr.name }}</option>
+          </select>
           <button type="button" class="ag-chip-btn" @click="addProvider">+ Add provider</button>
         </div>
 
         <div class="hs-section">Gateway</div>
         <label class="hs-check"><input v-model="draftSettings.gateway.enabled" type="checkbox" /> Send every request through a gateway (LiteLLM / OpenRouter-style router)</label>
-        <input v-model.trim="draftSettings.gateway.url" class="ag-hermes-input" :disabled="!draftSettings.gateway.enabled" placeholder="Gateway base URL, e.g. http://127.0.0.1:4000/v1" />
-        <input v-model.trim="draftSettings.gateway.apiKey" class="ag-hermes-input" type="password" autocomplete="off" :disabled="!draftSettings.gateway.enabled" placeholder="Gateway key (blank = use the provider's key)" />
+        <input v-model.trim="draftSettings.gateway.url" class="ag-mochi-input" :disabled="!draftSettings.gateway.enabled" placeholder="Gateway base URL, e.g. http://127.0.0.1:4000/v1" />
+        <input v-model.trim="draftSettings.gateway.apiKey" class="ag-mochi-input" type="password" autocomplete="off" :disabled="!draftSettings.gateway.enabled" placeholder="Gateway key (blank = use the provider's key)" />
         <label class="hs-check"><input v-model="draftSettings.gateway.prefixProvider" type="checkbox" :disabled="!draftSettings.gateway.enabled" /> Prefix model with provider (deepseek/model)</label>
 
         <div class="hs-section">System prompt</div>
-        <textarea v-model="draftSettings.systemPrompt" class="ag-hermes-input" rows="3" placeholder="Your instructions… (guide & memory live in diary.md)"></textarea>
+        <textarea v-model="draftSettings.systemPrompt" class="ag-mochi-input" rows="3" placeholder="Your instructions… (guide & memory live in diary.md)"></textarea>
 
         <div class="hs-section">Full prompt sent to the model (read-only)</div>
-        <textarea :value="preview" class="ag-hermes-input hs-preview" rows="8" readonly></textarea>
+        <textarea :value="preview" class="ag-mochi-input hs-preview" rows="8" readonly></textarea>
 
-        <div class="ag-hermes-actions">
+        <div class="ag-mochi-actions">
           <button type="button" class="ag-chip-btn" @click="$emit('close')">Cancel</button>
           <button type="submit" class="ag-chip-btn">Save</button>
         </div>
@@ -293,7 +278,8 @@ window.__MBB.define("components/workbench/ThinkMenu", (_require, _exports, modul
     { value: "off", label: "Off", hint: "Answer directly, no thinking" },
     { value: "low", label: "Low", hint: "Quick thought" },
     { value: "medium", label: "Medium", hint: "Balanced" },
-    { value: "high", label: "High", hint: "Deep thinking, slower" }
+    { value: "high", label: "High", hint: "Deep thinking, slower" },
+    { value: "xhigh", label: "X-High", hint: "Maximum effort (models that support it)" }
   ];
 
   module.exports = defineComponent({
@@ -342,6 +328,72 @@ window.__MBB.define("components/workbench/ThinkMenu", (_require, _exports, modul
               <span class="agm-name">{{ l.label }} <small class="agm-sub">{{ l.hint }}</small></span>
               <span v-if="l.value === modelValue" class="agm-used">(Used)</span>
             </button>
+          </div>
+        </Teleport>
+      </div>
+    `
+  });
+});
+
+window.__MBB.define("components/workbench/PermMenu", (_require, _exports, module) => {
+  const { computed, defineComponent, onBeforeUnmount, onMounted, ref } = window.Vue;
+
+  /* Permission picker for the agent sandbox (same levels as the top-bar shield),
+     placed right of the Thinking menu so both live in one place. */
+  module.exports = defineComponent({
+    name: "PermMenu",
+    props: {
+      level: { type: String, default: "ask" },
+      readOnly: { type: Boolean, default: false },
+      levels: { type: Array, default: () => [] }
+    },
+    emits: ["update:level", "update:readonly"],
+    setup(props, { emit }) {
+      const open = ref(false);
+      const anchorRef = ref(null);
+      const popRef = ref(null);
+      const popStyle = ref({});
+      const current = computed(() => props.levels.find((l) => l.id === props.level) || { label: props.level, icon: "🛡" });
+
+      function toggle() {
+        open.value = !open.value;
+        if (!open.value) return;
+        const rect = anchorRef.value.getBoundingClientRect();
+        const width = 250;
+        const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+        popStyle.value = { position: "fixed", left: `${left}px`, width: `${width}px`, bottom: `${window.innerHeight - rect.top + 6}px` };
+      }
+      function pick(id) {
+        emit("update:level", id);
+      }
+      function onDocDown(e) {
+        if (!open.value) return;
+        if (anchorRef.value && anchorRef.value.contains(e.target)) return;
+        if (popRef.value && popRef.value.contains(e.target)) return;
+        open.value = false;
+      }
+      onMounted(() => document.addEventListener("pointerdown", onDocDown, true));
+      onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocDown, true));
+      return { open, anchorRef, popRef, popStyle, current, toggle, pick };
+    },
+    template: `
+      <div class="agm-wrap">
+        <button ref="anchorRef" type="button" class="agm-trigger agm-perm" :class="{ open, ro: readOnly }" :title="'Permission: ' + current.label + (readOnly ? ' (read-only)' : '')" @click="toggle">
+          <span>📝</span><span class="agm-caret">▴</span>
+        </button>
+        <Teleport to="body">
+          <div v-if="open" ref="popRef" class="agm-pop" :style="popStyle" role="menu">
+            <div class="agm-section-title">Permissions</div>
+            <div class="agm-rule"></div>
+            <button v-for="l in levels" :key="l.id" type="button" class="agm-row" :class="{ used: l.id === level }" @click="pick(l.id)">
+              <span class="agm-name">{{ l.icon }} {{ l.label }}</span>
+              <span v-if="l.id === level" class="agm-used">(Used)</span>
+            </button>
+            <div class="agm-rule"></div>
+            <label class="agm-row agm-check">
+              <span class="agm-name">Read-only workspace</span>
+              <input type="checkbox" :checked="readOnly" @change="$emit('update:readonly', $event.target.checked)" />
+            </label>
           </div>
         </Teleport>
       </div>

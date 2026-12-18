@@ -37,9 +37,12 @@ const MODULES = [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
 check("parsed BUNDLE_MODULE_FILES", MODULES.length > 10, `${MODULES.length} modules`);
 check("preferencesBackup is in the served bundle", MODULES.includes("src/services/preferencesBackup.js"));
 
-const bundle = MODULES
-  .map((rel) => fs.readFileSync(path.join(IDE, "public", rel), "utf8"))
-  .join("\n");
+/* built-in extension web modules are served from ide/extensions, not ide/public */
+const readServed = (rel) => {
+  const pub = path.join(IDE, "public", rel);
+  return fs.readFileSync(fs.existsSync(pub) ? pub : path.join(IDE, rel), "utf8");
+};
+const bundle = MODULES.map(readServed).join("\n");
 
 /* ---- 1. parse ---- */
 try {
@@ -73,6 +76,7 @@ sandbox.URL = URL;
 sandbox.Blob = class { constructor() {} };
 sandbox.HTMLElement = class {};
 sandbox.Event = class {};
+sandbox.CustomEvent = class { constructor(type, init) { this.type = type; Object.assign(this, init); } };
 /* Vue's browser build decodes HTML entities through a real DOM element — a bare object makes
  * every template look broken. Same stub approach as tests/bundle-check.mjs. */
 const decode = (input) =>

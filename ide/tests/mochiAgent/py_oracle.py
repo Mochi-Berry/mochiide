@@ -1,6 +1,6 @@
-"""Oracle for hermesjs differential tests.
+"""Oracle for mochiAgent differential tests.
 
-Pulls the ORIGINAL Hermes functions out of the hermes-agent git repo (no copies):
+Pulls the ORIGINAL upstream Hermes functions out of the hermes-agent git repo (no copies):
 ``git show HEAD:<file>`` -> ast -> exec only the needed top-level definitions, with tiny
 stubs for heavy imports (openai SDK types, DB markers, logging). Reads a JSON list of
 cases on stdin, writes a JSON list of results on stdout.
@@ -49,7 +49,7 @@ fake_cc._DB_PERSISTED_MARKER = DB_MARK
 sys.modules.setdefault("agent", types.ModuleType("agent"))
 sys.modules["agent.context_compressor"] = fake_cc
 
-ns = {"__name__": "hermes_oracle", "re": re, "json": json, "logging": logging,
+ns = {"__name__": "mochi_oracle", "re": re, "json": json, "logging": logging,
       "logger": logging.getLogger("oracle"), "Any": object, "Optional": object,
       "Iterable": object, "Callable": object}
 exec("from __future__ import annotations\nimport contextlib, copy, threading, time\n"
@@ -76,7 +76,7 @@ ns["THINK_TAG_NAMES"] = ns["THINK_TAG_NAMES"]
 
 class _AIAgent:
     _TOOL_CALL_ARGUMENTS_CORRUPTION_MARKER = (
-        "[hermes-agent: tool call arguments were corrupted in this session and "
+        "[mochi-agent: tool call arguments were corrupted in this session and "
         "have been dropped to keep the conversation alive. See issue #15236.]")
     _VALID_API_ROLES = frozenset({"system", "user", "assistant", "tool", "function", "developer"})
     _get_tool_call_id_static = staticmethod(lambda tc: ns["coalesce_tool_call_id"](tc))

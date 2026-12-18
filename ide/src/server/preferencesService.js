@@ -14,7 +14,7 @@
  *
  * What lives where:
  *   client (localStorage)  theme id, panel style, sidebar width, extra keys, language, trace
- *                          level, feature flags, agent mode, hermes providers/settings. The
+ *                          level, feature flags, agent mode, mochi providers/settings. The
  *                          browser owns these — the frontend collector/applier (services/
  *                          preferencesBackup.js) gathers and restores them with per-key
  *                          validation; the server only ferries them inside the bundle.

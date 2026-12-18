@@ -495,9 +495,9 @@ function failText(text) {
   return "";
 }
 
-/* The Hermes gateway body carries the provider apiKey; a log file must never store it. */
+/* The Mochi gateway body carries the provider apiKey; a log file must never store it. */
 function redactProviderKeys(path, body) {
-  if (!/^\/api\/hermes(?:\/|$)/.test(path) || body == null) return body;
+  if (!/^\/api\/mochi(?:\/|$)/.test(path) || body == null) return body;
   let obj = body;
   if (typeof body === "string") {
     const trimmed = body.trim();

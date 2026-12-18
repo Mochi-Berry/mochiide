@@ -108,7 +108,7 @@ Release history lives in [`CHANGELOG.md`](CHANGELOG.md).
   show "⟳ New build — reload".
 - The mbjs HTTP loop now serves connections concurrently and survives aborted requests, so a
   refresh no longer stalls the server.
-- Hermes agent: resumes an interrupted turn after a page reload and retries dropped streams.
+- Mochi agent: resumes an interrupted turn after a page reload and retries dropped streams.
 - Node backend: terminal API (`/api/terminal/*`, PTY via `script`) and `MBBIDE_UI=public` to
   serve the full workbench — used on Linux/macOS and inside Alpine on Android.
 
@@ -178,7 +178,7 @@ in place, including dynamically rendered panels:
   language (`navigator.languages`, or `MochiAndroid.systemLanguage()` in the
   Android app).
 - Override at runtime in **Settings → Language** (stored in `localStorage` as
-  `mbbide.lang`). The Hermes agent answers in the selected language.
+  `mbbide.lang`). The Mochi agent answers in the selected language.
 - UI text with no matching pack entry is left in English and reported as
   `GAP.i18n-missing` (see `lang/auto.js` and the Debug view).
 

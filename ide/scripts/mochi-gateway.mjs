@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * hermes-gateway — tiny CORS gateway for Hermes providers used from the IDE page.
+ * mochi-gateway — tiny CORS gateway for Mochi providers used from the IDE page.
  *
  * Why: the IDE workbench is a browser page, so POSTing to a provider with an
  * Authorization header triggers a CORS preflight. Many OpenAI-compatible servers
@@ -11,9 +11,9 @@
  * This gateway speaks plain HTTP + permissive CORS to the page and forwards to
  * the real provider over https (Node's own https). Streaming (SSE) passes through.
  *
- *   node ide/scripts/hermes-gateway.mjs --target https://ai.takashii.cv/v1 --port 4141
+ *   node ide/scripts/mochi-gateway.mjs --target https://ai.takashii.cv/v1 --port 4141
  *
- * Then in Hermes -> Setup providers & gateway:
+ * Then in Mochi -> Setup providers & gateway:
  *   [x] Send every request through a gateway
  *   Gateway base URL: http://127.0.0.1:4141/v1
  *   Prefix model with provider: keep as your provider expects (e.g. on for sb-q).
@@ -38,7 +38,7 @@ function parseArgs(argv) {
 
 const args = parseArgs(process.argv.slice(2));
 if (args.help || !args.target) {
-  console.log("usage: node ide/scripts/hermes-gateway.mjs --target <provider base URL> [--port 4141] [--host 127.0.0.1]");
+  console.log("usage: node ide/scripts/mochi-gateway.mjs --target <provider base URL> [--port 4141] [--host 127.0.0.1]");
   process.exit(args.help ? 0 : 1);
 }
 
@@ -105,5 +105,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(args.port, args.host, () => {
-  console.log(`hermes-gateway: http://${args.host}:${args.port}/v1  ->  ${target.href}`);
+  console.log(`mochi-gateway: http://${args.host}:${args.port}/v1  ->  ${target.href}`);
 });

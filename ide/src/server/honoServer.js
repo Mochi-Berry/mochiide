@@ -36,10 +36,10 @@ try {
  * connection in try/catch and bounds each handler, so one bad request can't stop the server.
  */
 const HANDLER_LIMIT_MS = 120000;
-/* The buffered Hermes gateway waits for the whole provider answer (curl); the page and the
+/* The buffered Mochi gateway waits for the whole provider answer (curl); the page and the
  * route already allow 300s, so this one route must outlive the default handler bound. */
 const LONG_HANDLER_LIMIT_MS = 310000;
-const LONG_HANDLER_PATH = /^\/api\/hermes\/chat$/;
+const LONG_HANDLER_PATH = /^\/api\/mochi\/chat$/;
 const KEEPALIVE_IDLE_MS = 2000;
 const MAX_REQ_PER_CONN = 100;
 const tick = (ms) => new Promise((r) => hostOs.setTimeout(r, ms));

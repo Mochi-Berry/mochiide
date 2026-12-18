@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -96,6 +98,28 @@ class IdeService : Service() {
     private val logLines = ArrayDeque<String>()
     private val bootLog by lazy { File(filesDir, "boot.log") }
 
+    /**
+     * Battery Saver / screen state: the server keeps running (and keeps its session), but the CPU
+     * wake lock is dropped while the screen is off or Battery Saver is on, so the device can sleep
+     * like it does when the IDE is merely minimized. It comes back on screen-on / saver-off.
+     */
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) = evaluatePowerState()
+    }
+    private var receiverRegistered = false
+
+    override fun onCreate() {
+        super.onCreate()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(powerReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(powerReceiver, filter)
+        receiverRegistered = true
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -119,6 +143,10 @@ class IdeService : Service() {
         if (stopRequested) {
             server?.destroy()
             server = null
+        }
+        if (receiverRegistered) {
+            runCatching { unregisterReceiver(powerReceiver) }
+            receiverRegistered = false
         }
         releaseWakeLock()
         super.onDestroy()
@@ -196,7 +224,7 @@ class IdeService : Service() {
                         Thread.sleep(300)
                     }
                 }
-                acquireWakeLock()
+                evaluatePowerState()
                 publish(state.copy(stage = Lang.t("android.stage_opening", "Opening the workbench…"), url = url, error = null))
                 updateNotification(Lang.t("android.notif_serving", "Serving on {url}", "url" to url))
             } catch (t: Throwable) {
@@ -216,6 +244,18 @@ class IdeService : Service() {
         c.readTimeout = 2000
         try { c.responseCode in 200..299 } finally { c.disconnect() }
     }.getOrDefault(false)
+
+    /** Keep the CPU awake only while the IDE server runs AND the user can see it / wants it. */
+    private fun evaluatePowerState() {
+        val pm = getSystemService(PowerManager::class.java)
+        if (server?.isAlive == true && pm.isInteractive && !pm.isPowerSaveMode) startWorkerIfNeeded() else pauseWorker()
+    }
+
+    /** Screen on and no Battery Saver: the running server keeps the CPU awake. */
+    private fun startWorkerIfNeeded() = acquireWakeLock()
+
+    /** Screen off / Battery Saver: let the CPU sleep; the server process keeps its session. */
+    private fun pauseWorker() = releaseWakeLock()
 
     @SuppressLint("WakelockTimeout")
     private fun acquireWakeLock() {

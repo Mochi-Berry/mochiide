@@ -1,6 +1,6 @@
 /*
- * hermesjs — a lightweight JavaScript port of the Hermes Agent core
- * (NousResearch/hermes-agent, Python). Mirrors the Python behaviour of:
+ * mochiAgent — a lightweight JavaScript port of the Mochi Agent core
+ * (NousResearch/hermes-agent, Python; renamed here as Mochi Agent). Mirrors the Python behaviour of:
  *
  *   json.loads / json.dumps (CPython error messages, NaN/Infinity, float repr)
  *   difflib.SequenceMatcher + get_close_matches
@@ -9,22 +9,22 @@
  *                                      repair_tool_call, repair_empty_non_final_messages,
  *                                      sanitize_api_messages (+ pairing/dedupe/realign passes)
  *   agent/message_sanitization.py      coerce_tool_name, tool-call id variants
- *   agent/acp_openai_bridge.py         <tool_call> text extraction (ChatML / Hermes format)
+ *   agent/acp_openai_bridge.py         <tool_call> text extraction (ChatML / Mochi format)
  *   agent/chat_completion_helpers.py   _parse_provider_sse_events
  *   agent/turn_tool_validation.py      validate_tool_calls (name repair, JSON retry/recovery)
  *   agent/conversation_loop.py         _invalid_tool_name_error_content
  *
  * plus a small streaming agent loop (OpenAI-compatible /chat/completions) built on them.
  * Pure, dependency-free; loads in the IDE (window.__MBB) and in Node (module.exports).
- * Differential tests against the Python originals: tests/hermesjs/.
+ * Differential tests against the Python originals: tests/mochiAgent/.
  */
 (function (root, factory) {
   const api = factory();
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root && root.__MBB && typeof root.__MBB.define === "function") {
-    root.__MBB.define("services/hermesjs", (_require, exports) => Object.assign(exports, api));
+    root.__MBB.define("services/mochiAgent", (_require, exports) => Object.assign(exports, api));
   }
-})(typeof window !== "undefined" ? window : globalThis, function hermesjsFactory() {
+})(typeof window !== "undefined" ? window : globalThis, function mochiAgentFactory() {
   "use strict";
 
   /* ======================================================================
@@ -921,7 +921,7 @@
    * ==================================================================== */
   const INTERRUPTED_PLACEHOLDER = "[interrupt: no assistant output for this turn]";
   const TOOL_CALL_ARGUMENTS_CORRUPTION_MARKER =
-    "[hermes-agent: tool call arguments were corrupted in this session and " +
+    "[mochi-agent: tool call arguments were corrupted in this session and " +
     "have been dropped to keep the conversation alive. See issue #15236.]";
   const VALID_API_ROLES = new Set(["system", "user", "assistant", "tool", "function", "developer"]);
   const VALID_TOOL_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -1247,10 +1247,10 @@
   const FAILURE_COPY = {
     truncated:
       "The model's reply was cut off before it finished (it hit its output length limit), so " +
-      "Hermes didn't run the incomplete action. Nothing was changed. Send `continue`, ask for " +
+      "Mochi didn't run the incomplete action. Nothing was changed. Send `continue`, ask for " +
       "the work in smaller steps, or raise max_tokens for this model.",
     truncated_unreported:
-      "The model's action arrived cut off partway through, so Hermes didn't run it. Nothing was changed. The model didn't report hitting its output " +
+      "The model's action arrived cut off partway through, so Mochi didn't run it. Nothing was changed. The model didn't report hitting its output " +
       "limit, so this was most likely a dropped connection or a provider/router cutting the " +
       "reply short. Send /retry; if it keeps happening, ask for the work in smaller steps."
   };
@@ -1544,7 +1544,7 @@
 
   const toolError = (message) => dumps({ error: String(message) }, { ensureAscii: false });
 
-  /** todo_tool(todos=None, merge=False, store) -> JSON string (Hermes output shape). */
+  /** todo_tool(todos=None, merge=False, store) -> JSON string (Mochi output shape). */
   function todoTool(todos, merge, store) {
     if (!store) return toolError("TodoStore not initialized");
     let items;
@@ -1606,7 +1606,7 @@
     }
   };
 
-  /** A hermesjs tool definition bound to a TodoStore (args arrive as parsed JSON). */
+  /** A mochiAgent tool definition bound to a TodoStore (args arrive as parsed JSON). */
   function makeTodoTool(store) {
     return {
       name: TODO_SCHEMA.name,
@@ -1674,7 +1674,7 @@
   }
 
   /* error_classifier.py: per-prompt safety-filter blocks are deterministic for the unchanged
-   * request, so they are never retried. Patterns verbatim from Hermes, plus the phrase used by
+   * request, so they are never retried. Patterns verbatim from Mochi, plus the phrase used by
    * new-api style gateways ("content safety screening"). */
   const CONTENT_POLICY_BLOCKED_PATTERNS = [
     "flagged for possible cybersecurity risk", "trusted access for cyber",
@@ -1704,11 +1704,6 @@
     return err.name === "TypeError" || /network ?error|failed to fetch|load failed|networkerror|connection (reset|closed|refused)|ERR_[A-Z0-9_]+|socket hang up|ECONNRESET|EPIPE/i.test(msg);
   }
 
-  /* Once the WebView has shown it cannot reach the provider directly (CORS), every later
-   * call goes straight through the same-origin gateway: no repeated failed request, no
-   * repeated notice. */
-  let preferGateway = false;
-
   /** true when the page can reach the IDE server's curl gateway (same origin). */
   function localGatewayAvailable() {
     try {
@@ -1720,7 +1715,7 @@
   }
   /** The IDE server performs the same POST with curl, so CORS never applies. */
   function gatewayChat(url, apiKey, bodyText, signal) {
-    return fetch("/api/hermes/chat", {
+    return fetch("/api/mochi/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url, apiKey, body: bodyText }),
@@ -1728,7 +1723,7 @@
     });
   }
 
-  class HermesAgent {
+  class MochiAgent {
     /**
      * @param {object} cfg
      *   baseUrl, apiKey, model, systemPrompt, maxIterations (default 90), temperature,
@@ -1763,7 +1758,7 @@
       // systemPrompt may be a function so callers can inject live context (e.g. the other chat pane).
       const sp = typeof this.cfg.systemPrompt === "function" ? this.cfg.systemPrompt() : this.cfg.systemPrompt;
       const sys = sp ? [{ role: "system", content: sp }] : [];
-      // History repair (in place) + per-call wire sanitization, as Hermes does before each call.
+      // History repair (in place) + per-call wire sanitization, as Mochi does before each call.
       sanitizeToolCallArguments(this.messages);
       const wire = this.messages.map((m) => {
         const { tool_name: _t, ...rest } = m;
@@ -1772,7 +1767,7 @@
       return sanitizeApiMessages([...sys, ...wire]);
     }
 
-    /** Request body extras for reasoning effort, shaped like Hermes (OpenRouter: reasoning{}, else reasoning_effort). */
+    /** Request body extras for reasoning effort, shaped like Mochi (OpenRouter: reasoning{}, else reasoning_effort). */
     reasoningParams() {
       const effort = this.resolveCfg("reasoningEffort");
       if (!effort || effort === "default" || this.reasoningRejected) return {};
@@ -1784,7 +1779,7 @@
     }
 
     /**
-     * One streamed chat-completions call with Hermes-style resilience:
+     * One streamed chat-completions call with Mochi-style resilience:
      *  - retries transient failures (network, 408/409/425/429/5xx) with backoff + Retry-After,
      *  - drops reasoning params once if the provider rejects them (HTTP 400 mentioning reasoning),
      *  - first-byte and stalled-stream timeouts so a hung provider never "thinks" forever.
@@ -1830,7 +1825,7 @@
           try {
             const headers = { "Content-Type": "application/json", ...(this.resolveCfg("apiKey") ? { Authorization: `Bearer ${this.resolveCfg("apiKey")}` } : {}) };
             const bodyText = JSON.stringify(body);
-            res = viaGateway || preferGateway
+            res = viaGateway
               ? await gatewayChat(url, this.resolveCfg("apiKey") || "", bodyText, ctl.signal)
               : await fetch(url, { method: "POST", headers, body: bodyText, signal: ctl.signal });
           } catch (err) {
@@ -1840,7 +1835,7 @@
              * the IDE server's curl gateway (same origin), like MochiBrowser does for pages. */
             if (!viaGateway && !watchdogReason && localGatewayAvailable()) {
               viaGateway = true;
-              preferGateway = true;
+              onNotice("↻ Connection blocked by CORS — using the local gateway.");
               continue;
             }
             if (attempt < maxRetries) {
@@ -1958,7 +1953,7 @@
           }
           // Connection dropped mid-stream (Chrome/Firefox: "TypeError: network error" from
           // reader.read(); also proxies/HTTP2 resets, Wi-Fi blips, a page reload tearing down the
-          // shared connection). Like Hermes' mid-stream retry: discard the partial answer and ask
+          // shared connection). Like Mochi's mid-stream retry: discard the partial answer and ask
           // again, instead of failing the whole turn.
           if (isTransportError(err) && attempt < maxRetries) {
             const wait = Math.min(8000, retryBase * 2 ** attempt) + Math.floor(Math.random() * 400);
@@ -2015,7 +2010,7 @@
           reply = await this.callModel({ signal, onDelta, onReasoning, onNotice, onStreamRestart });
         } catch (err) {
           if (err && err.failureReason === "content_policy_blocked") {
-            // Like Hermes: terminal, not retryable for the unchanged prompt. Drop the rejected
+            // Like Mochi: terminal, not retryable for the unchanged prompt. Drop the rejected
             // user turn from history so the next message isn't blocked by the same content.
             const lastUser = this.messages.map((m) => m.role).lastIndexOf("user");
             if (lastUser === this.messages.length - 1) this.messages.pop();
@@ -2101,7 +2096,7 @@
   const SHELL_NAMES_RE = "bash|sh|zsh|ksh|dash";
   const SENSITIVE_HOME_RE =
     "(?:~|\\$home|\\$\\{home\\})/" +
-    "(?:\\.ssh(?:/|\\b)|\\.hermes/\\.env\\b|\\.hermes/config\\.yaml\\b|\\." +
+    "(?:\\.ssh(?:/|\\b)|\\.mochi/\\.env\\b|\\.mochi/config\\.yaml\\b|\\." +
     "(?:bashrc|zshrc|profile|bash_profile|zprofile|netrc|pgpass|npmrc|pypirc)\\b|" +
     "(?:aws/credentials|git-credentials|config/gh/hosts\\.yml|docker/config\\.json|kube/config)\\b|" +
     "/etc/(?:shadow|passwd)\\b|/dev/sd|id_(?:rsa|ed25519|ecdsa|dsa)\\b)";
@@ -2235,14 +2230,14 @@ const CMDPOS = "(?:^|[\\n;|&`]|\\$\\()\\s*(?:(?:sudo|env|exec|nohup|setsid|time)
   }
 
   const SENSITIVE_WRITE_RE =
-    /\.(?:env|env\.[^/]+|npmrc|pypirc|pgpass|netrc)$|\.git\/config$|\.hermes\/(?:config\.yaml|\.env)$|(^|\/)(?:\.ssh|\.aws)\/|gh\/hosts\.yml$/i;
+    /\.(?:env|env\.[^/]+|npmrc|pypirc|pgpass|netrc)$|\.git\/config$|\.mochi\/(?:config\.yaml|\.env)$|(^|\/)(?:\.ssh|\.aws)\/|gh\/hosts\.yml$/i;
 
   function isSensitiveWritePath(path) {
     const clean = String(path || "").replace(/\\/g, "/");
     return SENSITIVE_WRITE_RE.test(clean);
   }
 
-  /** Hermes-style command tier: hardline → always block, dangerous → needs consent, else safe. */
+  /** Mochi-style command tier: hardline → always block, dangerous → needs consent, else safe. */
   function assessCommand(command, { sandboxed = false } = {}) {
     const det = detectDangerousCommand(command);
     if (det.hardline) return { tier: "hardline", patternKey: det.patternKey, description: det.description };
@@ -2268,7 +2263,7 @@ const CMDPOS = "(?:^|[\\n;|&`]|\\$\\()\\s*(?:(?:sudo|env|exec|nohup|setsid|time)
     coerceToolName, coalesceToolCallId, sanitizeToolCallArguments, repairEmptyNonFinalMessages,
     sanitizeApiMessages, repairToolCall, invalidToolNameErrorContent, validateToolCalls, uniquifyToolCallIds,
     // agent
-    ToolCallAccumulator, HermesAgent, isContentPolicyBlocked,
+    ToolCallAccumulator, MochiAgent, isContentPolicyBlocked,
     // todo_list
     TodoStore, todoTool, makeTodoTool, TODO_SCHEMA
   };
