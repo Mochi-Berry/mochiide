@@ -80,7 +80,11 @@ window.__MBB.define("components/settings/ThemeGallery", (require, exports, modul
         const g = groups.value.find((x) => x.items.some((t) => t.id === a.id));
         return g ? g.id : "";
       });
-      const isOpen = (id) => (open.value[id] !== undefined ? open.value[id] : Boolean(query.value) || id === activeGroup.value);
+      const isOpen = (id) => (
+        open.value[id] !== undefined
+          ? open.value[id]
+          : Boolean(query.value) || id === activeGroup.value || id === "vscode-builtin"
+      );
       function toggle(id) {
         open.value = { ...open.value, [id]: !isOpen(id) };
       }

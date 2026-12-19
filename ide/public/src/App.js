@@ -74,7 +74,13 @@ window.__MBB.define("App", (require, _exports, module) => {
       const notebookRef = ref(null);
       const cssZoomPct = ref(100);
       const activeSidebarView = ref("explorer");
-      const rightPanelOpen = ref(true);
+      const RIGHT_PANEL_OPEN_KEY = "mbbide_right_panel_open_v1";
+      const rightPanelOpen = ref((() => {
+        try { return window.localStorage.getItem(RIGHT_PANEL_OPEN_KEY) === "1"; } catch (_e) { return false; }
+      })());
+      watch(rightPanelOpen, (open) => {
+        try { window.localStorage.setItem(RIGHT_PANEL_OPEN_KEY, open ? "1" : "0"); } catch (_e) { /* storage unavailable */ }
+      }, { flush: "sync" });
       const primarySidebarVisible = ref(true);
 
       const workspace = useWorkspace();
@@ -90,11 +96,6 @@ window.__MBB.define("App", (require, _exports, module) => {
       const contextMenu = useContextMenu();
       const terminal = useTerminal();
 
-      /* bottom panel: show one view (PROBLEMS, MOCHI, IDE, DEBUG CONSOLE, TERMINAL, PORTS …) */
-      function showPanelView(id) {
-        terminal.openTerminal();
-        window.dispatchEvent(new CustomEvent("mbbide:panel-view", { detail: id }));
-      }
       /* every mbjs run ends in a notification (VS Code: the bell), with a way to its output */
       watch(
         () => engine.lastRunResult.value,
@@ -123,7 +124,7 @@ window.__MBB.define("App", (require, _exports, module) => {
       // Hydrate synchronously from server-injected bootstrap payload if present
       if (window.__MBBIDE_BOOTSTRAP__) {
         const boot = window.__MBBIDE_BOOTSTRAP__;
-        if (boot.workspace) workspace.hydrateWorkspace(boot.workspace);
+        if (boot.workspace) workspace.hydrateWorkspace(boot.workspace, { restoreSession: true });
         if (boot.engineStatus) engine.hydrateEngineStatus(boot.engineStatus);
       }
 
@@ -909,9 +910,15 @@ window.__MBB.define("App", (require, _exports, module) => {
         const open = terminal.isTerminalOpen.value;
         const current = (() => { try { return localStorage.getItem("mbbide_panel_tab"); } catch (_e) { return ""; } })();
         if (toggle && open && current === id) { terminal.toggleTerminal(); return; }
-        if (!open) terminal.toggleTerminal();
+        if (id === "terminal") {
+          terminal.openTerminal();
+        } else {
+          if (terminal.terminalHeight.value < 90) terminal.terminalHeight.value = 185;
+          terminal.isTerminalOpen.value = true;
+        }
         window.setTimeout(() => window.dispatchEvent(new CustomEvent("mbbide:panel-view", { detail: id })), 0);
       }
+      function openProblemsPanel() { showPanelView("problems", true); }
       /* ---- Welcome Starter Pack + color theme mode (services/starterPack) ---- */
       function setThemeMode(mode) {
         starterPack.setMode(mode);
@@ -1585,7 +1592,7 @@ window.__MBB.define("App", (require, _exports, module) => {
         window.addEventListener("mbbide:open-starter-pack", openStarterPackEvent);
         window.addEventListener("mbbide:preview", onPreviewAction);
         if (!window.__MBBIDE_BOOTSTRAP__) {
-          workspace.loadFromServer();
+          workspace.loadFromServer({ restoreSession: true });
           engine.refreshEngineStatus();
         }
         workspace.syncDiskMediaFiles();
@@ -1699,6 +1706,7 @@ window.__MBB.define("App", (require, _exports, module) => {
         paletteCommands,
         paletteHelpItems,
         runPaletteCommand,
+        openProblemsPanel,
         openPaletteFile,
         openPaletteSymbol,
         goToLineInPalette,
@@ -1727,6 +1735,7 @@ window.__MBB.define("App", (require, _exports, module) => {
           :bottom-panel-visible="isTerminalOpen"
           :right-panel-visible="rightPanelOpen"
           :status-bar-visible="statusBarVisible"
+          :maximized="isMaximized"
           :unsaved-count="dirtyKeys.length"
           :has-active-file="Boolean(activeFile && !activeFile.isExtensionTab)"
           @save="handleMenuCommand('save')"
@@ -1929,6 +1938,7 @@ window.__MBB.define("App", (require, _exports, module) => {
             @toggle-terminal="toggleTerminal"
             @open-remote="openRemotePicker"
             @open-scm="handleOpenScm"
+            @open-problems="openProblemsPanel"
           />
         </template>
 

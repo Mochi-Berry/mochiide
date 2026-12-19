@@ -10,6 +10,7 @@ window.__MBB.define("components/workbench/AgentJoystick", (require, _exports, mo
   const ms = require("services/mochiSession");
   const hp = require("services/mochiProviders");
   const diary = require("services/agentDiary");
+  const ThemeSelect = require("components/common/ThemeSelect");
 
   const THINK_OPTIONS = [
     { value: "default", label: "Auto (provider decides)" },
@@ -36,6 +37,7 @@ window.__MBB.define("components/workbench/AgentJoystick", (require, _exports, mo
 
   module.exports = defineComponent({
     name: "AgentJoystick",
+    components: { ThemeSelect },
     props: {
       agentId: { type: String, default: "mochi" },
       model: { type: String, default: "" },
@@ -214,10 +216,8 @@ window.__MBB.define("components/workbench/AgentJoystick", (require, _exports, mo
         </section>
 
         <section v-else-if="tab === 'think'" class="aj-pane">
-          <label class="aj-label" for="aj-think">Think level</label>
-          <select id="aj-think" v-model="think" class="aj-select">
-            <option v-for="o in THINK_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
-          </select>
+          <label class="aj-label">Think level</label>
+          <ThemeSelect id="aj-think" v-model="think" :options="THINK_OPTIONS" class="aj-select" aria-label="Think level" />
           <p class="aj-hint">Berlaku untuk agent ini di komposer utama.</p>
         </section>
 

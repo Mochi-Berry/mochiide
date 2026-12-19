@@ -582,6 +582,7 @@ export function createWorkspaceStore({
     projectName,
     projectSource: `local://${projectName}`,
     diskWorkspaceRoot: "",
+    restoreWarning: "",
     setup,
     folders: [...bundle.folders],
     files: bundle.files,
@@ -1514,10 +1515,9 @@ export function createWorkspaceStore({
     return { ok: true, workspace: state, cloneInfo };
   }
 
-  /* Boot into an empty window (no folder open) and restore the previous
-   * session's project list + recent history, so the launcher can reopen them
-   * — like VSCode's Welcome page "Recent" list. Set MBBIDE_RESTORE_LAST=1 to
-   * auto-reopen the last folder instead. */
+  /* Resume the previous workspace only if it was still open at shutdown. An
+   * explicit return to the Main launcher remains on Welcome; the environment
+   * flag can force reopening the last folder for managed deployments. */
   try {
     const savedState = readWorkspaceState();
     if (savedState) {
@@ -1538,10 +1538,32 @@ export function createWorkspaceStore({
       }
     }
     const lastRoot = savedState && savedState.lastDiskWorkspaceRoot;
-    const restoreLast = String((typeof std.getenv === "function" && std.getenv("MBBIDE_RESTORE_LAST")) || "") === "1";
-    if (restoreLast && lastRoot && statEntry(lastRoot).isDir) {
-      openFolderOnDisk({ folderPath: lastRoot });
-    } else if (projectsRoot === OWNER_PROJECTS_ROOT) {
+    const forceRestore = String((typeof std.getenv === "function" && std.getenv("MBBIDE_RESTORE_LAST")) || "") === "1";
+    const shouldRestoreLast = forceRestore || Boolean(savedState && savedState.lastProjectOpen);
+    let restoredLast = false;
+    let restoreWarning = "";
+    if (shouldRestoreLast) {
+      try {
+        if (lastRoot && statEntry(lastRoot).isDir) {
+          openFolderOnDisk({ folderPath: lastRoot });
+          restoredLast = true;
+        } else if (savedState && savedState.lastProjectName) {
+          const restored = loadProject({ projectName: savedState.lastProjectName });
+          restoredLast = Boolean(restored && restored.projectOpen);
+        }
+      } catch (err) {
+        restoredLast = false;
+        restoreWarning = `Could not restore the previous workspace: ${String(err && err.message ? err.message : err)}`;
+      }
+    }
+    if (shouldRestoreLast && !restoredLast && !restoreWarning) {
+      const lastProject = savedState && savedState.lastProjectName;
+      restoreWarning = lastProject
+        ? `The previous project "${lastProject}" could not be found or opened.`
+        : "The previous workspace could not be found or opened.";
+    }
+    state.restoreWarning = restoreWarning;
+    if (projectsRoot === OWNER_PROJECTS_ROOT && !restoredLast) {
       if (lastRoot && statEntry(lastRoot).isDir &&
           !state.savedProjects.some((p) => p.diskPath === lastRoot)) {
         state.savedProjects.unshift({

@@ -2,7 +2,7 @@
   "name": "mochibrowser",
   "displayName": "MochiBrowser",
   "description": "Browse the web inside MochiBerry BundleIDE: a light native Reader that no site can refuse (no iframe), and a sandboxed Full mode for pages that need JavaScript.",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "publisher": "mochi",
   "license": "MIT",
   "icon": "icon.svg",
@@ -42,7 +42,7 @@
             "Native render of the cleaned page: no scripts, no iframe, light on memory.",
             "The page runs its own JavaScript inside a sandboxed frame."
           ],
-          "default": "reader",
+          "default": "full",
           "description": "How MochiBrowser shows a page."
         },
         "mochibrowser.pageStyles": {

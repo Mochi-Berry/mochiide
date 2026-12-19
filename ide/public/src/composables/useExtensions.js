@@ -117,6 +117,14 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
       }
     }
 
+    function relatedInstallNotice(extension) {
+      const failures = extension?.relatedInstallErrors || [];
+      if (!failures.length) return "";
+      const shown = failures.slice(0, 4).join("; ");
+      const remaining = failures.length - 4;
+      return ` Related extension install issues: ${shown}${remaining ? `; and ${remaining} more` : ""}`;
+    }
+
     async function loadExtensionPreviewDetails(extOrObj) {
       if (!extOrObj?.id) return;
       selectedExtId.value = extOrObj.id;
@@ -309,7 +317,7 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
         const res = await apiClient.installExtensionArchive({ archivePath, trust });
         hydrateExtensionPayload(res);
         if (res.extension) selectedExtId.value = res.extension.id;
-        extMessage.value = `Installed ${res.extension?.name || archivePath}`;
+        extMessage.value = `Installed ${res.extension?.name || archivePath}.${relatedInstallNotice(res.extension)}`;
       } catch (err) {
         extError.value = String(err && err.message ? err.message : "Install failed");
       } finally {
@@ -327,7 +335,7 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
         const res = await apiClient.uploadExtensionArchive({ filename: file.name, base64 });
         hydrateExtensionPayload(res);
         if (res.extension) selectedExtId.value = res.extension.id;
-        extMessage.value = `Installed ${res.extension?.name || file.name}`;
+        extMessage.value = `Installed ${res.extension?.name || file.name}.${relatedInstallNotice(res.extension)}`;
       } catch (err) {
         extError.value = String(err && err.message ? err.message : "Extension upload failed");
         extMessage.value = "";
@@ -348,7 +356,7 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
         });
         hydrateExtensionPayload(res);
         if (res.extension) selectedExtId.value = res.extension.id;
-        extMessage.value = `Installed ${res.extension?.name || ext.id} v${res.extension?.version || version}`;
+        extMessage.value = `Installed ${res.extension?.name || ext.id} v${res.extension?.version || version}.${relatedInstallNotice(res.extension)}`;
       } catch (err) {
         extError.value = String(err && err.message ? err.message : "VSIX install failed");
         extMessage.value = "";

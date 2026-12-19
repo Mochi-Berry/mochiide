@@ -56,16 +56,26 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
 
   const NON_TEXT_INPUT_TYPES = new Set(["checkbox", "radio", "button", "submit", "reset", "file", "range", "color", "image", "hidden"]);
   const PIN_KEY = "mbbide.extraKeys.pinned";
+  const FLOAT_KEY = "mbbide.extraKeys.floating";
 
   let installed = false;
   let mode = "auto";
-  let pinned = false; // toolbar ⌨ toggle: the bar stays until it is tapped again
+  let pinned = false; // toolbar toggle keeps the dock (and phone keyboard) visible
+  let floating = false;
   const listeners = new Set();
   const pinListeners = new Set();
 
   function readPinned() {
     try {
       return window.localStorage.getItem(PIN_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function readFloating() {
+    try {
+      return window.localStorage.getItem(FLOAT_KEY) === "1";
     } catch {
       return false;
     }
@@ -121,8 +131,10 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
     installed = true;
     mode = readMode();
     pinned = readPinned();
+    floating = readFloating();
     const doc = win.document;
     const root = doc.documentElement;
+    let layoutViewportHeight = win.innerHeight;
 
     /* ---------- DOM ---------- */
     const bar = doc.createElement("div");
@@ -130,6 +142,15 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
     bar.setAttribute("role", "toolbar");
     bar.setAttribute("aria-label", "Mobile extra keys");
     bar.setAttribute("aria-hidden", "true");
+
+    const floatingButton = doc.createElement("button");
+    floatingButton.type = "button";
+    floatingButton.tabIndex = -1;
+    floatingButton.className = "mbb-xkeys-key mbb-xkeys-mode-toggle";
+    const screenIcon = doc.createElement("span");
+    screenIcon.className = "mbb-xkeys-screen-icon";
+    screenIcon.setAttribute("aria-hidden", "true");
+    floatingButton.appendChild(screenIcon);
 
     const drawer = doc.createElement("div");
     drawer.className = "mbb-xkeys-fn-drawer";
@@ -146,7 +167,10 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
     for (const row of ROWS) {
       const r = doc.createElement("div");
       r.className = "mbb-xkeys-row";
-      for (const def of row) r.appendChild(makeKey(def, def.mod ? "mod-key" : ""));
+      for (const def of row) {
+        r.appendChild(makeKey(def, def.mod ? "mod-key" : ""));
+        if (def.mod === "ALT") r.appendChild(floatingButton);
+      }
       rows.appendChild(r);
     }
     bar.appendChild(drawer);
@@ -199,33 +223,82 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
       return z > 0 ? z : 1;
     }
 
-    /* App shell height follows the visual viewport, so the soft keyboard never covers the
-     * composer or the extra keys bar (tokens.css uses var(--vvh, 100dvh)). */
-    function syncViewportHeight() {
+    /* Keep a scrollable full-height document while the visual viewport is reduced by the keyboard. */
+    function syncViewportHeight(keyboardInset = 0) {
       const vv = win.visualViewport;
-      const h = vv ? Math.round(vv.height) : win.innerHeight;
-      doc.documentElement.style.setProperty("--vvh", h + "px");
-      if (vv && vv.offsetTop > 0) win.scrollTo(0, 0);
+      const currentHeight = Math.round(win.innerHeight);
+      const visualHeight = vv ? Math.round(vv.height) : currentHeight;
+      const active = doc.activeElement;
+      const hasTextFocus = active === catcher || xtermOf(active) || isEditable(active);
+      const nativeInset = parseFloat(win.getComputedStyle(root).getPropertyValue("--mochi-inset-bottom")) || 0;
+      const viewportReduction = Math.max(layoutViewportHeight - currentHeight, layoutViewportHeight - visualHeight);
+      const keyboardOpen = keyboardInset > 110 || nativeInset > 110 || (hasTextFocus && viewportReduction > 110);
+      if (!keyboardOpen) layoutViewportHeight = currentHeight;
+      const layoutHeight = keyboardOpen ? Math.max(layoutViewportHeight, currentHeight) : currentHeight;
+      const visibleHeight = keyboardOpen && root.classList.contains("mochi-android") && nativeInset > 110
+        ? Math.max(0, currentHeight - nativeInset)
+        : visualHeight;
+      root.classList.toggle("mbb-xkeys-keyboard-open", keyboardOpen);
+      root.style.setProperty("--mbb-xkeys-layout-vh", Math.round(layoutHeight) + "px");
+      root.style.setProperty("--vvh", Math.round(visibleHeight) + "px");
     }
 
     function syncLayout() {
       let kb = 0;
       const vv = win.visualViewport;
-      syncViewportHeight();
       // Android host: the keyboard is already in --mochi-inset-bottom (the WebView is not resized)
       if (vv && !root.classList.contains("mochi-android")) {
         kb = Math.max(0, Math.round(win.innerHeight - (vv.height + vv.offsetTop)));
       }
+      syncViewportHeight(kb);
       const z = zoomFactor();
       root.style.setProperty("--mbb-xkeys-kb", kb / z + "px");
       alignToWindow();
-      if (visible) {
-        // only the two base rows are reserved; FN grows over the IDE window
-        const reserved = (Math.ceil(rows.getBoundingClientRect().height) + 12 + 5 + 6 + 6) / z;
+      const bodyStyle = win.getComputedStyle(doc.body);
+      const bodyRect = doc.body.getBoundingClientRect ? doc.body.getBoundingClientRect() : { bottom: 0 };
+      const bodyContentBottom = bodyRect.bottom - (parseFloat(bodyStyle.paddingBottom) || 0) * z;
+      const barTransform = win.getComputedStyle(bar).transform || "none";
+      const transformValues = barTransform === "none"
+        ? []
+        : barTransform.slice(barTransform.indexOf("(") + 1, -1).split(",");
+      let translateY = 0;
+      if (barTransform.indexOf("matrix3d(") === 0) {
+        translateY = (parseFloat(transformValues[13]) || 0) * z;
+      } else if (barTransform.indexOf("matrix(") === 0) {
+        translateY = (parseFloat(transformValues[5]) || 0) * z;
+      }
+      const rowTop = rows.getBoundingClientRect().top - translateY;
+      if (visible && !floating) {
+        // Stop the IDE at the dock's outer edge so the two surfaces meet without overlap.
+        const dockTop = bar.getBoundingClientRect().top - translateY;
+        const reserved = Math.max(0, bodyContentBottom - dockTop) / z;
         root.style.setProperty("--mbb-xkeys-reserved", reserved + "px");
       } else {
         root.style.setProperty("--mbb-xkeys-reserved", "0px");
       }
+      const visibleHeight = parseFloat(root.style.getPropertyValue("--vvh")) || win.innerHeight;
+      const paddingTop = parseFloat(bodyStyle.paddingTop) || 0;
+      const layoutHeight = parseFloat(root.style.getPropertyValue("--mbb-xkeys-layout-vh")) || win.innerHeight;
+      // Two layout screens of travel keep one full screen available in either direction.
+      const floatingScroll = visible && floating
+        ? Math.max(layoutHeight + visibleHeight, paddingTop + visibleHeight - rowTop / z) + 1
+        : 0;
+      root.style.setProperty("--mbb-xkeys-floating-scroll", floatingScroll + "px");
+      const floatingCenter = visible && floating ? layoutHeight : 0;
+      root.style.setProperty("--mbb-xkeys-floating-center", floatingCenter + "px");
+    }
+
+    function centerFloatingScroll() {
+      win.requestAnimationFrame(() => {
+        if (!floating || !visible) return;
+        const maxScroll = Math.max(0, root.scrollHeight - root.clientHeight);
+        root.scrollTop = Math.round(maxScroll / 2);
+      });
+    }
+
+    function syncViewportLayout() {
+      syncLayout();
+      if (floating) centerFloatingScroll();
     }
 
     /* same left edge and width as the Mochi IDE window (.mbb-window), so the bar reads as part
@@ -266,6 +339,7 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
         root.classList.add("mbb-xkeys-on");
         win.requestAnimationFrame(() => {
           syncLayout();
+          if (floating) centerFloatingScroll();
           setTimeout(revealTarget, 300);
         });
       }, now ? 0 : SHOW_DELAY_MS);
@@ -329,11 +403,32 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
 
     const anyMod = () => mods.CTRL > 0 || mods.ALT > 0 || mods.SHIFT > 0;
 
+    function refreshFloatingButton() {
+      const label = floating ? "Use docked keyboard controls" : "Float keyboard controls over the IDE";
+      floatingButton.classList.toggle("is-active", floating);
+      floatingButton.setAttribute("aria-label", label);
+      floatingButton.setAttribute("aria-pressed", floating ? "true" : "false");
+      floatingButton.title = label;
+      bar.classList.toggle("is-floating", floating);
+      root.classList.toggle("mbb-xkeys-floating", floating);
+    }
+
+    floatingButton.addEventListener("click", (e) => {
+      e.stopPropagation();
+      api.toggleFloating();
+    });
+
     /* ---------- focus tracking ---------- */
     doc.addEventListener("focusin", (e) => {
       const el = e.target;
-      if (el === catcher) return;
-      if (xtermOf(el) || isEditable(el)) show(el);
+      if (el === catcher) {
+        syncLayout();
+        return;
+      }
+      if (xtermOf(el) || isEditable(el)) {
+        show(el);
+        syncLayout();
+      }
       else if (!bar.contains(el)) controlEl = el;
     }, true);
 
@@ -343,9 +438,11 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
         const a = doc.activeElement;
         if (a && (xtermOf(a) || isEditable(a))) {
           target = a;
+          syncLayout();
           return;
         }
         hide();
+        syncLayout();
       }, 90);
     }, true);
 
@@ -354,15 +451,15 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
         const a = doc.activeElement;
         const kbOpen = win.innerHeight - win.visualViewport.height > 110;
         if (kbOpen && a && (xtermOf(a) || isEditable(a))) show(a);
-        syncLayout();
+        syncViewportLayout();
       });
       win.visualViewport.addEventListener("scroll", syncLayout);
     }
     win.addEventListener("mochi-insets", () => {
-      syncLayout();
+      syncViewportLayout();
       if (visible) setTimeout(revealTarget, 200);
     });
-    win.addEventListener("resize", syncLayout);
+    win.addEventListener("resize", syncViewportLayout);
     // The fallback zoom changes <body> style.zoom without firing resize / visualViewport events
     if (typeof MutationObserver === "function") {
       new MutationObserver(() => syncLayout()).observe(doc.body, { attributes: true, attributeFilter: ["style"] });
@@ -385,8 +482,9 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
 
     bar.addEventListener("pointerdown", (e) => {
       const btn = e.target.closest(".mbb-xkeys-key");
+      if (!btn) return; // leave empty dock space available for scrolling
       e.preventDefault(); // never take focus (the soft keyboard stays up)
-      if (!btn) return;
+      if (btn === floatingButton) return;
       stopRepeat();
       if (pinned && !fieldTarget() && doc.activeElement !== catcher) focusCatcher();
 
@@ -418,8 +516,12 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
       bar.addEventListener(ev, stopRepeat);
     }
     bar.addEventListener("contextmenu", (e) => e.preventDefault());
-    bar.addEventListener("mousedown", (e) => e.preventDefault());
-    bar.addEventListener("touchstart", (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+    bar.addEventListener("mousedown", (e) => {
+      if (e.target.closest(".mbb-xkeys-key")) e.preventDefault();
+    });
+    bar.addEventListener("touchstart", (e) => {
+      if (e.target.closest(".mbb-xkeys-key") && e.cancelable) e.preventDefault();
+    }, { passive: false });
 
     /* ---------- soft-keyboard letters while CTRL / ALT / SHIFT are armed ---------- */
     doc.addEventListener("beforeinput", (e) => {
@@ -778,11 +880,27 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
       } else {
         if (doc.activeElement === catcher) catcher.blur();
         const a = doc.activeElement;
-        if (a && a !== catcher && (xtermOf(a) || isEditable(a)) && enabledHere()) return;
+        if (a && a !== catcher && (xtermOf(a) || isEditable(a)) && enabledHere()) {
+          syncLayout();
+          return;
+        }
         hide();
       }
+      syncLayout();
+    };
+    api._setFloating = (on) => {
+      root.classList.add("mbb-xkeys-layout-snapping");
+      floating = on;
+      refreshFloatingButton();
+      syncLayout();
+      win.requestAnimationFrame(() => {
+        root.classList.remove("mbb-xkeys-layout-snapping");
+        if (floating) centerFloatingScroll();
+        else root.scrollTop = 0;
+      });
     };
     bar.classList.toggle("is-pinned", pinned);
+    refreshFloatingButton();
     if (pinned) show(null, true);
 
     syncLayout();
@@ -812,7 +930,7 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
-    /** toolbar ⌨ toggle: keep the bar (and the phone keyboard) up until toggled off */
+    /** Keep the dock (and phone keyboard) visible until toggled off. */
     isPinned() {
       return installed ? pinned : readPinned();
     },
@@ -836,9 +954,26 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
       pinListeners.add(fn);
       return () => pinListeners.delete(fn);
     },
+    isFloating() {
+      return installed ? floating : readFloating();
+    },
+    setFloating(next) {
+      const on = !!next;
+      try {
+        window.localStorage.setItem(FLOAT_KEY, on ? "1" : "0");
+      } catch {
+        /* private mode */
+      }
+      if (api._setFloating) api._setFloating(on);
+      else floating = on;
+    },
+    toggleFloating() {
+      api.setFloating(!api.isFloating());
+    },
     isTouchDevice,
     _apply: null,
-    _pin: null
+    _pin: null,
+    _setFloating: null
   };
 
   module.exports = api;

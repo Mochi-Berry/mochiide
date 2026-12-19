@@ -15,8 +15,16 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
   const PermMenu = require("components/workbench/PermMenu");
   const AgentJoystick = require("components/workbench/AgentJoystick");
   const AgentMembersModal = require("components/workbench/AgentMembersModal");
+  const ThemeSelect = require("components/common/ThemeSelect");
   const ms = require("services/mochiSession");
   const diary = require("services/agentDiary");
+  const REASONING_OPTIONS = [
+    { value: "default", label: "Default" },
+    { value: "off", label: "Off" },
+    { value: "low", label: "Low" },
+    { value: "medium", label: "Medium" },
+    { value: "high", label: "High" }
+  ];
 
   function clip(text, max = 12000) {
     const t = String(text == null ? "" : text);
@@ -240,7 +248,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
 
   module.exports = defineComponent({
     name: "RightPanel",
-    components: { AgentModelMenu, MochiSetup, ThinkMenu, PermMenu, AgentJoystick, AgentMembersModal },
+    components: { AgentModelMenu, MochiSetup, ThinkMenu, PermMenu, AgentJoystick, AgentMembersModal, ThemeSelect },
     props: {
       runOutput: { type: String, default: "" },
       isRunning: { type: Boolean, default: false }
@@ -1916,6 +1924,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
         toggleTodo,
         sideChoice,
         mainThink,
+        REASONING_OPTIONS,
         sideThink,
         sideSelectMode,
         sideSelectModel,
@@ -2114,13 +2123,7 @@ window.__MBB.define("components/workbench/RightPanel", (require, _exports, modul
                 <button type="button" class="ag-more-item" @click="mochiSetupOpen = true; toggleTopMenu('settings')"><span>🍡</span><span>Models, providers &amp; system prompt…</span></button>
                 <div class="ag-more-item ag-pop-think">
                   <span>💭</span><span>Reasoning effort</span>
-                  <select :value="mainThink" @change="mainThink = $event.target.value" @click.stop>
-                    <option value="default">Default</option>
-                    <option value="off">Off</option>
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
-                  </select>
+                  <ThemeSelect class="ag-pop-think-select" :model-value="mainThink" :options="REASONING_OPTIONS" aria-label="Reasoning effort" @update:model-value="mainThink = $event" @click.stop />
                 </div>
                 <button type="button" class="ag-more-item" @click="toggleTopMenu('sandbox')"><span>{{ sandboxLevel.icon }}</span><span>Sandbox: {{ sandboxLevel.label }}</span></button>
                 <button type="button" class="ag-more-item" @click="sideQuestionOpen = true; diaryOpen = true; toggleTopMenu('settings')"><span>📓</span><span>Open Agent Diary</span></button>

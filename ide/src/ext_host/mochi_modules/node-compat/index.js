@@ -8,6 +8,7 @@ import * as os from "mbjs:os";
 import { exec } from "../../../../vendor/sevm/node_modules/mochinode/index.js";
 import { detectHostPlatform } from "../resolver/archGuard.js";
 import { WORKSPACE_ROOT } from "../../../server/paths.js";
+import { createBufferModule } from "./buffer.js";
 
 function normalizeSlashes(p) {
   return String(p || "").replace(/\\/g, "/");
@@ -447,27 +448,7 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     }
   };
 
-  const bufferPolyfill = {
-    from(input, _enc = "utf8") {
-      if (input instanceof Uint8Array) return input;
-      const str = String(input ?? "");
-      return {
-        length: str.length,
-        toString: () => str
-      };
-    },
-    alloc: (size = 0) => new Uint8Array(size),
-    concat: (list = []) => {
-      const strs = list.map((x) => (typeof x?.toString === "function" ? x.toString() : ""));
-      return bufferPolyfill.from(strs.join(""));
-    },
-    allocUnsafe: (size = 0) => new Uint8Array(size),
-    isEncoding: () => true,
-    byteLength: (str) => String(str ?? "").length,
-    isBuffer(obj) {
-      return Boolean(obj && (obj instanceof Uint8Array || (typeof obj.toString === "function" && typeof obj.length === "number")));
-    }
-  };
+  const bufferPolyfill = createBufferModule().Buffer;
 
   const utilMod = {
     promisify: (fn) => (...args) =>
@@ -585,7 +566,7 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     process: processObj,
     events: eventsMod,
     child_process: childProcessMod,
-    buffer: { Buffer: bufferPolyfill },
+    buffer: createBufferModule(),
     util: utilMod,
     url: urlMod,
     stream: streamMod,

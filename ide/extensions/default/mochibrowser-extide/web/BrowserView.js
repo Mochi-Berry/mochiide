@@ -34,12 +34,13 @@ window.__MBB.define("ext/mochibrowser/BrowserView", (_require, _exports, module)
       const pageUrl = ref("");
       const loading = ref(false);
       const error = ref("");
-      const mode = ref(localStorage.getItem(MODE_KEY) === "full" ? "full" : "reader");
+      const mode = ref(localStorage.getItem(MODE_KEY) === "reader" ? "reader" : "full");
       const keepStyles = ref(localStorage.getItem(STYLES_KEY) !== "0");
       const history = ref([]);
       const histIndex = ref(-1);
       let lastHtml = "";
       let lastBase = "";
+      let navigationSeq = 0;
 
       function act(type, value) {
         window.dispatchEvent(new CustomEvent("mbbide:preview", { detail: { type, value } }));
@@ -64,11 +65,13 @@ window.__MBB.define("ext/mochibrowser/BrowserView", (_require, _exports, module)
         const isSearch = engine > 0 || (url !== typed && core.isSearchUrl(url));
         const q = query || (isSearch ? typed : "");
         if (!url) return;
+        const seq = ++navigationSeq;
         address.value = url;
         loading.value = true;
         error.value = "";
         try {
           const res = await apiClient.browserFetch(url, navigator.language || "en-US");
+          if (seq !== navigationSeq) return;
           if (!res || res.ok === false) {
             error.value = (res && res.error) || "The page could not be loaded.";
             lastHtml = res && res.html ? String(res.html) : "";
@@ -90,9 +93,11 @@ window.__MBB.define("ext/mochibrowser/BrowserView", (_require, _exports, module)
             histIndex.value = history.value.length - 1;
           }
         } catch (err) {
+          if (seq !== navigationSeq) return;
           error.value = String(err && err.message ? err.message : err);
           lastHtml = "";
         } finally {
+          if (seq !== navigationSeq) return;
           // a search engine that cannot be reached: try the next one
           if (error.value && isSearch && q && engine + 1 < core.SEARCH_ENGINES.length && !lastHtml) {
             loading.value = false;
@@ -132,14 +137,14 @@ window.__MBB.define("ext/mochibrowser/BrowserView", (_require, _exports, module)
         const form = (e.composedPath ? e.composedPath() : []).find((n) => n && n.tagName === "FORM");
         if (!form) return;
         e.preventDefault();
-        const url = core.formUrl(form, pageUrl.value);
+        const url = core.formUrl(form, pageUrl.value, e.submitter);
         if (url === null) { error.value = "This form sends data (POST): open the page in the system browser to use it."; return; }
         if (url) followLink(url, false);
       }
       function onMessage(e) {
         const fr = frameRef.value;
         if (!fr || e.source !== fr.contentWindow || !e.data) return;
-        if (typeof e.data.mbbBrowse === "string") followLink(e.data.mbbBrowse, false);
+        if (typeof e.data.mbbBrowse === "string") followLink(e.data.mbbBrowse, Boolean(e.data.mbbNewTab));
         if (typeof e.data.mbbTitle === "string") setTitle(e.data.mbbTitle);
       }
       function onAddressKey(e) {
@@ -157,7 +162,10 @@ window.__MBB.define("ext/mochibrowser/BrowserView", (_require, _exports, module)
         window.addEventListener("message", onMessage);
         if (props.file.url) navigate(props.file.url);
       });
-      onBeforeUnmount(() => window.removeEventListener("message", onMessage));
+      onBeforeUnmount(() => {
+        navigationSeq += 1;
+        window.removeEventListener("message", onMessage);
+      });
 
       return {
         hostRef, frameRef, ready, address, pageUrl, loading, error, mode, keepStyles,

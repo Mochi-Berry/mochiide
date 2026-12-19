@@ -18,7 +18,7 @@
  *   host.exec           (cmd, { mergeStderr }) => { output }  (fallback)
  */
 
-export const MOCHIBROWSER_VERSION = "0.1.0";
+export const MOCHIBROWSER_VERSION = "0.1.2";
 export const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36 MochiBrowser/" + MOCHIBROWSER_VERSION;
 
 const MARK = "\u0001MBB\u0001";

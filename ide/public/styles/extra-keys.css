@@ -1,8 +1,10 @@
 /* ==========================================================================
    Mobile Extra Keys (Termux-style) — follows the active theme
    services/mobileExtraKeys.js builds the bar. It appears 0.3 s after a text field gets focus
-   on phones/tablets, sits above the soft keyboard on the top-most layer, and reserves room for
-   its two base rows only: FN grows the F1–F12 row upward over the IDE without squashing it.
+   on phones/tablets, sits above the soft keyboard on the top-most layer, and scrolls when the
+   viewport is short. Automatic mode reserves room for the dock; the screen toggle floats it
+   over the full-height IDE with one viewport of travel above and below its centered position,
+   while FN grows the F1–F12 row upward.
 
    The Y2K Scrapbook default keeps the pastel look. Any other theme re-skins the bar:
    `mochi-themed` themes inherit the shared scrapbook palette (pink/blue/ink tokens), and
@@ -28,8 +30,9 @@
   left: calc(var(--mochi-inset-left, 0px) / var(--mbb-zoom, 1) + 8px);
   right: calc(var(--mochi-inset-right, 0px) / var(--mbb-zoom, 1) + 8px);
   /* Android host: the keyboard is in --mochi-inset-bottom; browsers: --mbb-xkeys-kb (visualViewport) */
-  bottom: calc(var(--mochi-inset-bottom, 0px) / var(--mbb-zoom, 1) + var(--mbb-xkeys-kb, 0px) + 6px);
+  bottom: calc(var(--mochi-inset-bottom, 0px) / var(--mbb-zoom, 1) + var(--mbb-xkeys-kb, 0px) + var(--mbb-xkeys-bottom-gap, 6px));
   max-width: 1360px;
+  max-height: calc(var(--vvh, 100dvh) - var(--mochi-inset-bottom, 0px) - 16px);
   margin: 0 auto;
   z-index: 2147483647;
   isolation: isolate;
@@ -42,8 +45,12 @@
 
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
-  overflow: visible;
+  justify-content: flex-start;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
   user-select: none;
   -webkit-user-select: none;
   touch-action: manipulation;
@@ -68,6 +75,56 @@
 .mbb-xkeys *::after {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+}
+
+.mbb-xkeys-fn-drawer,
+.mbb-xkeys-rows {
+  flex: 0 0 auto;
+}
+
+.mbb-xkeys-row:last-child {
+  grid-template-columns: repeat(8, 1fr);
+}
+
+.mbb-xkeys-mode-toggle {
+  padding: 0;
+  background: var(--xk-white);
+  color: var(--xk-ink);
+}
+
+.mbb-xkeys-mode-toggle.is-active {
+  background: var(--xk-yellow-200);
+}
+
+.mbb-xkeys-screen-icon {
+  position: relative;
+  display: block;
+  width: 14px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+
+.mbb-xkeys-screen-icon::before,
+.mbb-xkeys-screen-icon::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.mbb-xkeys-screen-icon::before {
+  bottom: -4px;
+  width: 3px;
+  height: 3px;
+  border-left: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+}
+
+.mbb-xkeys-screen-icon::after {
+  bottom: -5px;
+  width: 8px;
+  border-top: 1.5px solid currentColor;
 }
 
 .mbb-xkeys.is-visible {
@@ -217,10 +274,17 @@
   .mbb-xkeys-key.fn-subkey { height: 24px; font-size: 10px; }
 }
 
-/* The IDE window leaves room for the two base rows only (FN overlays, it never squashes it) */
-/* #app (not the window) shrinks: #app centres its child, a shorter window would float mid-screen */
+/* Automatic mode leaves room for the dock; pinned mode floats over the full-height window. */
 html.mbb-xkeys-on #app {
   height: calc(100% - var(--mbb-xkeys-reserved, 0px));
+}
+html.mbb-xkeys-floating #app {
+  height: var(--mbb-xkeys-layout-vh, 100vh);
+  flex: 0 0 auto;
+  margin-top: var(--mbb-xkeys-floating-center, 0px);
+}
+html.mbb-xkeys-layout-snapping #app {
+  transition: none;
 }
 #app {
   transition: height 0.26s cubic-bezier(0.22, 1, 0.36, 1);
@@ -289,6 +353,7 @@ body.mochi-themed .mbb-xkeys {
    driven by the same semantic --theme-* variables the workbench's flat mode uses
    (services/vscodeThemeEngine sets them per active VS Code theme). */
 body.theme-vscode-100 .mbb-xkeys {
+  --mbb-xkeys-bottom-gap: 0px;
   --xk-ink: var(--theme-sidebar-fg, #cccccc);
   --xk-pink-50: var(--theme-sidebar-bg, #181818);
   --xk-pink-100: var(--theme-actbar-active, #0078d4);
@@ -299,13 +364,13 @@ body.theme-vscode-100 .mbb-xkeys {
   --xk-white: var(--theme-tab-inactive-bg, #252526);
   --xk-b-thick: 1px solid var(--theme-sidebar-border, #3c3c3c);
   --xk-b-med: 1px solid var(--theme-sidebar-border, #3c3c3c);
-  --xk-r-key: 4px;
-  --xk-sh-lg: 0 10px 28px rgba(0, 0, 0, 0.42);
-  --xk-sh-fn: 0 -10px 24px rgba(0, 0, 0, 0.38);
+  --xk-r-key: 0;
+  --xk-sh-lg: none;
+  --xk-sh-fn: none;
   --xk-font-mono: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
   --mbb-xkeys-bg: var(--theme-panel-bg, #1f1f1f);
   --mbb-xkeys-bg-fn: var(--theme-editor-bg, #1f1f1f);
-  border-radius: 6px;
+  border-radius: 0;
 }
 
 /* flat mode has no hard offset shadows: keys read as VS Code buttons */
@@ -313,6 +378,15 @@ body.theme-vscode-100 .mbb-xkeys-key {
   box-shadow: none;
   font-weight: 600;
   transition: background-color 0.1s ease;
+}
+body.theme-vscode-100 .mbb-xkeys-mode-toggle {
+  background: var(--xk-white);
+  box-shadow: none;
+}
+body.theme-vscode-100 .mbb-xkeys-mode-toggle.is-active {
+  background: var(--theme-sidebar-fg, #cccccc) !important;
+  color: var(--theme-sidebar-bg, #181818) !important;
+  border-color: var(--theme-sidebar-fg, #cccccc) !important;
 }
 body.theme-vscode-100 .mbb-xkeys-key:active,
 body.theme-vscode-100 .mbb-xkeys-key.is-pressed,
@@ -352,15 +426,14 @@ html.mbb-xkeys-aligned .mbb-xkeys {
 }
 
 /* ── Android native floating ─────────────────────────────────────────────────
-   The dock floats over other apps inside the overlay WebView: it has no panel
-   of its own — no rounded frame, border or shadow, only the keys themselves. */
+   Keep the themed backplate for legibility, but remove its frame and elevation. */
 html.mbb-native-floating .mbb-xkeys,
 html.mbb-native-floating .mbb-xkeys.fn-expanded,
 html.mbb-native-floating body.theme-vscode-100 .mbb-xkeys,
 html.mbb-native-floating body.theme-vscode-100 .mbb-xkeys.fn-expanded {
-  background: transparent;
   border: 0;
   border-radius: 0;
   box-shadow: none;
   padding: 0;
 }
+

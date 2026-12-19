@@ -31,8 +31,13 @@ window.__MBB.define("services/windowFrame", (_require, exports) => {
   const bridge = () => window.MochiAndroid;
   const canFloat = Boolean(bridge() && typeof bridge().canFloat === "function" && bridge().canFloat());
   const nativeFloating = ref(Boolean(canFloat && bridge().isFloating && bridge().isFloating()));
+  function syncNativeFloatingClass() {
+    document.documentElement.classList.toggle("mbb-native-floating", nativeFloating.value);
+  }
+  syncNativeFloatingClass();
   window.addEventListener("mochi-floating", (e) => {
     nativeFloating.value = Boolean(e.detail && e.detail.on);
+    syncNativeFloatingClass();
     if (e.detail && e.detail.denied) {
       try {
         _require("services/notifications").notify({ message: "Floating needs the \"Display over other apps\" permission.", severity: "warning", source: "Window" });

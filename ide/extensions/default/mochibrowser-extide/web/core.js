@@ -150,13 +150,36 @@ window.__MBB.define("ext/mochibrowser/core", (_require, _exports, module) => {
    * the title as { mbbTitle }.
    */
   function frameDoc(html, base) {
-    const inject = (base ? '<base href="' + base.replace(/"/g, "&quot;") + '">' : "")
-      + "<script>(function(){document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.href;if(!/^https?:/i.test(h))return;e.preventDefault();parent.postMessage({mbbBrowse:h},'*');},true);"
-      + "document.addEventListener('submit',function(e){var f=e.target;if(!f||(f.method||'get').toLowerCase()!=='get')return;e.preventDefault();var q=new URLSearchParams(new FormData(f)).toString();var u=new URL(f.action||location.href);u.search=q;parent.postMessage({mbbBrowse:u.href},'*');},true);"
-      + "parent.postMessage({mbbTitle:document.title},'*');})();<\/script>";
-    const cleaned = String(html || "").replace(/<meta[^>]+http-equiv=["']?content-security-policy[^>]*>/gi, "");
-    if (/<head[^>]*>/i.test(cleaned)) return cleaned.replace(/<head[^>]*>/i, (h) => h + inject);
-    return inject + cleaned;
+     const doc = new DOMParser().parseFromString(String(html || ""), "text/html");
+     for (const meta of doc.querySelectorAll("meta[http-equiv]")) {
+       if (meta.getAttribute("http-equiv").trim().toLowerCase() === "content-security-policy") meta.remove();
+     }
+     let baseEl = null;
+     if (base) {
+       baseEl = doc.createElement("base");
+       baseEl.href = String(base);
+       doc.head.insertBefore(baseEl, doc.head.firstChild);
+     }
+     const bridge = doc.createElement("script");
+     bridge.textContent = `(function(){
+       var lastTitle='';function title(){var t=document.title;if(t&&t!==lastTitle){lastTitle=t;parent.postMessage({mbbTitle:t},'*');}}
+       document.addEventListener('DOMContentLoaded',title,{once:true});
+       new MutationObserver(title).observe(document.documentElement,{subtree:true,childList:true,characterData:true});
+       function browse(e){if(e.defaultPrevented)return;var a=e.target&&e.target.closest&&e.target.closest('a[href]');if(!a)return;
+         var raw=a.getAttribute('href');if(!raw||/^\\s*(?:#|javascript:|mailto:|tel:)/i.test(raw))return;var u=new URL(raw,document.baseURI);if(!/^https?:$/i.test(u.protocol))return;
+         if(e.button!==0&&e.button!==1)return;e.preventDefault();parent.postMessage({mbbBrowse:u.href,mbbNewTab:e.button===1||e.ctrlKey||e.metaKey||e.shiftKey||String(a.target||'').toLowerCase()==='_blank'},'*');}
+       window.addEventListener('click',browse);window.addEventListener('auxclick',browse);
+       window.addEventListener('submit',function(e){var f=e.target;if(e.defaultPrevented||!f)return;
+         var s=e.submitter,method=(s&&s.getAttribute('formmethod'))||f.getAttribute('method')||'get';if(method.toLowerCase()!=='get')return;
+         e.preventDefault();var action=(s&&s.getAttribute('formaction'))||f.getAttribute('action')||document.baseURI;
+         var u=new URL(action,document.baseURI),q=new URLSearchParams(u.search);
+         new FormData(f).forEach(function(v,k){if(typeof v==='string')q.append(k,v);});
+         if(s&&s.name)q.append(s.name,s.value);u.search=q.toString();
+         var target=((s&&s.getAttribute('formtarget'))||f.getAttribute('target')||'').toLowerCase();
+         parent.postMessage({mbbBrowse:u.href,mbbNewTab:target==='_blank'},'*');});title();})();`;
+     doc.head.insertBefore(bridge, baseEl ? baseEl.nextSibling : doc.head.firstChild);
+     const doctype = doc.doctype ? "<!DOCTYPE " + doc.doctype.name + ">" : "<!DOCTYPE html>";
+     return doctype + doc.documentElement.outerHTML;
   }
 
   /** a link inside a shadow-root page: the <a> on the event's composed path, or null */
@@ -166,12 +189,18 @@ window.__MBB.define("ext/mochibrowser/core", (_require, _exports, module) => {
   }
 
   /** a GET <form> submit -> its URL; null for POST (sends data: not supported here) */
-  function formUrl(form, pageUrl) {
-    if ((form.getAttribute("method") || "get").toLowerCase() !== "get") return null;
-    const action = form.getAttribute("action") || pageUrl;
+  function formUrl(form, pageUrl, submitter = null) {
+    const method = (submitter && submitter.getAttribute("formmethod")) || form.getAttribute("method") || "get";
+    if (method.toLowerCase() !== "get") return null;
+    const action = (submitter && submitter.getAttribute("formaction")) || form.getAttribute("action") || pageUrl;
     try {
       const u = new URL(action, pageUrl || undefined);
-      u.search = new URLSearchParams(new FormData(form)).toString();
+      const params = new URLSearchParams(u.search);
+      new FormData(form).forEach((value, key) => {
+        if (typeof value === "string") params.append(key, value);
+      });
+      if (submitter && submitter.name) params.append(submitter.name, submitter.value);
+      u.search = params.toString();
       return u.href;
     } catch (_e) { return ""; }
   }

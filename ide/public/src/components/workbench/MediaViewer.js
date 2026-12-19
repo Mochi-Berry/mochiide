@@ -583,7 +583,10 @@ window.__MBB.define("components/workbench/MediaViewer", (_require, _exports, mod
             <div class="berry-audio-card">
               <div class="berry-audio-top">
                 <div class="berry-vinyl-disc" :class="{ spinning: isPlaying }">
-                  <div class="berry-vinyl-core">🍓</div>
+                  <div class="berry-vinyl-core">
+                    <span class="ico-emoji" aria-hidden="true">🍓</span>
+                    <i class="ico-code codicon codicon-music" aria-hidden="true"></i>
+                  </div>
                 </div>
 
                 <div class="berry-audio-info">

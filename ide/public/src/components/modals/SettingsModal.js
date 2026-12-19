@@ -5,6 +5,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
   } = require("constants/ideDefaults");
   const BaseModal = require("components/modals/BaseModal");
   const ThemeGallery = require("components/settings/ThemeGallery");
+  const ThemeSelect = require("components/common/ThemeSelect");
   const extraKeys = require("services/mobileExtraKeys");
   const { flags: featureFlags, setFlag } = require("services/featureFlags");
   const ideTrace = require("services/ideTrace");
@@ -33,7 +34,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
     { id: "mcp", label: "MCP", keys: "mcp agent claude code token bridge" },
     { id: "backup", label: "Backup & Restore", keys: "settings backup restore export import url snapshot preferences" }
   ];
-  /* option labels without their leading emoji, for native <select> options */
+  /* Keep the compact labels used in the settings controls. */
   const plainLabel = (t) => String(t || "").replace(/^[^\p{L}\p{N}(]+/u, "").trim() || String(t || "");
 
   const EXTRA_KEYS_OPTIONS = [
@@ -41,10 +42,15 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
     { value: "always", label: "⌨️ Always shown" },
     { value: "off", label: "🚫 Off" }
   ];
+  const PANEL_STYLE_OPTIONS = [
+    { value: "auto", label: "Auto (Follow Theme)" },
+    { value: "vscode-100", label: "100% VS Code Flat Panels" },
+    { value: "y2k-pastel", label: "Y2K Pastel Scrapbook" }
+  ];
 
   module.exports = defineComponent({
     name: "SettingsModal",
-    components: { BaseModal, ThemeGallery },
+    components: { BaseModal, ThemeGallery, ThemeSelect },
     props: {
       open: { type: Boolean, default: false },
       fontSize: { type: String, required: true },
@@ -106,6 +112,14 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
       const i18n = window.__MBB_I18N;
       const langPacks = ref(i18n ? i18n.packs() : []);
       const langChoice = ref(i18n ? i18n.getChoice() : "auto");
+      const languageSelectOptions = computed(() => [
+        { value: "auto", label: "Auto (system language)" },
+        ...langPacks.value.map((p) => ({ value: p.id, label: p.nativeName }))
+      ]);
+      const fontSizeSelectOptions = FONT_SIZE_OPTIONS.map((opt) => ({ value: opt.value, label: plainLabel(opt.label) }));
+      const mascotMoodSelectOptions = MASCOT_MOOD_OPTIONS.map((opt) => ({ value: opt.value, label: plainLabel(opt.label) }));
+      const extraKeysSelectOptions = EXTRA_KEYS_OPTIONS.map((opt) => ({ value: opt.value, label: plainLabel(opt.label) }));
+      const traceLevelSelectOptions = TRACE_LEVELS.map((opt) => ({ value: opt.value, label: plainLabel(opt.label) }));
 
       /* Color theme mode: Auto follows the system light / dark setting (services/starterPack) */
       const starterPack = require("services/starterPack");
@@ -486,6 +500,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
       return {
         transparentBg, setTransparentBg, resetWindowGeometry, canFloat, nativeFloating, setFloating,
         themeMode, preferredLight, preferredDark, systemDark, lightThemes, darkThemes, pickThemeMode, pickPreferred, openStarterPack,
+        PANEL_STYLE_OPTIONS, languageSelectOptions, fontSizeSelectOptions, mascotMoodSelectOptions, extraKeysSelectOptions, traceLevelSelectOptions,
         SETTINGS_TOC,
         settingsQuery,
         tocActive,
@@ -646,15 +661,11 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
           </div>
           <label class="mbb-theme-mode-field">
             <span>Light theme (system light)</span>
-            <select class="vs-setting-select" :value="preferredLight" aria-label="Preferred light theme" @change="pickPreferred('light', $event.target.value)">
-              <option v-for="t in lightThemes" :key="t.id" :value="t.id" data-i18n-skip>{{ t.label }}</option>
-            </select>
+            <ThemeSelect class="vs-setting-select" :model-value="preferredLight" :options="lightThemes" aria-label="Preferred light theme" @update:model-value="pickPreferred('light', $event)" />
           </label>
           <label class="mbb-theme-mode-field">
             <span>Dark theme (system dark)</span>
-            <select class="vs-setting-select" :value="preferredDark" aria-label="Preferred dark theme" @change="pickPreferred('dark', $event.target.value)">
-              <option v-for="t in darkThemes" :key="t.id" :value="t.id" data-i18n-skip>{{ t.label }}</option>
-            </select>
+            <ThemeSelect class="vs-setting-select" :model-value="preferredDark" :options="darkThemes" aria-label="Preferred dark theme" @update:model-value="pickPreferred('dark', $event)" />
           </label>
           <p class="mbb-debug-note"><span>System</span> <b>{{ systemDark ? 'Dark' : 'Light' }}</b><template v-if="themeMode === 'manual'"> · <span>Manual: the theme picked in Theme Studio stays.</span></template></p>
           <div class="chip-row" style="margin-top:6px">
@@ -664,10 +675,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
 
         <div class="setup-section" data-setting="language" v-show="showSection('language')">
           <span class="setup-label">Language — follows the system with Auto</span>
-          <select class="vs-setting-select" :value="langChoice" aria-label="Language" @change="pickLanguage($event.target.value)">
-            <option value="auto">Auto (system language)</option>
-            <option v-for="p in langPacks" :key="p.id" :value="p.id" data-i18n-skip>{{ p.nativeName }}</option>
-          </select>
+          <ThemeSelect class="vs-setting-select" :model-value="langChoice" :options="languageSelectOptions" aria-label="Language" @update:model-value="pickLanguage" />
           <div class="chip-row choice-row">
             <button
               type="button"
@@ -694,11 +702,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
 
         <div class="setup-section" data-setting="panel" v-show="showSection('panel')">
           <span class="setup-label">Workbench Panel Style (layout look, not the colors)</span>
-          <select class="vs-setting-select" :value="panelStyleOverride" aria-label="Workbench Panel Style" @change="$emit('set-panel-style', $event.target.value)">
-            <option value="auto">Auto (Follow Theme)</option>
-            <option value="vscode-100">100% VS Code Flat Panels</option>
-            <option value="y2k-pastel">Y2K Pastel Scrapbook</option>
-          </select>
+          <ThemeSelect class="vs-setting-select" :model-value="panelStyleOverride" :options="PANEL_STYLE_OPTIONS" aria-label="Workbench Panel Style" @update:model-value="$emit('set-panel-style', $event)" />
           <div class="chip-row choice-row">
             <button
               type="button"
@@ -723,9 +727,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
 
         <div class="setup-section" data-setting="font" v-show="showSection('font')">
           <span class="setup-label">Editor Font Size</span>
-          <select class="vs-setting-select" :value="fontSize" aria-label="Editor Font Size" @change="$emit('update:fontSize', $event.target.value)">
-            <option v-for="opt in FONT_SIZE_OPTIONS" :key="opt.value" :value="opt.value">{{ plainLabel(opt.label) }}</option>
-          </select>
+          <ThemeSelect class="vs-setting-select" :model-value="fontSize" :options="fontSizeSelectOptions" aria-label="Editor Font Size" @update:model-value="$emit('update:fontSize', $event)" />
           <div class="chip-row choice-row">
             <button
               v-for="opt in FONT_SIZE_OPTIONS"
@@ -740,9 +742,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
 
         <div class="setup-section" data-setting="mascot" v-show="showSection('mascot')">
           <span class="setup-label">Polaroid Mascot Expression Style</span>
-          <select class="vs-setting-select" :value="mascotMood" aria-label="Mascot Expression Style" @change="$emit('update:mascotMood', $event.target.value)">
-            <option v-for="opt in MASCOT_MOOD_OPTIONS" :key="opt.value" :value="opt.value">{{ plainLabel(opt.label) }}</option>
-          </select>
+          <ThemeSelect class="vs-setting-select" :model-value="mascotMood" :options="mascotMoodSelectOptions" aria-label="Mascot Expression Style" @update:model-value="$emit('update:mascotMood', $event)" />
           <div class="chip-row choice-row">
             <button
               v-for="opt in MASCOT_MOOD_OPTIONS"
@@ -757,9 +757,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
 
         <div class="setup-section" data-setting="keys" v-show="showSection('keys')">
           <span class="setup-label">Mobile Extra Keys (ESC · FN F1–F12 · CTRL · ALT · SHIFT · ⇥ · arrows)</span>
-          <select class="vs-setting-select" :value="extraKeysMode" aria-label="Mobile Extra Keys" @change="setExtraKeysMode($event.target.value)">
-            <option v-for="opt in EXTRA_KEYS_OPTIONS" :key="opt.value" :value="opt.value">{{ plainLabel(opt.label) }}</option>
-          </select>
+          <ThemeSelect class="vs-setting-select" :model-value="extraKeysMode" :options="extraKeysSelectOptions" aria-label="Mobile Extra Keys" @update:model-value="setExtraKeysMode" />
           <div class="chip-row choice-row">
             <button
               v-for="opt in EXTRA_KEYS_OPTIONS"
@@ -796,9 +794,7 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
 
         <div class="setup-section" data-setting="debug" v-show="showSection('debug')">
           <span class="setup-label">Debug — gaps.log · ide.log · parameter.log · boot.log (.ide/logs)</span>
-          <select class="vs-setting-select" :value="traceLevel" aria-label="Debug trace level" @change="pickTraceLevel($event.target.value)">
-            <option v-for="opt in TRACE_LEVELS" :key="opt.value" :value="opt.value">{{ plainLabel(opt.label) }}</option>
-          </select>
+          <ThemeSelect class="vs-setting-select" :model-value="traceLevel" :options="traceLevelSelectOptions" aria-label="Debug trace level" @update:model-value="pickTraceLevel" />
           <div class="chip-row choice-row">
             <button
               v-for="opt in TRACE_LEVELS"

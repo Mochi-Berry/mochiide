@@ -7,6 +7,7 @@ window.__MBB.define("components/workbench/AgentMembersModal", (require, _exports
   const { computed, defineComponent, ref, watch } = window.Vue;
   const hp = require("services/mochiProviders");
   const ms = require("services/mochiSession");
+  const ThemeSelect = require("components/common/ThemeSelect");
 
   const ROLES = [
     { id: "worker", label: "Worker" },
@@ -16,6 +17,7 @@ window.__MBB.define("components/workbench/AgentMembersModal", (require, _exports
 
   module.exports = defineComponent({
     name: "AgentMembersModal",
+    components: { ThemeSelect },
     props: {
       members: { type: Array, default: () => [] },
       providers: { type: Array, default: () => [] },
@@ -37,6 +39,10 @@ window.__MBB.define("components/workbench/AgentMembersModal", (require, _exports
       const formError = ref("");
       const fallback = ref(null);
       const customModel = ref("");
+      const modelOptions = computed(() => models.value.map((m) => ({
+        value: m.id,
+        label: m.name && m.name !== m.id ? `${m.name} · ${m.id}` : m.id
+      })));
 
       const provider = computed(() => props.providers.find((p) => p.id === providerId.value) || props.providers[0] || null);
 
@@ -103,7 +109,7 @@ window.__MBB.define("components/workbench/AgentMembersModal", (require, _exports
 
       return {
         ROLES, name, role, providerId, model, subagents, proactive, nonstop,
-        models, loading, listError, formError, fallback, customModel,
+        models, modelOptions, loading, listError, formError, fallback, customModel,
         submit, pickFallback, resetForm
       };
     },
@@ -137,16 +143,11 @@ window.__MBB.define("components/workbench/AgentMembersModal", (require, _exports
             <div class="am-form-title">Tambah agent</div>
             <div class="am-row">
               <input v-model="name" class="ag-mochi-input" placeholder="Nama agent (mis. Kimi)" />
-              <select v-model="role" class="ag-mochi-input">
-                <option v-for="r in ROLES" :key="r.id" :value="r.id">{{ r.label }}</option>
-              </select>
+              <ThemeSelect v-model="role" :options="ROLES" class="ag-mochi-input" aria-label="Agent role" />
             </div>
             <div class="am-row">
-              <select v-model="providerId" class="ag-mochi-input">
-                <option v-for="p in providers" :key="p.id" :value="p.id">{{ p.name }}</option>
-              </select>
-              <input v-model="model" class="ag-mochi-input" list="am-models" placeholder="Model (mis. glm-5.2)" />
-              <datalist id="am-models"><option v-for="m in models" :key="m.id" :value="m.id">{{ m.name }}</option></datalist>
+              <ThemeSelect v-model="providerId" :options="providers" class="ag-mochi-input" aria-label="Agent provider" placeholder="Select provider" />
+              <ThemeSelect v-model="model" :options="modelOptions" editable class="ag-mochi-input" aria-label="Agent model" placeholder="Model (mis. glm-5.2)" />
             </div>
             <div class="am-hint">
               <span v-if="loading">Mengambil daftar model…</span>

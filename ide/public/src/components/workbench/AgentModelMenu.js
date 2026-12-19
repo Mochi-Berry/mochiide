@@ -177,10 +177,12 @@ window.__MBB.define("components/workbench/AgentModelMenu", (require, _exports, m
 window.__MBB.define("components/workbench/MochiSetup", (require, _exports, module) => {
   const { computed, defineComponent, ref } = window.Vue;
   const hp = require("services/mochiProviders");
+  const ThemeSelect = require("components/common/ThemeSelect");
 
   /* Provider + gateway setup for Mochi mode (inline in the Agent panel). */
   module.exports = defineComponent({
     name: "MochiSetup",
+    components: { ThemeSelect },
     props: {
       providers: { type: Array, default: () => [] },
       settings: { type: Object, required: true },
@@ -192,6 +194,7 @@ window.__MBB.define("components/workbench/MochiSetup", (require, _exports, modul
       const draft = ref(JSON.parse(JSON.stringify(props.providers)));
       const draftSettings = ref(JSON.parse(JSON.stringify(props.settings)));
       const presetName = ref(hp.PRESETS[0].name);
+      const presetOptions = hp.PRESETS.map((preset) => ({ value: preset.name, label: preset.name }));
       const testState = ref({});
       // Every prompt part the next Mochi call would send (base + language + pane + diary…),
       // rebuilt live from the draft so nothing stays hidden in the script.
@@ -223,7 +226,7 @@ window.__MBB.define("components/workbench/MochiSetup", (require, _exports, modul
       function save() {
         emit("save", { providers: draft.value, settings: draftSettings.value });
       }
-      return { PRESETS: hp.PRESETS, draft, draftSettings, presetName, testState, preview, addProvider, removeProvider, testProvider, save };
+      return { presetOptions, draft, draftSettings, presetName, testState, preview, addProvider, removeProvider, testProvider, save };
     },
     template: `
       <form class="ag-mochi-settings hs-form" @submit.prevent="save">
@@ -242,9 +245,7 @@ window.__MBB.define("components/workbench/MochiSetup", (require, _exports, modul
           <div v-if="testState[p.id]" class="hs-test">{{ testState[p.id] }}</div>
         </div>
         <div class="hs-row">
-          <select v-model="presetName" class="ag-mochi-input hs-grow">
-            <option v-for="pr in PRESETS" :key="pr.name" :value="pr.name">{{ pr.name }}</option>
-          </select>
+          <ThemeSelect v-model="presetName" :options="presetOptions" class="ag-mochi-input hs-grow" aria-label="Provider preset" />
           <button type="button" class="ag-chip-btn" @click="addProvider">+ Add provider</button>
         </div>
 

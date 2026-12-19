@@ -396,16 +396,19 @@ window.__MBB.define("services/vscodeThemeEngine", (_require, exports) => {
   function collectLiteralVars() {
     if (literalVars) return literalVars;
     const found = new Set();
-    for (const sheet of Array.from(document.styleSheets || [])) {
-      let rules;
-      try { rules = sheet.cssRules; } catch { continue; }
+    function visitRules(rules) {
       for (const rule of Array.from(rules || [])) {
         const text = rule.cssText || "";
-        if (text.indexOf("--") < 0) continue;
-        const re = /--(mc|vc)-([0-9a-f]{6}(?:[0-9a-f]{2})?)/g;
-        let m;
-        while ((m = re.exec(text))) found.add(m[1] + "-" + m[2]);
+        if (text.indexOf("--") >= 0) {
+          const re = /--(mc|vc)-([0-9a-f]{6}(?:[0-9a-f]{2})?)/g;
+          let m;
+          while ((m = re.exec(text))) found.add(m[1] + "-" + m[2]);
+        }
+        if (rule.cssRules) visitRules(rule.cssRules);
       }
+    }
+    for (const sheet of Array.from(document.styleSheets || [])) {
+      try { visitRules(sheet.cssRules); } catch { continue; }
     }
     literalVars = [...found];
     return literalVars;
@@ -464,6 +467,7 @@ window.__MBB.define("services/vscodeThemeEngine", (_require, exports) => {
   const MOCHI_DECOR = ["polkadot", "polkadot-strong", "spiral", "washi", "washi-strong", "polaroid", "polaroid-tilt", "stars", "city", "paper", "grid", "scanline", "crt", "glitch", "neon", "pixel", "rain", "sakura", "bubbles", "leaves", "glitter", "bevel", "cat-ears", "mascot-big", "big-icons"];
   const MOCHI_STYLES = ["y2k", "brutal", "soft", "retro", "neon", "flat"];
   let appliedVars = [];
+  let appliedWorkbenchVars = [];
 
   /* terminal colors of the theme (VS Code terminal.ansi*), read by the xterm instances */
   const ANSI_NAMES = ["Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White",
@@ -491,6 +495,8 @@ window.__MBB.define("services/vscodeThemeEngine", (_require, exports) => {
       root.style.setProperty(name, val);
       appliedVars.push(name);
     };
+    for (const k of appliedWorkbenchVars) root.style.removeProperty(k);
+    appliedWorkbenchVars = [];
     for (const k of CSS_VAR_KEYS) root.style.removeProperty(k);
     body.classList.remove("theme-vscode-100", "theme-vscode-dark", "theme-vscode-light", "mochi-dark", "mochi-themed", "mochi-icons-emoji-only");
     for (const d of MOCHI_DECOR) body.classList.remove("mochi-decor-" + d);
@@ -498,6 +504,7 @@ window.__MBB.define("services/vscodeThemeEngine", (_require, exports) => {
     const t = theme || Y2K_PASTEL_THEME;
     const mochi = t.mochi || null;
     body.dataset.mochiMascot = (mochi && mochi.mascot) || "duo";
+    body.dataset.mochiCategory = (mochi && mochi.category) || "";
     body.dataset.themeId = t.id || "";
 
     // decorations: Mochi themes list theirs; plain VS Code themes in the scrapbook style keep the default set
@@ -521,6 +528,7 @@ window.__MBB.define("services/vscodeThemeEngine", (_require, exports) => {
     const setThemeVar = (name, val) => {
       if (!val) return;
       root.style.setProperty(name, val);
+      appliedWorkbenchVars.push(name);
     };
     setThemeVar("--theme-editor-bg", c["editor.background"]);
     setThemeVar("--theme-editor-fg", c["editor.foreground"]);

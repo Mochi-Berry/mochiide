@@ -7,8 +7,9 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
   } = require("constants/ideDefaults");
   const { apiClient } = require("services/apiClient");
   const { useMascots } = require("composables/useMascots");
+  const { notify } = require("services/notifications");
 
-  const { computed, reactive, ref } = window.Vue;
+  const { computed, reactive, ref, watch } = window.Vue;
 
   const initialSetup = {
     execMode: "JIT Fast",
@@ -34,6 +35,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
   const savedProjects = ref([...INITIAL_SAVED_PROJECTS]);
   const recentHistory = ref([...INITIAL_RECENT_HISTORY]);
   const historyItems = ref([...INITIAL_HISTORY]);
+  const WORKSPACE_VIEW_KEY = "mbbide_workspace_view_v1";
 
   const editorFontSize = ref("13.5px");
   const isExplorerDrawerOpen = ref(false);
@@ -287,6 +289,59 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
     const activeFile = computed(() =>
       activeFileKey.value ? files.value[activeFileKey.value] || null : null
     );
+    let workspaceViewReady = false;
+
+    function viewSnapshot() {
+      const regularFile = (file) => file && file.path && !file.isPreviewTab && !file.isExtensionTab && !file.isGitDiff;
+      const openPaths = openTabKeys.value
+        .map((key) => files.value[key])
+        .filter(regularFile)
+        .map((file) => normalizeCleanPath(file.path));
+      const active = activeFile.value;
+      const collapsed = {};
+      for (const folder of Object.keys(collapsedFolders)) collapsed[folder] = Boolean(collapsedFolders[folder]);
+      return JSON.stringify({
+        version: 1,
+        projectOpen: projectOpen.value,
+        projectName: projectName.value,
+        projectSource: projectSource.value,
+        openPaths,
+        activePath: regularFile(active) ? normalizeCleanPath(active.path) : "",
+        collapsed
+      });
+    }
+
+    watch(viewSnapshot, (snapshot) => {
+      if (!workspaceViewReady) return;
+      try { window.localStorage.setItem(WORKSPACE_VIEW_KEY, snapshot); } catch (_e) { /* storage unavailable */ }
+    }, { flush: "post" });
+
+    function restoreWorkspaceView(data) {
+      let saved = null;
+      try { saved = JSON.parse(window.localStorage.getItem(WORKSPACE_VIEW_KEY) || "null"); } catch (_e) { return false; }
+      if (!saved || saved.version !== 1 || !saved.projectOpen || !projectOpen.value || saved.projectName !== projectName.value) return false;
+      if (saved.projectSource && projectSource.value && saved.projectSource !== projectSource.value) return false;
+      if (!Array.isArray(saved.openPaths)) return false;
+
+      const keysByPath = new Map();
+      for (const [key, file] of Object.entries(files.value)) {
+        if (file && file.path && !file.isPreviewTab && !file.isExtensionTab && !file.isGitDiff) {
+          keysByPath.set(normalizeCleanPath(file.path), key);
+        }
+      }
+      const restoredKeys = [...new Set(saved.openPaths.map((path) => keysByPath.get(normalizeCleanPath(path))).filter(Boolean))];
+      if (saved.openPaths.length && !restoredKeys.length) return false;
+      openTabKeys.value = restoredKeys;
+      const activeKey = keysByPath.get(normalizeCleanPath(saved.activePath));
+      activeFileKey.value = activeKey && restoredKeys.includes(activeKey) ? activeKey : restoredKeys[0] || null;
+
+      for (const key of Object.keys(collapsedFolders)) delete collapsedFolders[key];
+      const savedCollapsed = saved.collapsed && typeof saved.collapsed === "object" ? saved.collapsed : {};
+      for (const [folder, isCollapsed] of Object.entries(savedCollapsed)) {
+        if (folders.value.includes(folder)) collapsedFolders[folder] = Boolean(isCollapsed);
+      }
+      return true;
+    }
 
     const openTabs = computed(() =>
       openTabKeys.value
@@ -434,8 +489,16 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       return readmeKey ? [readmeKey] : [];
     }
 
-    function hydrateWorkspace(data, { freshOpen = false, preserveView = false } = {}) {
+    function hydrateWorkspace(data, { freshOpen = false, preserveView = false, restoreSession = false } = {}) {
       if (!data?.files) return;
+      if (restoreSession && data.restoreWarning) {
+        notify({
+          message: "Previous workspace could not be restored",
+          detail: String(data.restoreWarning),
+          severity: "warning",
+          source: "Workspace"
+        });
+      }
       /* A live-sync refresh must not yank the user's context: keep the open tabs, the active
        * file and which folders are collapsed, and only swap the underlying files/folders. */
       const prevTabKeys = preserveView ? [...openTabKeys.value] : null;
@@ -469,6 +532,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
           : [];
         activeFileKey.value = openTabKeys.value[0] || null;
       }
+      if (restoreSession && !preserveView && !freshOpen) restoreWorkspaceView(data);
 
       if (data.setup) {
         setupState.execMode = data.setup.execMode || "JIT Fast";
@@ -481,15 +545,16 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("mbbide:scm-refresh"));
       }
+      workspaceViewReady = true;
     }
 
-    async function loadFromServer({ preserveView = false } = {}) {
+    async function loadFromServer({ preserveView = false, restoreSession = false } = {}) {
       const traceBoot = (stage, data) => {
         try { require("services/ideTrace").bootStage(stage, data); } catch { /* no trace */ }
       };
       try {
         const data = await apiClient.getWorkspace();
-        hydrateWorkspace(data, { preserveView });
+        hydrateWorkspace(data, { preserveView, restoreSession });
         traceBoot("workspace.loaded", {
           project: data && data.projectOpen ? data.projectName : "(none)",
           files: data && data.files ? Object.keys(data.files).length : 0,
@@ -499,6 +564,7 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
         traceBoot("workspace.FAIL", { error: String(err && err.message ? err.message : err) });
         traceBoot("workspace.loaded", { fallback: "client starter workspace" });
         /* fallback to client starter workspace */
+        workspaceViewReady = true;
       }
     }
 

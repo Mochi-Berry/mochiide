@@ -1,6 +1,7 @@
 window.__MBB.define("components/terminal/PanelViews", (require, _exports, module) => {
   const { apiClient } = require("services/apiClient");
   const { computed, defineComponent, nextTick, onBeforeUnmount, ref, watch } = window.Vue;
+  const ThemeSelect = require("components/common/ThemeSelect");
 
   /* The bottom panel's other views, VS Code style (the TERMINAL view stays in TerminalPanel):
    *  PROBLEMS · MOCHI (read-only runner console: every mbjs run's stdout/stderr, like Node's console)
@@ -20,6 +21,7 @@ window.__MBB.define("components/terminal/PanelViews", (require, _exports, module
 
   module.exports = defineComponent({
     name: "PanelViews",
+    components: { ThemeSelect },
     props: {
       view: { type: String, required: true },
       lastRunResult: { type: Object, default: null },
@@ -188,9 +190,7 @@ window.__MBB.define("components/terminal/PanelViews", (require, _exports, module
 
         <template v-else-if="view === 'ide'">
           <div class="panel-view-toolbar">
-            <select v-model="ideChannel" class="panel-select" aria-label="IDE log channel">
-              <option v-for="c in IDE_CHANNELS" :key="c.id" :value="c.id">{{ c.label }}</option>
-            </select>
+            <ThemeSelect v-model="ideChannel" :options="IDE_CHANNELS" class="panel-select" aria-label="IDE log channel" />
             <input v-model="ideFilter" class="panel-filter" type="text" placeholder="Filter (grep, e.g. GAP|FAIL|mcp)" aria-label="Filter IDE log" />
             <button type="button" class="vs-action" title="Refresh" aria-label="Refresh" @click="loadIde"><span class="ico-emoji" aria-hidden="true">🔄</span><i class="ico-code codicon codicon-refresh" aria-hidden="true"></i></button>
             <button type="button" class="vs-action" title="Copy All" aria-label="Copy All" @click="copyLines(ideLines)"><span class="ico-emoji" aria-hidden="true">📋</span><i class="ico-code codicon codicon-copy" aria-hidden="true"></i></button>

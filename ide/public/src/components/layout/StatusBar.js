@@ -68,7 +68,7 @@ window.__MBB.define("components/layout/StatusBar", (require, _exports, module) =
       lang: { type: String, default: "MBJS" },
       liveSyncNote: { type: String, default: "" }
     },
-    emits: ["open-modal", "toggle-terminal", "open-remote", "open-scm"],
+    emits: ["open-modal", "toggle-terminal", "open-remote", "open-scm", "open-problems"],
     setup(props, { emit }) {
       const version = BUILD.version;
       const buildId = BUILD.buildId;
@@ -339,7 +339,7 @@ window.__MBB.define("components/layout/StatusBar", (require, _exports, module) =
               <span v-if="git.behind">{{ git.behind }}↓</span><span v-if="git.ahead">{{ git.ahead }}↑</span>
             </template>
           </button>
-          <button type="button" class="status-pill status-problems" title="No Problems" aria-label="No Problems">
+          <button type="button" class="status-pill status-problems" title="No Problems" aria-label="No Problems" @click="$emit('open-problems')">
             <span class="ico-emoji" aria-hidden="true">✓</span><i class="ico-code codicon codicon-error" aria-hidden="true"></i><span>0</span>
             <i class="ico-code codicon codicon-warning" aria-hidden="true"></i><span class="status-problems-warn">0</span>
           </button>

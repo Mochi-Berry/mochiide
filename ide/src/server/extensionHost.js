@@ -60,12 +60,70 @@ function resolveFileInPackage(basePath) {
   return null;
 }
 
-function resolvePackageDir(pkgDir) {
+function pickExportTarget(value) {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const target = pickExportTarget(item);
+      if (target) return target;
+    }
+    return "";
+  }
+  if (!value || typeof value !== "object") return "";
+  for (const condition of ["require", "node", "default"]) {
+    if (Object.prototype.hasOwnProperty.call(value, condition)) {
+      const target = pickExportTarget(value[condition]);
+      if (target) return target;
+    }
+  }
+  return "";
+}
+
+function packageExportTarget(exportsField, subpath) {
+  const isRoot = !subpath || subpath === ".";
+  if (typeof exportsField === "string" || Array.isArray(exportsField)) {
+    return isRoot ? pickExportTarget(exportsField) : "";
+  }
+  if (!exportsField || typeof exportsField !== "object") return "";
+  const keys = Object.keys(exportsField);
+  if (!keys.some((key) => key.startsWith("."))) {
+    return isRoot ? pickExportTarget(exportsField) : "";
+  }
+  if (Object.prototype.hasOwnProperty.call(exportsField, subpath)) {
+    return pickExportTarget(exportsField[subpath]);
+  }
+  let best = null;
+  for (const key of keys) {
+    const star = key.indexOf("*");
+    if (star < 0) continue;
+    const prefix = key.slice(0, star);
+    const suffix = key.slice(star + 1);
+    if (!subpath.startsWith(prefix) || !subpath.endsWith(suffix)) continue;
+    if (!best || prefix.length > best.prefix.length) {
+      best = { prefix, suffix, target: exportsField[key] };
+    }
+  }
+  if (!best) return "";
+  const capture = subpath.slice(best.prefix.length, subpath.length - best.suffix.length);
+  return pickExportTarget(best.target).replace(/\*/g, capture);
+}
+
+function resolvePackageDir(pkgDir, subpath = "") {
   const pkgJsonPath = `${pkgDir}/package.json`;
   const pkgRaw = readText(pkgJsonPath);
   if (pkgRaw) {
     try {
       const pkg = JSON.parse(pkgRaw);
+      if (Object.prototype.hasOwnProperty.call(pkg, "exports")) {
+        const target = packageExportTarget(pkg.exports, subpath || ".");
+        if (!target || !target.startsWith("./") || target.split(/[\\/]/).includes("..")) return null;
+        const resolved = `${pkgDir}/${target.slice(2)}`;
+        return resolveFileInPackage(resolved) || resolvePackageDir(resolved);
+      }
+      if (subpath) {
+        const resolved = `${pkgDir}/${subpath.replace(/^\.\//, "")}`;
+        return resolveFileInPackage(resolved) || resolvePackageDir(resolved);
+      }
       if (pkg.main) {
         const resolved = resolveFileInPackage(`${pkgDir}/${String(pkg.main).replace(/^\.\//, "")}`);
         if (resolved) return resolved;
@@ -74,7 +132,17 @@ function resolvePackageDir(pkgDir) {
       /* ignore invalid package.json */
     }
   }
+  if (subpath) return null;
   return resolveFileInPackage(`${pkgDir}/index`);
+}
+
+function packageHasExports(pkgDir) {
+  try {
+    const pkg = JSON.parse(readText(`${pkgDir}/package.json`) || "null");
+    return Boolean(pkg && Object.prototype.hasOwnProperty.call(pkg, "exports"));
+  } catch {
+    return false;
+  }
 }
 
 export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROOT) {
@@ -132,17 +200,30 @@ export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROO
       return resolveFileInPackage(target) || resolvePackageDir(target);
     }
 
-    // Search node_modules upward inside extension root + workspace
-    const searchRoots = [
-      `${fromDir}/node_modules/${request}`,
-      `${extRoot}/node_modules/${request}`,
-      `${workspaceRoot}/ide/.ide/node_modules/${request}`,
-      `${workspaceRoot}/node_modules/${request}`,
-      `${workspaceRoot}/ide/.ide/mochi_modules/${request}`
-    ];
+    // Follow Node's nearest-first node_modules lookup from the importing file.
+    const searchRoots = [];
+    for (let ancestor = fromDir; ancestor; ) {
+      searchRoots.push(`${ancestor}/node_modules`);
+      const parent = pathMod.dirname(ancestor);
+      if (!parent || parent === ancestor || parent === ".") break;
+      ancestor = parent;
+    }
+    searchRoots.push(
+      `${extRoot}/node_modules`,
+      `${workspaceRoot}/ide/.ide/node_modules`,
+      `${workspaceRoot}/node_modules`,
+      `${workspaceRoot}/ide/.ide/mochi_modules`
+    );
 
-    for (const candidate of searchRoots) {
-      const resolved = resolvePackageDir(candidate) || resolveFileInPackage(candidate);
+    const parts = request.split("/");
+    const packagePartCount = request.startsWith("@") ? 2 : 1;
+    const packageName = parts.slice(0, packagePartCount).join("/");
+    const subpath = parts.slice(packagePartCount).join("/");
+    for (const root of searchRoots) {
+      const candidate = `${root}/${packageName}`;
+      const packageSubpath = subpath ? `./${subpath}` : "";
+      const resolved = resolvePackageDir(candidate, packageSubpath) ||
+        (!packageHasExports(candidate) && resolveFileInPackage(`${candidate}${subpath ? `/${subpath}` : ""}`));
       if (resolved) return resolved;
     }
     return null;

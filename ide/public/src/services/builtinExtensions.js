@@ -19,8 +19,8 @@ window.__MBB.define("services/builtinExtensions", (_require, exports) => {
       name: "MochiBrowser",
       publisher: "mochi",
       icon: "🌐",
-      version: "0.1.0",
-      description: "Browse the web inside MochiBerry BundleIDE: a light native Reader that no site can refuse (no iframe), and a sandboxed Full mode for pages that need JavaScript.",
+      version: "0.1.2",
+      description: "Browse the web inside MochiBerry BundleIDE: interactive pages in a sandboxed Full mode, or a light native Reader with no iframe.",
       builtin: true,
       installed: false,
       enabled: false

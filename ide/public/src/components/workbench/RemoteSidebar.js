@@ -3,10 +3,14 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
   const { apiClient } = require("services/apiClient");
   const QrCodeModal = require("components/modals/QrCodeModal");
   const HvmBuildModal = require("components/modals/HvmBuildModal");
+  const ThemeSelect = require("components/common/ThemeSelect");
+  const TARGET_FILTER_OPTIONS = [
+    "All Providers", "Git & GitHub", "Hotspot Workspace", "Dev Containers", "SSH", "WSL Targets", "Local Host"
+  ];
 
   module.exports = defineComponent({
     name: "RemoteSidebar",
-    components: { QrCodeModal, HvmBuildModal },
+    components: { QrCodeModal, HvmBuildModal, ThemeSelect },
     props: {
       isDrawerOpen: { type: Boolean, default: false }
     },
@@ -309,6 +313,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
       });
 
       return {
+        TARGET_FILTER_OPTIONS,
         targetFilter,
         loading,
         showAddSsh,
@@ -353,15 +358,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
         </div>
 
         <div class="sidebar-scroll">
-          <select v-model="targetFilter" class="search-subinput remote-target-select" aria-label="Remote target type">
-            <option value="All Providers">All Providers</option>
-            <option value="Git &amp; GitHub">Git &amp; GitHub</option>
-            <option value="Hotspot Workspace">Hotspot Workspace</option>
-            <option value="Dev Containers">Dev Containers</option>
-            <option value="SSH">SSH</option>
-            <option value="WSL Targets">WSL Targets</option>
-            <option value="Local Host">Local Host</option>
-          </select>
+          <ThemeSelect v-model="targetFilter" :options="TARGET_FILTER_OPTIONS" class="search-subinput remote-target-select" aria-label="Remote target type" />
 
           <div
             v-if="targetFilter === 'All Providers' || targetFilter === 'Git & GitHub'"

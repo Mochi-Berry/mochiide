@@ -896,7 +896,7 @@ function inspectInstalledExtensionDir(dirName, regMeta = {}, baseDir = EXT_STORE
   const publisher = manifest.publisher || regMeta.publisher || "local";
   const name = manifest.name || dirName;
   const id = regMeta.id || `${publisher}.${name}`;
-  const entryPoint = manifest.mbjs || manifest.browser || manifest.main || "";
+  const entryPoint = manifest.mbjs || manifest.main || manifest.browser || "";
   const native = inspectNativeCompatibility(extRoot, manifest);
   const hasNodeModules = fileExists(`${extRoot}/node_modules`);
   const hasMochiModules = fileExists(`${extRoot}/mochi_modules`);
@@ -1229,7 +1229,7 @@ export function getOpenVsxVersions(namespace, name) {
   return { ok: true, id: `${ns}.${extName}`, current: meta.version || "", versions };
 }
 
-export function installFromArchivePath({ archivePath, trust = false, overrideMeta = {} }) {
+function installArchiveRaw({ archivePath, trust = false, overrideMeta = {} }) {
   ensureStoreDirs();
   const cleanArchive = String(archivePath || "").trim().replace(/\\/g, "/");
   if (!cleanArchive || !fileExists(cleanArchive)) {
@@ -1301,6 +1301,58 @@ export function installFromArchivePath({ archivePath, trust = false, overrideMet
   return inspected;
 }
 
+function extensionIdParts(id) {
+  const clean = String(id || "").trim();
+  const dot = clean.indexOf(".");
+  if (dot <= 0 || dot === clean.length - 1) return null;
+  return { namespace: clean.slice(0, dot), name: clean.slice(dot + 1) };
+}
+
+function installRelatedExtensions(extension, state) {
+  const failures = [];
+  const related = [
+    ...(extension.moreInfo?.dependencies || []),
+    ...(extension.moreInfo?.extensionPack || [])
+  ];
+
+  for (const rawId of related) {
+    const id = String(rawId || "").trim();
+    const parts = extensionIdParts(id);
+    if (!parts) {
+      if (id) failures.push(`${id}: expected publisher.extension`);
+      continue;
+    }
+    if (state.seen.has(id) || state.installed.has(id)) continue;
+    state.seen.add(id);
+    try {
+      const installed = installOpenVsxPackageRaw(parts);
+      state.installed.add(installed.id);
+      failures.push(...installRelatedExtensions(installed, state));
+    } catch (err) {
+      failures.push(`${id}: ${String(err && err.message ? err.message : err)}`);
+    }
+  }
+
+  return failures;
+}
+
+function installRelatedMetadata(extension) {
+  const { extensions, builtin } = listAllExtensions();
+  const state = {
+    seen: new Set([extension.id]),
+    installed: new Set([
+      ...extensions.filter((item) => item.installed).map((item) => item.id),
+      ...builtin.filter((item) => item.installed).map((item) => item.id)
+    ])
+  };
+  return installRelatedExtensions(extension, state);
+}
+
+export function installFromArchivePath(options) {
+  const installed = installArchiveRaw(options);
+  return { ...installed, relatedInstallErrors: installRelatedMetadata(installed) };
+}
+
 export function uploadExtensionArchive({ filename = "extension.vsix", base64 = "", trust = false }) {
   ensureStoreDirs();
   const safeName = String(filename || "extension.vsix").replace(/[^A-Za-z0-9._-]/g, "_");
@@ -1313,7 +1365,7 @@ export function uploadExtensionArchive({ filename = "extension.vsix", base64 = "
   return installFromArchivePath({ archivePath: destFile, trust });
 }
 
-export function installFromOpenVsx({ namespace, name, version = "" }) {
+function installOpenVsxPackageRaw({ namespace, name, version = "" }) {
   ensureStoreDirs();
   const ns = String(namespace || "").trim();
   const extName = String(name || "").trim();
@@ -1340,7 +1392,7 @@ export function installFromOpenVsx({ namespace, name, version = "" }) {
     throw new Error(`Failed to download .vsix: ${dlRes.stdout}`);
   }
 
-  return installFromArchivePath({
+  return installArchiveRaw({
     archivePath: vsixFile,
     trust: false,
     overrideMeta: {
@@ -1358,6 +1410,11 @@ export function installFromOpenVsx({ namespace, name, version = "" }) {
       files: meta.files && meta.files.license ? { license: meta.files.license } : null
     }
   });
+}
+
+export function installFromOpenVsx(options) {
+  const installed = installOpenVsxPackageRaw(options);
+  return { ...installed, relatedInstallErrors: installRelatedMetadata(installed) };
 }
 
 export function toggleExtensionState({ id, enabled, autoUpdate, trusted, installed }) {

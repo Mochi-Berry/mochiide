@@ -1324,7 +1324,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
                   :aria-selected="panelTab === pt.id ? 'true' : 'false'"
                   :title="pt.label"
                   @click="selectPanelTab(pt.id)"
-                ><span class="panel-tab-emoji" aria-hidden="true">{{ pt.icon }}</span><span class="panel-tab-label">{{ pt.label }}</span><span v-if="pt.id === 'problems'" class="panel-tab-badge">0</span></button>
+                ><span class="panel-tab-emoji ico-emoji" aria-hidden="true">{{ pt.icon }}</span><i class="panel-tab-codicon ico-code codicon" :class="'codicon-' + pt.codicon" aria-hidden="true"></i><span class="panel-tab-label">{{ pt.label }}</span><span v-if="pt.id === 'problems'" class="panel-tab-badge">0</span></button>
               </div>
               <button v-if="tabsMode === 'scroll'" type="button" class="panel-tabs-nav" :disabled="!tabsCanRight" title="Scroll Right" aria-label="Scroll Right" @click="scrollTabs(1)"><span class="ico-emoji" aria-hidden="true">›</span><i class="ico-code codicon codicon-chevron-right" aria-hidden="true"></i></button>
               <button v-if="tabsMode === 'menu'" type="button" class="panel-tabs-nav panel-tabs-more" :class="{ open: viewsMenuOpen }" title="Views" aria-label="Views" :aria-expanded="viewsMenuOpen ? 'true' : 'false'" @click="toggleViewsMenu"><span class="ico-emoji" aria-hidden="true">…</span><i class="ico-code codicon codicon-ellipsis" aria-hidden="true"></i></button>
@@ -1469,19 +1469,19 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
                 class="mini-icon-btn"
                 title="Clear terminal output"
                 @click="$emit('clear-tab')"
-              >🧹</button>
+              ><span class="ico-emoji" aria-hidden="true">🧹</span><i class="ico-code codicon codicon-clear-all" aria-hidden="true"></i></button>
               <button
                 type="button"
                 class="mini-icon-btn"
                 :title="maximized ? 'Restore terminal size' : 'Maximize terminal panel'"
                 @click="$emit('toggle-maximize')"
-              >{{ maximized ? "⤡" : "⤢" }}</button>
+              ><span class="ico-emoji" aria-hidden="true">{{ maximized ? "⤡" : "⤢" }}</span><i class="ico-code codicon" :class="maximized ? 'codicon-screen-normal' : 'codicon-screen-full'" aria-hidden="true"></i></button>
               <button
                 type="button"
                 class="mini-icon-btn"
                 title="Hide terminal panel"
                 @click="$emit('close-panel')"
-              >×</button>
+              ><span class="ico-emoji" aria-hidden="true">×</span><i class="ico-code codicon codicon-close" aria-hidden="true"></i></button>
             </div>
           </div>
 

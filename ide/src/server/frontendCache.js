@@ -101,6 +101,7 @@ const BUNDLE_MODULE_FILES = [
   "src/composables/useExtensions.js",
   "src/composables/useMochiEngine.js",
   "src/composables/useEditorGroups.js",
+  "src/components/common/ThemeSelect.js",
   "src/components/common/ContextMenu.js",
   "src/components/layout/TitleBar.js",
   "src/components/layout/ActionToolbar.js",

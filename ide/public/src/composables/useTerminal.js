@@ -149,14 +149,20 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
       });
       const maxNum = Math.max(0, ...saved.tabs.map((s) => Number((/\((\d+)\)\s*$/.exec(s.title || "") || [])[1]) || 0));
       if (maxNum >= nextTermNumber) nextTermNumber = maxNum + 1;
-      return { tabs, activeIndex: Math.min(Math.max(0, saved.activeIndex | 0), tabs.length - 1), isOpen: saved.isOpen !== false, height: saved.height };
+      return { tabs, activeIndex: Math.min(Math.max(0, saved.activeIndex | 0), tabs.length - 1), height: saved.height };
     } catch (_e) {
       return null;
     }
   }
 
   const restoredTerminals = loadSavedTerminals();
-  const isTerminalOpen = ref(restoredTerminals ? restoredTerminals.isOpen : true);
+  const PANEL_OPEN_KEY = "mbbide_bottom_panel_open_v1";
+  const isTerminalOpen = ref((() => {
+    try { return window.localStorage.getItem(PANEL_OPEN_KEY) === "1"; } catch (_e) { return false; }
+  })());
+  watch(isTerminalOpen, (open) => {
+    try { window.localStorage.setItem(PANEL_OPEN_KEY, open ? "1" : "0"); } catch (_e) { /* storage unavailable */ }
+  }, { flush: "sync" });
   const isTerminalMaximized = ref(false);
   /* Terminal height is a layout preference (like the sidebar / agent widths): kept in
    * localStorage so it survives new tabs and browser restarts, not just same-tab reloads. */
@@ -186,7 +192,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
         replSessionId: t.replSessionId || t._attachId || null
       }));
       const activeIndex = Math.max(0, terminals.value.findIndex((t) => t.id === activeTerminalId.value));
-      window.sessionStorage.setItem(TERMS_KEY, JSON.stringify({ tabs, activeIndex, isOpen: isTerminalOpen.value, height: terminalHeight.value }));
+      window.sessionStorage.setItem(TERMS_KEY, JSON.stringify({ tabs, activeIndex, height: terminalHeight.value }));
     } catch (_e) {
       /* storage unavailable */
     }
@@ -268,7 +274,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
         watch(
           () => [
             terminals.value.map((t) => `${t.title}|${t.shellMode}|${t.replSessionId || t._attachId || ""}`).join(","),
-            activeTerminalId.value, isTerminalOpen.value, terminalHeight.value
+            activeTerminalId.value, terminalHeight.value
           ].join("#"),
           persistTerminals
         );

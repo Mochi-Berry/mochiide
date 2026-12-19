@@ -10,10 +10,19 @@ html.mbb-transparent,
 html.mbb-transparent body,
 html.mbb-transparent #app {
   background: transparent !important;
+  background-color: transparent !important;
   background-image: none !important;
 }
 html.mbb-transparent .sky-stars,
 html.mbb-transparent .city-pastel { display: none !important; }
+/* Theme patterns and scanlines are fixed to the viewport, so they otherwise remain visible
+   outside the floating IDE window even though the page background itself is transparent. */
+html.mbb-transparent #app::before,
+html.mbb-transparent #app::after {
+  content: none !important;
+  display: none !important;
+  background: none !important;
+}
 
 html.mbb-transparent body .mbb-window.floating {
   position: fixed !important;

@@ -4,6 +4,7 @@
  * Runs the offline test suite with plain Node (no native mbjs runtime required):
  *   - tests/mcp-tools.test.mjs             MCP core tools (prefs / devtools / fingerprint)
  *   - tests/mochicode-prefs.test.mjs       MochiCode shell commands (livesync / prefs.*)
+ *   - tests/mochibrowser-forms.test.mjs    MochiBrowser GET form and submitter handling
  *   - tests/preferences-bundle-offline.mjs the served bundle parses, executes, and the
  *                                          SettingsModal template compiles (Vue compiler)
  *
@@ -17,7 +18,9 @@ import { fileURLToPath } from "node:url";
 const IDE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const TESTS = [
   "tests/mcp-tools.test.mjs",
+  "tests/node-compat-buffer.test.mjs",
   "tests/mochicode-prefs.test.mjs",
+  "tests/mochibrowser-forms.test.mjs",
   "tests/preferences-bundle-offline.mjs"
 ];
 
