@@ -234,10 +234,23 @@ export function createFsModule() {
       (target) => pathMod.resolve(target),
       { native: (target) => pathMod.resolve(target) }
     ),
-    realpath(target, optsOrCb, maybeCb) {
-      const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
-      cb?.(null, pathMod.resolve(target));
-    },
+    /* fs-extra (pulled in by ms-python.vscode-python-envs) does
+     *   typeof fs.realpath.native === "function" ? t.realpath.native = universialify(fs.realpath.native) : ...
+     * and then calls it. Without `.native` the async form it captured is undefined and
+     * activation dies with "not a function". Node exposes both `realpath` and
+     * `realpathSync` with a `.native` alias, so mirror that here. */
+    realpath: Object.assign(
+      function realpath(target, optsOrCb, maybeCb) {
+        const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
+        const resolved = pathMod.resolve(target);
+        if (cb) {
+          cb(null, resolved);
+          return undefined;
+        }
+        return Promise.resolve(resolved);
+      },
+      { native: (target, optsOrCb, maybeCb) => fsMod.realpath(target, optsOrCb, maybeCb) }
+    ),
     readFileSync(target, options = "utf8") {
       const encoding = typeof options === "string" ? options : options?.encoding || "utf8";
       const content = std.loadFile(normalizeSlashes(target));
@@ -630,9 +643,28 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
       isPromise: (v) => v instanceof Promise,
       isMap: (v) => v instanceof Map,
       isSet: (v) => v instanceof Set,
-      isNativeError: (v) => v instanceof Error
+      isNativeError: (v) => v instanceof Error,
+      isArrayBufferView: (v) => ArrayBuffer.isView(v),
+      isBoolean: (v) => typeof v === "boolean",
+      isNumber: (v) => typeof v === "number",
+      isString: (v) => typeof v === "string",
+      isSymbol: (v) => typeof v === "symbol",
+      isBigInt: (v) => typeof v === "bigint",
+      isFunction: (v) => typeof v === "function",
+      isNull: (v) => v === null,
+      isUndefined: (v) => v === undefined,
+      isNullOrUndefined: (v) => v === null || v === undefined,
+      isObject: (v) => v !== null && typeof v === "object",
+      isPrimitive: (v) => v === null || (typeof v !== "object" && typeof v !== "function"),
+      isBoxedPrimitive: (v) => v instanceof Number || v instanceof String || v instanceof Boolean,
+      isWeakMap: (v) => v instanceof WeakMap,
+      isWeakSet: (v) => v instanceof WeakSet,
+      isExternal: () => false,
+      isModuleNamespaceObject: (v) => Boolean(v) && v[Symbol.toStringTag] === "Module",
+      isArgumentsObject: (v) => Object.prototype.toString.call(v) === "[object Arguments]"
     }
   };
+  utilMod.types = utilMod.types;
 
   const urlMod = {
     pathToFileURL: (p) => new URLImpl(`file:///${normalizeSlashes(p).replace(/^\/+/, "")}`),
@@ -728,6 +760,20 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     url: urlMod,
     stream: streamMod,
     "stream/promises": {},
+    /* Subpath builtins appear as their own specifiers ("util/types", "assert/strict",
+     * "path/posix"). Without entries here they fell through to the node_modules search and
+     * died with "Module 'util/types' not found" (ms-python.vscode-python-envs). */
+    "util/types": utilMod.types,
+    "assert/strict": assertMod,
+    "path/posix": pathMod,
+    "path/win32": pathMod,
+    "dns/promises": { lookup: async () => ({ address: "127.0.0.1", family: 4 }) },
+    "timers/promises": {
+      setTimeout: (ms = 0, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms)),
+      setImmediate: (value) => new Promise((resolve) => setTimeout(() => resolve(value), 0)),
+      setInterval: () => ({ [Symbol.asyncIterator]: () => ({ next: () => Promise.resolve({ done: true }) }) }),
+      scheduler: { wait: (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms)), yield: () => Promise.resolve() }
+    },
     assert: assertMod,
     crypto: cryptoMod,
     net: netMod,

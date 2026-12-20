@@ -438,6 +438,14 @@ export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROO
       sourceToRun = transpileEsModule(cleanSource, `file:///${cleanPath.replace(/^\/+/, "")}`);
       transformedFromEsm = true;
       resolvedModules.push(`${cleanPath} -> esm-transformed`);
+    } else if (/\bimport\s*\(/.test(cleanSource)) {
+      /* A CommonJS file can still contain a dynamic import(). prettier's index.cjs does
+       * exactly that: `var prettierPromise = import("./index.mjs")`. Left to the runtime,
+       * that specifier is resolved against the server's cwd (not the module's folder), and
+       * activation died with "could not load module filename '.../ide/index.mjs'". Route it
+       * through the same helper the ESM transform uses. */
+      sourceToRun = cleanSource.replace(/\bimport\s*\(/g, "__esmDynamicImport(");
+      resolvedModules.push(`${cleanPath} -> dynamic-import-routed`);
     }
 
     /* Parameter list depends on the source kind. A real ES module has no CommonJS bindings
@@ -459,17 +467,35 @@ export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROO
       __esmNamespace: (ns) => (ns && typeof ns === "object" ? Object.assign(Object.create(null), ns) : { default: ns }),
       __esmDefault: (ns) => (ns && ns.__esModule && "default" in ns ? ns.default : ns && "default" in ns ? ns.default : ns),
       __esmImportDefault: (ns) => ns,
-      /* Dynamic import: a bare package name ("prettier") or "vscode" cannot be resolved by
-       * the runtime's own import(), so those go through the host require. Everything else
-       * (a file: URL built with pathToFileURL) is a real ES module and uses import(). */
+      /* Dynamic import. Two things the runtime's own import() cannot do, and both show up
+       * in real extensions: resolve bare package names ("prettier", "vscode") and resolve
+       * file: URLs / relative paths against the *importing module* instead of the server's
+       * cwd. prettier does `await import(pathToFileURL(entry).href)`, resolved from a
+       * createRequire chain; letting the runtime handle it produced
+       * "could not load module filename 'E:/mochiide/ide/index.mjs'" because "index.mjs"
+       * was looked up next to the server. Routing every specifier through the host loader
+       * keeps resolution (and the ESM->CJS transform for .mjs) in one place. */
       __esmDynamicImport: async (specifier) => {
         const spec = String(specifier || "");
-        const isFilePath = /^(file:|\.{0,2}\/)/i.test(spec);
-        if (!isFilePath) {
-          const loaded = localRequire(spec);
-          return loaded && typeof loaded === "object" ? { ...loaded, default: loaded.default ?? loaded } : { default: loaded };
+        let target = null;
+        if (/^file:/i.test(spec)) {
+          target = decodeURIComponent(spec.replace(/^file:\/\/\/?/i, "")).replace(/^\/+/, "");
+          if (/^[A-Za-z]:/.test(target) === false && pathMod.isAbsolute(`/${target}`)) {
+            target = `/${target}`;
+          }
+        } else if (/^\.{0,2}\//.test(spec)) {
+          target = pathMod.resolve(modDir, spec);
         }
-        return import(spec);
+
+        if (target) {
+          const loaded = localRequire(target);
+          if (loaded && typeof loaded === "object") {
+            return { ...loaded, default: loaded.default ?? loaded };
+          }
+          return { default: loaded };
+        }
+        const loaded = localRequire(spec);
+        return loaded && typeof loaded === "object" ? { ...loaded, default: loaded.default ?? loaded } : { default: loaded };
       },
       __esmRequire: localRequire
     };

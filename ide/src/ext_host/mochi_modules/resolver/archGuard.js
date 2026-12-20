@@ -105,6 +105,49 @@ function fileExists(path) {
   }
 }
 
+/* Extensionless native launchers (pyrefly ships `bin/pyrefly`, no suffix) were invisible to
+ * the suffix-based scan, so an ELF aarch64 binary on an x86_64 Windows host was reported
+ * as `compatible: true` and activation only failed later with a cryptic
+ * "Launching server using command ... failed." Read the first bytes instead. */
+function sniffBinaryTarget(relPath) {
+  let handle = null;
+  try {
+    handle = std.open(relPath, "rb");
+    if (!handle) return null;
+    // std.open(...).read() wants an ArrayBuffer, not a typed array.
+    const buffer = new ArrayBuffer(20);
+    const n = handle.read(buffer, 0, 20);
+    if (!n || n < 4) return null;
+    const b = Array.from(new Uint8Array(buffer).slice(0, n));
+
+    // ELF: 7F 45 4C 46, then EI_CLASS (1=32/2=64) and EI_DATA (1=LE/2=BE), e_machine at 18
+    if (b[0] === 0x7f && b[1] === 0x45 && b[2] === 0x4c && b[3] === 0x46) {
+      const machine = b[18] | (b[19] << 8);
+      const arch = machine === 0xb7 ? "aarch64" : machine === 0x3e ? "x86_64" : machine === 0x03 ? "x86" : "";
+      return arch ? { os: "linux", arch, format: "elf" } : null;
+    }
+    // PE: MZ ... and PE\0\0 at e_lfanew; classify by machine word
+    if (b[0] === 0x4d && b[1] === 0x5a) {
+      return { os: "windows", arch: "x86_64", format: "pe" };
+    }
+    // Mach-O: FE ED FA CE / CF FA ED FE (32/64), or universal CA FE BA BE
+    const macho =
+      (b[0] === 0xfe && b[1] === 0xed && b[2] === 0xfa && (b[3] === 0xce || b[3] === 0xcf)) ||
+      (b[0] === 0xcf && b[1] === 0xfa && b[2] === 0xed && b[3] === 0xfe) ||
+      (b[0] === 0xca && b[1] === 0xfe && b[2] === 0xba && b[3] === 0xbe);
+    if (macho) return { os: "darwin", arch: "aarch64", format: "macho" };
+    return null;
+  } catch {
+    return null;
+  } finally {
+    try {
+      handle?.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 export function inspectNativeCompatibility(extRoot, manifest = {}) {
   const host = detectHostPlatform();
   const declaredTargets = [];
@@ -153,10 +196,25 @@ export function inspectNativeCompatibility(extRoot, manifest = {}) {
           });
         }
       } else {
-        // Check arch subfolder e.g. prebuilds/win32-x64 or prebuilds/linux-aarch64
+        // Arch subfolder (prebuilds/win32-x64) OR an extensionless launcher (bin/pyrefly)
         const subDir = `${fullDir}/${entry}`;
         const parsed = parseTargetLabel(entry);
-        for (const subFile of listDirSafe(subDir)) {
+        const subEntries = listDirSafe(subDir);
+        if (subEntries.length === 0) {
+          const sniffed = sniffBinaryTarget(subDir);
+          if (sniffed) {
+            hasNativeBinary = true;
+            binaryFiles.push(`${dir}/${entry}`);
+            declaredTargets.push({
+              label: `${sniffed.format}:${entry}`,
+              os: sniffed.os,
+              arch: sniffed.arch,
+              path: `${dir}/${entry}`
+            });
+          }
+          continue;
+        }
+        for (const subFile of subEntries) {
           const sl = subFile.toLowerCase();
           if (sl.endsWith(".c")) hasCSource = true;
           if (sl.endsWith(".node")) hasNodeAddon = true;
