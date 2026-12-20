@@ -114,28 +114,60 @@ function sniffBinaryTarget(relPath) {
   try {
     handle = std.open(relPath, "rb");
     if (!handle) return null;
-    // std.open(...).read() wants an ArrayBuffer, not a typed array.
-    const buffer = new ArrayBuffer(20);
-    const n = handle.read(buffer, 0, 20);
+    /* Read enough to reach the PE header: e_lfanew (offset 0x3C) points at the "PE\0\0"
+     * signature, and on real Windows binaries that offset sits well past 64 bytes
+     * (notepad.exe: 256, mbjs.exe: 128). A 20-byte sample cannot classify a PE at all,
+     * so reading only that much is why the PE branch had to guess the architecture. */
+    const buffer = new ArrayBuffer(1024);
+    const n = handle.read(buffer, 0, 1024);
     if (!n || n < 4) return null;
-    const b = Array.from(new Uint8Array(buffer).slice(0, n));
+    const b = new Uint8Array(buffer);
+    const u16 = (at) => b[at] | (b[at + 1] << 8);
+    const u32 = (at) => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
 
-    // ELF: 7F 45 4C 46, then EI_CLASS (1=32/2=64) and EI_DATA (1=LE/2=BE), e_machine at 18
+    // ELF: 7F 45 4C 46. EI_DATA (byte 5): 1 = little endian, 2 = big endian.
+    // e_machine sits at 18 (LE) and is a 16-bit word.
     if (b[0] === 0x7f && b[1] === 0x45 && b[2] === 0x4c && b[3] === 0x46) {
-      const machine = b[18] | (b[19] << 8);
+      const little = b[5] !== 2;
+      const machine = little ? u16(18) : (b[18] << 8) | b[19];
       const arch = machine === 0xb7 ? "aarch64" : machine === 0x3e ? "x86_64" : machine === 0x03 ? "x86" : "";
       return arch ? { os: "linux", arch, format: "elf" } : null;
     }
-    // PE: MZ ... and PE\0\0 at e_lfanew; classify by machine word
+
+    // PE: "MZ" then the COFF machine word at e_lfanew + 4.
     if (b[0] === 0x4d && b[1] === 0x5a) {
-      return { os: "windows", arch: "x86_64", format: "pe" };
+      const peOff = u32(0x3c);
+      if (peOff > 0 && peOff + 6 < n && b[peOff] === 0x50 && b[peOff + 1] === 0x45) {
+        const machine = u16(peOff + 4);
+        const arch =
+          machine === 0x8664 ? "x86_64" :
+          machine === 0xaa64 ? "aarch64" :
+          machine === 0x014c ? "x86" :
+          machine === 0x01c4 ? "arm64ec" : "";
+        if (arch) return { os: "windows", arch, format: "pe" };
+      }
+      // A truncated read (or a very large e_lfanew) still proves it is a Windows image.
+      return { os: "windows", arch: "x86_64", format: "pe", uncertain: true };
     }
-    // Mach-O: FE ED FA CE / CF FA ED FE (32/64), or universal CA FE BA BE
-    const macho =
-      (b[0] === 0xfe && b[1] === 0xed && b[2] === 0xfa && (b[3] === 0xce || b[3] === 0xcf)) ||
-      (b[0] === 0xcf && b[1] === 0xfa && b[2] === 0xed && b[3] === 0xfe) ||
-      (b[0] === 0xca && b[1] === 0xfe && b[2] === 0xba && b[3] === 0xbe);
-    if (macho) return { os: "darwin", arch: "aarch64", format: "macho" };
+
+    // Mach-O: thin (FE ED FA CE / CF FA ED FE) or universal (CA FE BA BE).
+    const cpuType = (littleEndian) =>
+      littleEndian ? u32(4) : ((b[4] << 24) | (b[5] << 16) | (b[6] << 8) | (b[7] >>> 0)) >>> 0;
+    const machoArch = (cpu) => (cpu === 0x0100000c ? "aarch64" : cpu === 0x01000007 ? "x86_64" : cpu === 7 ? "x86" : "");
+    if (b[0] === 0xcf && b[1] === 0xfa && b[2] === 0xed && b[3] === 0xfe) {
+      const arch = machoArch(cpuType(true));
+      if (arch) return { os: "darwin", arch, format: "macho" };
+    }
+    if (b[0] === 0xfe && b[1] === 0xed && b[2] === 0xfa && (b[3] === 0xce || b[3] === 0xcf)) {
+      const arch = machoArch(cpuType(false));
+      if (arch) return { os: "darwin", arch, format: "macho" };
+    }
+    if (b[0] === 0xca && b[1] === 0xfe && b[2] === 0xba && b[3] === 0xbe) {
+      // fat binary: first slice's cputype, big endian, at offset 8
+      const cpu = ((b[8] << 24) | (b[9] << 16) | (b[10] << 8) | b[11]) >>> 0;
+      const arch = machoArch(cpu);
+      if (arch) return { os: "darwin", arch, format: "macho-universal" };
+    }
     return null;
   } catch {
     return null;

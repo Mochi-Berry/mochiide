@@ -246,9 +246,20 @@ ok("CommonJS files also get dynamic import routed", /else if \(\/\\bimport\\s\*\
 console.log("\n=== archGuard ===");
 const archSource = fs.readFileSync(path.join(IDE, "src/ext_host/mochi_modules/resolver/archGuard.js"), "utf8");
 ok("reads magic bytes, not just suffixes", /function sniffBinaryTarget/.test(archSource));
-ok("sniff reads into an ArrayBuffer (std.open requirement)", /new ArrayBuffer\(20\)/.test(archSource));
+ok("reads into an ArrayBuffer (std.open requirement)", /new ArrayBuffer\(\d+\)/.test(archSource));
 ok("sniff is called with the absolute path", /sniffBinaryTarget\(subDir\)/.test(archSource));
+
+// A 20-byte sample cannot reach the PE header: e_lfanew points at "PE\0\0", which on real
+// Windows binaries sits past 64 bytes (notepad.exe 256, mbjs.exe 128). The old code read 20
+// bytes and then *guessed* x86_64 for every MZ file, so an arm64 Windows binary was accepted.
+ok("PE header is reachable (reads far enough)", /new ArrayBuffer\(1024\)/.test(archSource));
+ok("PE machine word is read from e_lfanew + 4", /u32\(0x3c\)/.test(archSource) && /u16\(peOff \+ 4\)/.test(archSource));
+ok("PE x64 vs arm64 vs x86 are distinguished", /0x8664/.test(archSource) && /0xaa64/.test(archSource) && /0x014c/.test(archSource));
+ok("ELF honours EI_DATA endianness", /b\[5\] !== 2|b\[5\] === 2/.test(archSource));
 ok("ELF machine maps to an arch", /0xb7/.test(archSource) && /aarch64/.test(archSource));
+ok("Mach-O cputype is read, not assumed", /machoArch\(cpuType\(/.test(archSource));
+ok("Mach-O arm64 and x86_64 map distinctly", /0x0100000c/.test(archSource) && /0x01000007/.test(archSource));
+ok("universal binaries pick the first slice's cputype", /macho-universal/.test(archSource));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);
