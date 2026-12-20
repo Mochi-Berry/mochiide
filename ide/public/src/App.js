@@ -816,16 +816,26 @@ window.__MBB.define("App", (require, _exports, module) => {
         { id: "markdownPreviewSide", icon: "📖", title: "Markdown: Open Preview to the Side", category: "Markdown", shortcut: "Ctrl+K V" },
         { id: "htmlPreview", icon: "🧾", title: "HTML: Open Preview", category: "HTML", shortcut: "" },
         { id: "browserOpen", icon: "🌐", title: "MochiBrowser: Open URL...", category: "MochiBrowser", shortcut: "" },
-        /* Commands contributed by installed extensions. `contributes.commands` is the manifest
-         * declaration (title/category/command id); the host can only run one once the extension
-         * is activated, so activation happens on first run (see runPaletteCommand). */
+        /* Commands contributed by installed extensions.
+         * Two sources, because extensions register in both ways:
+         *   - contributes.commands (manifest): id + human title + category. Present before the
+         *     extension has ever been activated.
+         *   - hostState.commands (runtime): ids registered through `commands.registerCommand`.
+         *     GitLens registers 802 of these but declares only 20 in its manifest, so reading
+         *     the manifest alone leaves 786 commands unreachable from the palette.
+         * A command declared in both is listed once, with the human title from the manifest. */
         ...(extensionsMgr.extensions.value || [])
           .filter((ext) => ext.installed !== false && ext.enabled !== false)
           .flatMap((ext) => {
-            const contributed = (ext.contributes && ext.contributes.commands) || [];
-            return contributed
-              .filter((cmd) => cmd && cmd.command)
-              .map((cmd) => ({
+            const declared = (ext.contributes && ext.contributes.commands) || [];
+            const runtimeIds = (ext.hostState && ext.hostState.commands) || [];
+            const seen = new Set();
+            const rows = [];
+
+            for (const cmd of declared) {
+              if (!cmd || !cmd.command || seen.has(cmd.command)) continue;
+              seen.add(cmd.command);
+              rows.push({
                 id: `ext:${ext.id}:${cmd.command}`,
                 icon: "🧩",
                 title: `${cmd.category ? `${cmd.category}: ` : ""}${cmd.title || cmd.command}`,
@@ -833,7 +843,24 @@ window.__MBB.define("App", (require, _exports, module) => {
                 shortcut: "",
                 extensionId: ext.id,
                 commandId: cmd.command
-              }));
+              });
+            }
+            for (const commandId of runtimeIds) {
+              if (typeof commandId !== "string" || !commandId || seen.has(commandId)) continue;
+              seen.add(commandId);
+              rows.push({
+                id: `ext:${ext.id}:${commandId}`,
+                icon: "🧩",
+                /* runtime-only commands have no title, so derive a readable one from the id:
+                 * "gitlens.action.openPullRequest" -> "gitlens action openPullRequest" */
+                title: commandId.replace(/[.:]/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2"),
+                category: ext.name || ext.id,
+                shortcut: "",
+                extensionId: ext.id,
+                commandId
+              });
+            }
+            return rows;
           })
       ]);
 

@@ -69,5 +69,23 @@ const parsed = parse("ext:eamodio.gitlens:gitlens.showCommitGraph");
 ok("id parsing splits on the first colon only", parsed.extensionId === "eamodio.gitlens", JSON.stringify(parsed));
 ok("command ids containing dots survive", parsed.commandId === "gitlens.showCommitGraph", parsed.commandId);
 
+console.log("\n=== runtime-registered commands ===");
+// GitLens declares 20 commands in its manifest but registers 802 through
+// commands.registerCommand(). Reading only contributes.commands left 786 unreachable.
+ok("palette also reads hostState.commands", /ext\.hostState\s*&&\s*ext\.hostState\.commands/.test(app));
+ok("runtime ids are deduplicated against the manifest", /const seen = new Set\(\)/.test(app));
+ok("runtime-only commands get a readable title from the id", /replace\(\/\[\.:\]\/g, " "\)/.test(app));
+ok("camelCase is split in derived titles", /replace\(\/\(\[a-z0-9\]\)\(\[A-Z\]\)\/g, "\$1 \$2"\)/.test(app));
+
+// verify the derivation itself behaves
+const deriveTitle = (id) => String(id).replace(/[.:]/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+ok("derives a readable title", deriveTitle("gitlens.action.openPullRequest") === "gitlens action open Pull Request", deriveTitle("gitlens.action.openPullRequest"));
+ok("plain ids pass through", deriveTitle("eslint.restart") === "eslint restart", deriveTitle("eslint.restart"));
+
+console.log("\n=== extension titles are not localised ===");
+ok("extension commands skip the translator", /const fromExtension = Boolean\(cmd\.extensionId\)/.test(palette));
+ok("palette rows opt out of DOM localisation", /class="mbb-cp-item-label" data-i18n-skip/.test(palette));
+ok("descriptions opt out too", /class="mbb-cp-item-desc" data-i18n-skip/.test(palette));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);
