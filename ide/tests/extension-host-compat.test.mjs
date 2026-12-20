@@ -322,5 +322,20 @@ ok("Mach-O cputype is read, not assumed", /machoArch\(cpuType\(/.test(archSource
 ok("Mach-O arm64 and x86_64 map distinctly", /0x0100000c/.test(archSource) && /0x01000007/.test(archSource));
 ok("universal binaries pick the first slice's cputype", /macho-universal/.test(archSource));
 
+/* ------------------------------------------------------------------ VS Code API surface */
+// gaps.log from real activations listed these as missing: createLanguageStatusItem (ruby-lsp),
+// registerTextEditorCommand (shellcheck/errorlens), onDidSaveTextDocument, document link and
+// range-formatting providers, CompletionItemKind.Snippet (markdown-all-in-one).
+console.log("\n=== vscode API surface ===");
+const vsSource = fs.readFileSync(path.join(IDE, "src/ext_host/mochi_modules/vscode/index.js"), "utf8");
+ok("commands.registerTextEditorCommand exists", /registerTextEditorCommand\(id, handler\)/.test(vsSource));
+ok("workspace save/file events exist", /onDidSaveTextDocument:/.test(vsSource) && /onWillSaveTextDocument:/.test(vsSource) && /onDidRenameFiles:/.test(vsSource));
+ok("languages exposes status items, links, range formatting, diagnostics", /createLanguageStatusItem\(id, selector\)/.test(vsSource) && /registerDocumentLinkProvider:/.test(vsSource) && /registerDocumentRangeFormattingEditProvider:/.test(vsSource) && /onDidChangeDiagnostics:/.test(vsSource));
+ok("LanguageStatusSeverity is exported", /LanguageStatusSeverity = \{ Error: 0/.test(vsSource) && /\n\s+LanguageStatusSeverity,/.test(vsSource));
+ok("CompletionItemKind covers the full enum", /Snippet: 14/.test(vsSource) && /Issue: 26/.test(vsSource));
+ok("chat.createChatParticipant is callable", /createChatParticipant: \(id, handler\)/.test(vsSource));
+ok("output channels implement the log-level surface", /onDidChangeLogLevel:/.test(vsSource) && /info: log/.test(vsSource));
+ok("tree views and editor events expose their listeners", /onDidChangeVisibility:/.test(vsSource) && /onDidChangeTextEditorSelection:/.test(vsSource) && /onDidChangeTextEditorVisibleRanges:/.test(vsSource));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

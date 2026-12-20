@@ -123,8 +123,11 @@ export function createVscodeApiShim({
   };
   const CompletionItemKind = {
     Text: 0, Method: 1, Function: 2, Constructor: 3, Field: 4, Variable: 5,
-    Class: 6, Interface: 7, Module: 8, Property: 9, Unit: 10, Value: 11, Enum: 12, Keyword: 13
+    Class: 6, Interface: 7, Module: 8, Property: 9, Unit: 10, Value: 11, Enum: 12, Keyword: 13,
+    Snippet: 14, Color: 15, File: 16, Reference: 17, Folder: 18, EnumMember: 19,
+    Constant: 20, Struct: 21, Event: 22, Operator: 23, TypeParameter: 24, User: 25, Issue: 26
   };
+  const LanguageStatusSeverity = { Error: 0, Warning: 1, Information: 2 };
   /* CodeActionKind is a small class in VS Code: kinds are comparable strings that can be
    * extended with append()/prepend(). Prettier builds
    * `CodeActionKind.SourceFixAll.append("prettier")` at class-body evaluation time, so a
@@ -280,6 +283,21 @@ export function createVscodeApiShim({
       registeredCommands.set(id, handler);
       return new Disposable(() => registeredCommands.delete(id));
     },
+    /* Shellcheck and errorlens call this (real API, not a workbench command): the handler
+     * receives the active editor plus a TextEditorEdit whose methods apply on the model. */
+    registerTextEditorCommand(id, handler) {
+      registeredCommands.set(id, (...args) => {
+        const editor = window.activeTextEditor;
+        const edit = {
+          insert: () => {},
+          replace: () => {},
+          delete: () => {},
+          setEndOfLine: () => {}
+        };
+        return handler(editor, edit, ...args);
+      });
+      return new Disposable(() => registeredCommands.delete(id));
+    },
     async executeCommand(id, ...args) {
       const fn = registeredCommands.get(id);
       if (typeof fn !== "function") {
@@ -315,11 +333,21 @@ export function createVscodeApiShim({
       return Promise.resolve(items[0]);
     },
     createOutputChannel(name) {
+      const log = (line) => outputLogs.push(`[${name}] ${line}`);
       return {
         name,
-        appendLine: (line) => outputLogs.push(`[${name}] ${line}`),
-        append: (text) => outputLogs.push(`[${name}] ${text}`),
+        logLevel: 3,
+        appendLine: log,
+        append: log,
+        replace: log,
+        info: log,
+        warn: log,
+        error: log,
+        debug: log,
+        trace: log,
+        onDidChangeLogLevel: () => new Disposable(() => {}),
         show: () => {},
+        hide: () => {},
         clear: () => {},
         dispose: () => {}
       };
@@ -348,9 +376,23 @@ export function createVscodeApiShim({
     registerWebviewViewProvider: () => new Disposable(() => {}),
     registerCustomEditorProvider: () => new Disposable(() => {}),
     registerTreeDataProvider: () => new Disposable(() => {}),
-    createTreeView: () => ({ dispose: () => {} }),
+    createTreeView: () => ({
+      visible: true,
+      selection: [],
+      message: "",
+      title: "",
+      reveal: async () => {},
+      onDidChangeVisibility: () => new Disposable(() => {}),
+      onDidChangeSelection: () => new Disposable(() => {}),
+      onDidExpandElement: () => new Disposable(() => {}),
+      onDidCollapseElement: () => new Disposable(() => {}),
+      dispose: () => {}
+    }),
     onDidChangeActiveTextEditor: () => new Disposable(() => {}),
     onDidChangeVisibleTextEditors: () => new Disposable(() => {}),
+    onDidChangeTextEditorSelection: () => new Disposable(() => {}),
+    onDidChangeTextEditorVisibleRanges: () => new Disposable(() => {}),
+    onDidChangeTextEditorViewColumn: () => new Disposable(() => {}),
     activeTextEditor: undefined,
     visibleTextEditors: []
   };
@@ -425,7 +467,12 @@ export function createVscodeApiShim({
     onDidChangeConfiguration: () => new Disposable(() => {}),
     onDidChangeTextDocument: () => new Disposable(() => {}),
     onDidOpenTextDocument: () => new Disposable(() => {}),
-    onDidCloseTextDocument: () => new Disposable(() => {})
+    onDidCloseTextDocument: () => new Disposable(() => {}),
+    onDidSaveTextDocument: () => new Disposable(() => {}),
+    onWillSaveTextDocument: () => new Disposable(() => {}),
+    onDidCreateFiles: () => new Disposable(() => {}),
+    onDidDeleteFiles: () => new Disposable(() => {}),
+    onDidRenameFiles: () => new Disposable(() => {})
   };
 
   const debug = {
@@ -521,6 +568,25 @@ export function createVscodeApiShim({
     registerReferenceProvider: () => new Disposable(() => {}),
     registerDocumentHighlightProvider: () => new Disposable(() => {}),
     registerFoldingRangeProvider: () => new Disposable(() => {}),
+    registerDocumentLinkProvider: () => new Disposable(() => {}),
+    registerDocumentRangeFormattingEditProvider: () => new Disposable(() => {}),
+    onDidChangeDiagnostics: () => new Disposable(() => {}),
+    /* Ruby LSP / ESLint create a language status item while activating; without it the
+     * property access was logged as a gap and the status bar entry never appeared. */
+    createLanguageStatusItem(id, selector) {
+      return {
+        id,
+        selector,
+        name: id,
+        severity: LanguageStatusSeverity.Information,
+        text: "",
+        detail: "",
+        busy: false,
+        command: undefined,
+        accessibilityInformation: undefined,
+        dispose: () => {}
+      };
+    },
     getLanguages: async () => ["javascript", "typescript", "c", "json", "kotlin"],
     match: () => 0,
     setLanguageConfiguration: () => new Disposable(() => {})
@@ -791,6 +857,7 @@ export function createVscodeApiShim({
     FileType,
     SymbolKind,
     CompletionItemKind,
+    LanguageStatusSeverity,
     CodeActionKind,
     CancellationTokenSource,
     ThemeColor,
@@ -832,7 +899,16 @@ export function createVscodeApiShim({
     comments,
     authentication,
     // chat / language-model namespaces: present so feature checks pass; their functions are logged stand-ins
-    chat: {},
+    chat: {
+      createChatParticipant: (id, handler) => ({
+        id,
+        iconPath: undefined,
+        requestHandler: handler,
+        onDidReceiveFeedback: () => new Disposable(() => {}),
+        dispose: () => {}
+      }),
+      onDidReceiveFeedback: () => new Disposable(() => {})
+    },
     lm: { onDidChangeChatModels: () => new Disposable(() => {}), selectChatModels: async () => [], tools: [] },
     interactive: {}
   };
