@@ -114,6 +114,7 @@ export function createVscodeApiShim({
   const ConfigurationTarget = { Global: 1, Workspace: 2, WorkspaceFolder: 3 };
   const ViewColumn = { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3 };
   const ProgressLocation = { SourceControl: 1, Window: 10, Notification: 15 };
+  const QuickInputButtonLocation = { Inline: 1, Title: 2 };
   const ExtensionMode = { Production: 1, Development: 2, Test: 3 };
   const FileType = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 };
   const SymbolKind = {
@@ -384,6 +385,7 @@ export function createVscodeApiShim({
       reveal: async () => {},
       onDidChangeVisibility: () => new Disposable(() => {}),
       onDidChangeSelection: () => new Disposable(() => {}),
+      onDidChangeCheckboxState: () => new Disposable(() => {}),
       onDidExpandElement: () => new Disposable(() => {}),
       onDidCollapseElement: () => new Disposable(() => {}),
       dispose: () => {}
@@ -393,6 +395,28 @@ export function createVscodeApiShim({
     onDidChangeTextEditorSelection: () => new Disposable(() => {}),
     onDidChangeTextEditorVisibleRanges: () => new Disposable(() => {}),
     onDidChangeTextEditorViewColumn: () => new Disposable(() => {}),
+    onDidChangeWindowState: () => new Disposable(() => {}),
+    onDidChangeActiveColorTheme: () => new Disposable(() => {}),
+    activeColorTheme: { kind: 2 },
+    registerFileDecorationProvider: () => new Disposable(() => {}),
+    onDidOpenTerminal: () => new Disposable(() => {}),
+    onDidCloseTerminal: () => new Disposable(() => {}),
+    onDidChangeActiveTerminal: () => new Disposable(() => {}),
+    onDidChangeTerminalShellIntegration: () => new Disposable(() => {}),
+    onDidStartTerminalShellExecution: () => new Disposable(() => {}),
+    onDidEndTerminalShellExecution: () => new Disposable(() => {}),
+    registerTerminalLinkProvider: () => new Disposable(() => {}),
+    registerUriHandler: () => new Disposable(() => {}),
+    registerWebviewPanelSerializer: () => new Disposable(() => {}),
+    tabGroups: {
+      all: [],
+      close: async () => true,
+      onDidChangeTabs: () => new Disposable(() => {}),
+      onDidChangeTabGroups: () => new Disposable(() => {})
+    },
+    state: { focused: true, active: true },
+    activeTerminal: undefined,
+    terminals: [],
     activeTextEditor: undefined,
     visibleTextEditors: []
   };
@@ -441,7 +465,8 @@ export function createVscodeApiShim({
         get: (key, fallback) => { const r = lookup(full(key)); return r.found && r.value !== undefined ? r.value : fallback; },
         has: (key) => lookup(full(key)).found,
         inspect: (key) => { const p = full(key); return { key: p, defaultValue: configDefaults[p], globalValue: configValues[p] }; },
-        update: async (key, value) => { configValues[full(key)] = value; }
+        update: async (key, value) => { configValues[full(key)] = value; },
+        documentSelectors: []
       };
       const top = lookup(section);
       if (top.found && top.value && typeof top.value === "object") {
@@ -472,14 +497,26 @@ export function createVscodeApiShim({
     onWillSaveTextDocument: () => new Disposable(() => {}),
     onDidCreateFiles: () => new Disposable(() => {}),
     onDidDeleteFiles: () => new Disposable(() => {}),
-    onDidRenameFiles: () => new Disposable(() => {})
+    onDidRenameFiles: () => new Disposable(() => {}),
+    onWillCreateFiles: () => new Disposable(() => {}),
+    onWillDeleteFiles: () => new Disposable(() => {}),
+    onWillRenameFiles: () => new Disposable(() => {}),
+    registerFileSystemProvider: () => new Disposable(() => {}),
+    getWorkspaceFolder: (uri) => {
+      const target = String(uri?.fsPath || uri?.path || uri || "").toLowerCase();
+      return workspace.workspaceFolders.find((folder) => {
+        const root = String(folder.uri?.fsPath || folder.uri?.path || "").toLowerCase();
+        return root && (target === root || target.startsWith(`${root}/`) || target.startsWith(`${root}\\`));
+      });
+    }
   };
 
   const debug = {
     registerDebugConfigurationProvider: () => new Disposable(() => {}),
     registerDebugAdapterDescriptorFactory: () => new Disposable(() => {}),
     onDidStartDebugSession: () => new Disposable(() => {}),
-    onDidTerminateDebugSession: () => new Disposable(() => {})
+    onDidTerminateDebugSession: () => new Disposable(() => {}),
+    activeDebugConsole: { append: () => {}, appendLine: () => {} }
   };
 
   const tasks = {
@@ -675,7 +712,7 @@ export function createVscodeApiShim({
     TreeItemCheckboxState: enumOf(["Unchecked", "Checked"]),
     CommentMode: enumOf(["Editing", "Preview"]),
     CommentThreadCollapsibleState: enumOf(["Collapsed", "Expanded"]),
-    LanguageStatusSeverity: enumOf(["Information", "Warning", "Error"]),
+    LanguageStatusSeverity,
     ExtensionKind: enumOf(["UI", "Workspace"], 1),
     EnvironmentVariableMutatorType: enumOf(["Replace", "Append", "Prepend"], 1),
     NotebookCellData: dataClass("NotebookCellData", ["kind", "value", "languageId"]),
@@ -764,6 +801,7 @@ export function createVscodeApiShim({
   const env = {
     appName: "MochiBerry BundleIDE",
     appHost: "desktop",
+    appRoot: workspaceRoot,
     language: "en",
     machineId: "mbbide-host",
     sessionId: "mbbide-session",
@@ -853,6 +891,7 @@ export function createVscodeApiShim({
     ConfigurationTarget,
     ViewColumn,
     ProgressLocation,
+    QuickInputButtonLocation,
     ExtensionMode,
     FileType,
     SymbolKind,
@@ -909,7 +948,12 @@ export function createVscodeApiShim({
       }),
       onDidReceiveFeedback: () => new Disposable(() => {})
     },
-    lm: { onDidChangeChatModels: () => new Disposable(() => {}), selectChatModels: async () => [], tools: [] },
+    lm: {
+      onDidChangeChatModels: () => new Disposable(() => {}),
+      selectChatModels: async () => [],
+      registerMcpServerDefinitionProvider: () => new Disposable(() => {}),
+      tools: []
+    },
     interactive: {}
   };
 

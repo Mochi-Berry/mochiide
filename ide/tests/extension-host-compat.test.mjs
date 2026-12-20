@@ -336,6 +336,13 @@ ok("CompletionItemKind covers the full enum", /Snippet: 14/.test(vsSource) && /I
 ok("chat.createChatParticipant is callable", /createChatParticipant: \(id, handler\)/.test(vsSource));
 ok("output channels implement the log-level surface", /onDidChangeLogLevel:/.test(vsSource) && /info: log/.test(vsSource));
 ok("tree views and editor events expose their listeners", /onDidChangeVisibility:/.test(vsSource) && /onDidChangeTextEditorSelection:/.test(vsSource) && /onDidChangeTextEditorVisibleRanges:/.test(vsSource));
+ok("window terminal/tab/state surface exists", /onDidOpenTerminal:/.test(vsSource) && /tabGroups:/.test(vsSource) && /activeTerminal: undefined/.test(vsSource));
+ok("webview serializer and uri handler are registrable", /registerWebviewPanelSerializer:/.test(vsSource) && /registerUriHandler:/.test(vsSource));
+ok("workspace filesystem provider + getWorkspaceFolder exist", /registerFileSystemProvider:/.test(vsSource) && /getWorkspaceFolder: \(uri\) =>/.test(vsSource));
+ok("QuickInputButtonLocation and lm MCP provider are present", /QuickInputButtonLocation = \{ Inline: 1/.test(vsSource) && /\n\s+QuickInputButtonLocation,/.test(vsSource) && /registerMcpServerDefinitionProvider:/.test(vsSource));
+ok("window exposes color theme, decoration providers and env.appRoot", /activeColorTheme: \{ kind: 2 \}/.test(vsSource) && /registerFileDecorationProvider:/.test(vsSource) && /appRoot: workspaceRoot/.test(vsSource));
+ok("tree views expose checkbox events", /onDidChangeCheckboxState:/.test(vsSource));
+ok("config objects expose documentSelectors", /documentSelectors: \[\]/.test(vsSource));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);
