@@ -1365,6 +1365,52 @@ export function uploadExtensionArchive({ filename = "extension.vsix", base64 = "
   return installFromArchivePath({ archivePath: destFile, trust });
 }
 
+/* ---- Open VSX platform selection ---- */
+const OPENVSX_OS_KEYS = {
+  win32: "win32",
+  windows: "win32",
+  cygwin: "win32",
+  darwin: "darwin",
+  macos: "darwin",
+  osx: "darwin",
+  linux: "linux",
+  ubernix: "linux",
+  uberrynix: "linux"
+};
+const OPENVSX_ARCH_KEYS = {
+  x64: "x64",
+  x86_64: "x64",
+  amd64: "x64",
+  win64: "x64",
+  arm64: "arm64",
+  aarch64: "arm64",
+  ia32: "ia32",
+  x86: "ia32"
+};
+
+/** Open VSX platform key (e.g. "win32-x64") derived from a runtime's platform/arch. */
+export function openVsxPlatformKey(rawPlatform, rawArch) {
+  const platform = String(rawPlatform || "").trim().toLowerCase();
+  const arch = String(rawArch || "").trim().toLowerCase();
+  const osKey = OPENVSX_OS_KEYS[platform] || platform;
+  const archKey = OPENVSX_ARCH_KEYS[arch] || arch || (osKey === "win32" ? "x64" : "");
+  if (!osKey && !archKey) return "";
+  return archKey ? `${osKey}-${archKey}` : osKey;
+}
+
+/** Pick the host-platform VSIX URL from Open VSX metadata, else the universal fallback. */
+export function selectVsixDownload(meta, platformKey) {
+  if (!meta || typeof meta !== "object") return null;
+  const fallback = typeof meta.files?.download === "string" && meta.files.download.trim() ? meta.files.download.trim() : null;
+  const key = typeof platformKey === "string" ? platformKey.trim() : "";
+  if (key && meta.downloads && typeof meta.downloads === "object" && !Array.isArray(meta.downloads)) {
+    const specific = meta.downloads[key];
+    if (typeof specific === "string" && specific.trim() && specific.trim() !== fallback) return specific.trim();
+  }
+  return fallback;
+}
+/* ---- end Open VSX platform selection ---- */
+
 function installOpenVsxPackageRaw({ namespace, name, version = "" }) {
   ensureStoreDirs();
   const ns = String(namespace || "").trim();
@@ -1380,7 +1426,13 @@ function installOpenVsxPackageRaw({ namespace, name, version = "" }) {
     throw new Error(`Failed to fetch Open VSX metadata: ${metaRes.stdout}`);
   }
   const meta = JSON.parse(String(metaRes.stdout));
-  const downloadUrl = meta.files?.download;
+  let runtimeArch = "";
+  try {
+    runtimeArch = typeof os.arch === "function" ? String(os.arch() || "") : "";
+  } catch {
+    runtimeArch = "";
+  }
+  const downloadUrl = selectVsixDownload(meta, openVsxPlatformKey(os.platform, runtimeArch));
   if (!downloadUrl) {
     throw new Error("Open VSX metadata did not include a .vsix download URL.");
   }
