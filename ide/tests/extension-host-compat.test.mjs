@@ -183,6 +183,9 @@ ok("realpath exposes .native", /realpath:\s*Object\.assign\(/.test(ncAll));
 // shim, activation threw "cannot read property 'Z_SYNC_FLUSH' of undefined".
 ok("zlib.constants has Z_SYNC_FLUSH / BROTLI_OPERATION_FLUSH / ZSTD_e_flush", /Z_SYNC_FLUSH:\s*2/.test(ncAll) && /BROTLI_OPERATION_FLUSH:\s*1/.test(ncAll) && /ZSTD_e_flush:\s*1/.test(ncAll));
 ok("zlib exposes the stream factories behind createUnzip", /createUnzip:\s*stream/.test(ncAll) && /constants,\s*\n\s*createGzip/.test(ncAll));
+// `stream/promises` used to be `{}`: `const { pipeline } = require("stream/promises")`
+// destructured undefined and died at module load in extensions that bundle file copies.
+ok("stream/promises exposes pipeline and finished", /"stream\/promises":\s*\{/.test(ncAll) && /BaseStream\.pipeline =/.test(ncAll) && /BaseStream\.finished =/.test(ncAll));
 ok("zlib does not fake brotli/zstd compressors (callers probe isFunction)", !/createBrotliDecompress:/.test(ncAll) && !/createZstdDecompress:/.test(ncAll));
 // @mswjs/interceptors (bundled in hashicorp.terraform) requires("_http_common") and reads
 // HTTPParser.REQUEST/RESPONSE + kOn* slot names when it builds its parsers.

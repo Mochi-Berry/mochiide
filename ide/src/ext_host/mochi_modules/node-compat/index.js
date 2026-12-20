@@ -854,6 +854,31 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
    * for byte streams and 16 objects for object mode. */
   BaseStream.getDefaultHighWaterMark = (objectMode) => (objectMode ? 16 : 64 * 1024);
   BaseStream.setDefaultHighWaterMark = () => {};
+  BaseStream.finished = (stream, cb) => {
+    let done = false;
+    const finish = (err) => {
+      if (done) return;
+      done = true;
+      cb?.(err || null);
+    };
+    if (stream && typeof stream.once === "function") {
+      stream.once("end", () => finish());
+      stream.once("finish", () => finish());
+      stream.once("close", () => finish());
+      stream.once("error", (err) => finish(err));
+    } else {
+      finish();
+    }
+    return () => {};
+  };
+  BaseStream.pipeline = (...args) => {
+    const cb = typeof args[args.length - 1] === "function" ? args.pop() : null;
+    const streams = args.filter((s) => s && typeof s.pipe === "function");
+    for (let i = 0; i < streams.length - 1; i++) streams[i].pipe(streams[i + 1]);
+    const last = streams[streams.length - 1];
+    if (cb && last) BaseStream.finished(last, cb);
+    return last;
+  };
   const streamMod = BaseStream;
 
   /* A bundled proxy agent computes
@@ -983,7 +1008,16 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     util: utilMod,
     url: urlMod,
     stream: streamMod,
-    "stream/promises": {},
+    "stream/promises": {
+      pipeline: (...args) =>
+        new Promise((resolve, reject) => {
+          streamMod.pipeline(...args, (err, ...rest) => (err ? reject(err) : resolve(rest.length > 1 ? rest : rest[0])));
+        }),
+      finished: (stream) =>
+        new Promise((resolve, reject) => {
+          streamMod.finished(stream, (err) => (err ? reject(err) : resolve()));
+        })
+    },
     "stream/consumers": streamConsumers,
     /* Subpath builtins appear as their own specifiers ("util/types", "assert/strict",
      * "path/posix"). Without entries here they fell through to the node_modules search and
