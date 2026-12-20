@@ -624,12 +624,24 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     arch: host.arch === "x86_64" ? "x64" : host.arch === "aarch64" ? "arm64" : host.arch,
     version: "v20.0.0-mbjs-compat",
     versions: { mbjs: "0.0.4", quickjs: "0.18.0", node: "20.0.0" },
-    env: {
-      OS: host.os,
-      ARCH: host.arch,
-      HOME: (typeof std.getenv === "function" && (std.getenv("USERPROFILE") || std.getenv("HOME"))) || "",
-      PATH: (typeof std.getenv === "function" && std.getenv("PATH")) || ""
-    },
+    env: (() => {
+      let real = {};
+      try {
+        real = typeof std.getenviron === "function" ? std.getenviron() || {} : {};
+      } catch {
+        real = {};
+      }
+      return {
+        ...real,
+        OS: host.os,
+        ARCH: host.arch,
+        HOME: (typeof std.getenv === "function" && (std.getenv("USERPROFILE") || std.getenv("HOME"))) || real.HOME || "",
+        PATH: (typeof std.getenv === "function" && std.getenv("PATH")) || real.PATH || "",
+        // VS Code always exports this; extensions parse it at activation
+        // (markdown-all-in-one: JSON.parse(process.env.VSCODE_NLS_CONFIG).locale).
+        VSCODE_NLS_CONFIG: JSON.stringify({ locale: "en", availableLanguages: {} })
+      };
+    })(),
     cwd: () => customCwd,
     nextTick: (fn, ...args) => Promise.resolve().then(() => fn(...args)),
     argv: ["mbjs", "extensionHost"],

@@ -175,6 +175,10 @@ ok("openMode keeps append/plus/x semantics", fsHelpers.openMode("a") === "ab" &&
 const utf8Bytes = fsHelpers.decodeBytes(new Uint8Array([0x68, 0x69]), "utf8");
 const hexBytes = fsHelpers.decodeBytes(new Uint8Array([255, 16]), "hex");
 ok("decodeBytes handles utf8 and hex", utf8Bytes === "hi" && hexBytes === "ff10", JSON.stringify([utf8Bytes, hexBytes]));
+// process.env used to be only {OS, ARCH, HOME, PATH}. Extensions read real variables
+// (APPDATA, TEMP ...) and markdown-all-in-one does JSON.parse(process.env.VSCODE_NLS_CONFIG).
+ok("process.env merges the real environment", /std\.getenviron/.test(ncAll) && /\.\.\.real,/.test(ncAll));
+ok("process.env has VSCODE_NLS_CONFIG", /VSCODE_NLS_CONFIG: JSON\.stringify\(\{ locale: "en"/.test(ncAll));
 ok("the real Dirent is exported (not an empty placeholder)", !/fsMod\.Dirent = class Dirent \{\};/.test(ncAll));
 ok("os.constants.signals exists", /signals:\s*\{/.test(ncAll));
 ok("diagnostics_channel has tracingChannel", /tracingChannel/.test(ncAll));
