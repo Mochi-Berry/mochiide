@@ -154,10 +154,14 @@ window.__MBB.define("components/modals/CommandPalette", (_require, _exports, mod
           return rows;
         }
         if (activeMode.value === "command") {
-          // VS Code: a command is found by its title in the UI language and by its English title
+          // VS Code: a command is found by its title in the UI language and by its English title.
+          // Commands contributed by an extension are NOT translated: that text belongs to the
+          // extension, it is not in our language packs, and running it through the fuzzy
+          // translator corrupted it ("Error Lens" -> "Error Len ", "tools" -> "tool ").
           const i18n = window.__MBB_I18N;
           for (const cmd of props.commands) {
-            const local = (i18n && i18n.translateText && i18n.translateText(cmd.title)) || cmd.title;
+            const fromExtension = Boolean(cmd.extensionId);
+            const local = (!fromExtension && i18n && i18n.translateText && i18n.translateText(cmd.title)) || cmd.title;
             const localHit = t ? fuzzy(local, t) : { score: 1, indexes: [] };
             const enHit = t && local !== cmd.title ? fuzzy(cmd.title, t) : null;
             if (t && !localHit && !enHit) continue;
@@ -357,9 +361,9 @@ window.__MBB.define("components/modals/CommandPalette", (_require, _exports, mod
               @mousemove="sel = i"
             >
               <span class="mbb-cp-item-icon" aria-hidden="true"><span :class="row.codicon ? 'ico-emoji' : ''">{{ row.icon }}</span><i v-if="row.codicon" class="ico-code codicon" :class="'codicon-' + row.codicon"></i></span>
-              <span class="mbb-cp-item-label" v-html="row.hl"></span>
-              <span v-if="row.desc" class="mbb-cp-item-desc">{{ row.desc }}</span>
-              <span v-if="row.shortcut" class="mbb-cp-item-key">{{ row.shortcut }}</span>
+              <span class="mbb-cp-item-label" data-i18n-skip v-html="row.hl"></span>
+              <span v-if="row.desc" class="mbb-cp-item-desc" data-i18n-skip>{{ row.desc }}</span>
+              <span v-if="row.shortcut" class="mbb-cp-item-key" data-i18n-skip>{{ row.shortcut }}</span>
             </li>
           </ul>
           <div v-else class="mbb-cp-empty">No matching results</div>
