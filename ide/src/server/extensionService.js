@@ -1426,13 +1426,18 @@ function installOpenVsxPackageRaw({ namespace, name, version = "" }) {
     throw new Error(`Failed to fetch Open VSX metadata: ${metaRes.stdout}`);
   }
   const meta = JSON.parse(String(metaRes.stdout));
-  let runtimeArch = "";
+  /* mbjs:os has os.platform but NOT os.arch (undefined here), so reading the arch from
+   * os.arch() silently defaulted to x64 on every win32 host — on a Windows ARM64 machine
+   * that would fetch the win32-x64 build. detectHostPlatform() reads PROCESSOR_ARCHITECTURE
+   * and normalises x86_64 / aarch64 / x86, which openVsxPlatformKey maps to Open VSX keys. */
+  let hostArch = "";
   try {
-    runtimeArch = typeof os.arch === "function" ? String(os.arch() || "") : "";
+    const host = detectHostPlatform();
+    hostArch = host && host.arch ? String(host.arch) : "";
   } catch {
-    runtimeArch = "";
+    hostArch = "";
   }
-  const downloadUrl = selectVsixDownload(meta, openVsxPlatformKey(os.platform, runtimeArch));
+  const downloadUrl = selectVsixDownload(meta, openVsxPlatformKey(os.platform, hostArch));
   if (!downloadUrl) {
     throw new Error("Open VSX metadata did not include a .vsix download URL.");
   }

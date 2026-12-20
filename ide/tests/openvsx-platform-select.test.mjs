@@ -82,7 +82,12 @@ const fnEnd = source.indexOf("\nexport function installFromOpenVsx", fnStart);
 const raw = fnStart >= 0 && fnEnd > fnStart ? source.slice(fnStart, fnEnd) : "";
 ok("installOpenVsxPackageRaw found", raw.length > 0);
 ok("calls selectVsixDownload with the host platform key", /selectVsixDownload\(\s*meta\s*,\s*openVsxPlatformKey\(/.test(raw));
-ok("derives host key from os.platform/os.arch, not process", /openVsxPlatformKey\(os\.platform/.test(raw) && /os\.arch/.test(raw) && !/process\.(platform|arch)/.test(raw));
+ok("derives host key from os.platform + detected host arch, not process", /openVsxPlatformKey\(os\.platform/.test(raw) && /detectHostPlatform\(\)/.test(raw) && !/process\.(platform|arch)/.test(raw));
+// mbjs:os exposes no os.arch (probed: typeof os.arch === "undefined"), so relying on it
+// made every win32 host fall back to x64 — an ARM64 Windows box would fetch the x64 build.
+// Check executable code only: the explanatory comment in extensionService.js names os.arch.
+const rawCode = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+ok("does not rely on os.arch in code (undefined in mbjs)", !/os\.arch/.test(rawCode));
 ok("does not read meta.files.download directly anymore", !/meta\.files\?\.download/.test(raw));
 ok("keeps the version-specific metadata URL", /const metaUrl = ver\s*\?/.test(raw) && /\/\$\{encodeURIComponent\(ver\)\}/.test(raw));
 
