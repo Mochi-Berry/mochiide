@@ -10,6 +10,7 @@ import { detectHostPlatform } from "../resolver/archGuard.js";
 import { WORKSPACE_ROOT } from "../../../server/paths.js";
 import { createBufferModule } from "./buffer.js";
 import { createPunycodeModule } from "./punycode.js";
+import { URLImpl, URLSearchParamsImpl } from "./url-polyfill.js";
 
 function normalizeSlashes(p) {
   return String(p || "").replace(/\\/g, "/");
@@ -90,6 +91,39 @@ export function createPathModule() {
     },
     isAbsolute(p) {
       return /^(?:[A-Za-z]:)?[\\/]/.test(String(p || ""));
+    },
+    /* path.parse / relative / format / toNamespacedPath — path-scurry (used by glob and by
+     * redhat.vscode-xml) calls these during construction; without them activation died with
+     * "not a function" inside parseRootPath. */
+    parse(p) {
+      const clean = normalizeSlashes(p);
+      const drive = /^[A-Za-z]:/.exec(clean)?.[0] || "";
+      const rest = drive ? clean.slice(drive.length) : clean;
+      const idx = rest.lastIndexOf("/");
+      const dir = idx >= 0 ? rest.slice(0, idx) || "/" : "";
+      const base = rest.slice(idx + 1) || (drive ? "" : rest);
+      const dot = base.lastIndexOf(".");
+      const ext = dot > 0 ? base.slice(dot) : "";
+      const name = ext ? base.slice(0, -ext.length) : base;
+      const root = drive ? `${drive}/` : clean.startsWith("/") ? "/" : "";
+      return { root, dir: drive && dir === "/" ? `${drive}/` : drive ? `${drive}${dir}` : dir, base, ext, name };
+    },
+    format(obj = {}) {
+      const dir = obj.dir || obj.root || "";
+      const base = obj.base || `${obj.name || ""}${obj.ext || ""}`;
+      if (!dir) return base;
+      return `${normalizeSlashes(dir).replace(/\/+$/, "")}/${base}`;
+    },
+    relative(from, to) {
+      const a = pathMod.resolve(from).split("/").filter(Boolean);
+      const b = pathMod.resolve(to).split("/").filter(Boolean);
+      let i = 0;
+      while (i < a.length && i < b.length && a[i] === b[i]) i++;
+      const up = new Array(a.length - i).fill("..");
+      return [...up, ...b.slice(i)].join("/");
+    },
+    toNamespacedPath(p) {
+      return String(p || "");
     }
   };
   pathMod.posix = pathMod;
@@ -601,19 +635,23 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
   };
 
   const urlMod = {
-    pathToFileURL: (p) => new URL(`file:///${normalizeSlashes(p).replace(/^\/+/, "")}`),
+    pathToFileURL: (p) => new URLImpl(`file:///${normalizeSlashes(p).replace(/^\/+/, "")}`),
     fileURLToPath: (u) => {
       const p = decodeURIComponent(String(u).replace(/^file:\/\/\/?/, ""));
       return /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("/") ? p : `/${p}`;
     },
     parse: (u) => {
       try {
-        const parsed = new URL(String(u));
+        const parsed = new URLImpl(String(u));
         return { href: parsed.href, protocol: parsed.protocol, host: parsed.host, pathname: parsed.pathname, search: parsed.search };
       } catch {
         return { href: String(u), pathname: String(u) };
       }
-    }
+    },
+    URL: URLImpl,
+    URLSearchParams: URLSearchParamsImpl,
+    domainToASCII: (d) => String(d || ""),
+    domainToUnicode: (d) => String(d || "")
   };
 
   class BaseStream extends eventsMod.EventEmitter {
@@ -743,15 +781,29 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     })(),
     v8: { getHeapStatistics: () => ({ total_heap_size: 0, used_heap_size: 0, heap_size_limit: 0 }) },
     vm: { runInThisContext: (code) => (0, eval)(code), Script: class Script { constructor(c) { this.c = c; } runInThisContext() { return (0, eval)(this.c); } } },
-    module: { builtinModules: [], createRequire: () => (id) => { throw new Error(`Cannot find module '${id}'`); } },
+    /* `createRequire(url)` must resolve inside the extension's own module graph, which only
+     * the host knows. The host installs a resolver through setCreateRequireFactory() before
+     * evaluating a module; the fallback keeps a bare require("module") from failing opaquely. */
+    module: {
+      builtinModules: [],
+      createRequire: (fromUrl) => {
+        const factory = createNodeBuiltinMap.createRequireFactory;
+        if (typeof factory === "function") return factory(String(fromUrl || ""));
+        const fail = (id) => {
+          throw new Error(`Cannot find module '${id}'`);
+        };
+        fail.resolve = fail;
+        return fail;
+      }
+    },
     constants: {},
     http: httpStub,
     https: httpStub,
     zlib: { createGunzip: () => new BaseStream(), createGzip: () => new BaseStream() },
     tty: { isatty: () => false },
     querystring: {
-      parse: (s) => Object.fromEntries(new URLSearchParams(String(s || ""))),
-      stringify: (o) => new URLSearchParams(o || {}).toString()
+      parse: (s) => Object.fromEntries(new URLSearchParamsImpl(String(s || ""))),
+      stringify: (o) => new URLSearchParamsImpl(o || {}).toString()
     },
     string_decoder: {
       StringDecoder: class { write(b) { return String(b); } end() { return ""; } }
@@ -773,7 +825,7 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
   const setImmediateFn = (fn, ...args) => setTimeout(() => fn(...args), 0);
   const clearImmediateFn = (id) => clearTimeout(id);
 
-  return {
+  const api = {
     processObj,
     Buffer: bufferPolyfill,
     setImmediate: setImmediateFn,
@@ -783,4 +835,12 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
       return builtins[clean] || null;
     }
   };
+
+  /* The host installs this before evaluating each module so `require("module").createRequire(url)`
+   * resolves relative to that module, not to the server process. */
+  api.setCreateRequireFactory = (factory) => {
+    createNodeBuiltinMap.createRequireFactory = factory;
+  };
+
+  return api;
 }

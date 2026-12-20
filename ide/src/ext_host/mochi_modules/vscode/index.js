@@ -125,12 +125,45 @@ export function createVscodeApiShim({
     Text: 0, Method: 1, Function: 2, Constructor: 3, Field: 4, Variable: 5,
     Class: 6, Interface: 7, Module: 8, Property: 9, Unit: 10, Value: 11, Enum: 12, Keyword: 13
   };
-  const CodeActionKind = {
-    Empty: { value: "" },
-    QuickFix: { value: "quickfix" },
-    Refactor: { value: "refactor" },
-    Source: { value: "source" }
-  };
+  /* CodeActionKind is a small class in VS Code: kinds are comparable strings that can be
+   * extended with append()/prepend(). Prettier builds
+   * `CodeActionKind.SourceFixAll.append("prettier")` at class-body evaluation time, so a
+   * plain object literal without append() failed activation with "not a function". */
+  class CodeActionKind {
+    constructor(value) {
+      this.value = String(value || "");
+    }
+    append(part) {
+      const suffix = String(part || "");
+      return new CodeActionKind(this.value ? `${this.value}.${suffix}` : suffix);
+    }
+    prepend(part) {
+      const prefix = String(part || "");
+      return new CodeActionKind(this.value ? `${prefix}.${this.value}` : prefix);
+    }
+    contains(other) {
+      const o = other instanceof CodeActionKind ? other.value : String(other || "");
+      if (this.value === o) return true;
+      return Boolean(this.value) && o.startsWith(`${this.value}.`);
+    }
+    intersects(other) {
+      const o = other instanceof CodeActionKind ? other.value : String(other || "");
+      return this.contains(o) || (o ? this.value.startsWith(`${o}.`) : false);
+    }
+    toString() {
+      return this.value;
+    }
+  }
+  CodeActionKind.Empty = new CodeActionKind("");
+  CodeActionKind.QuickFix = new CodeActionKind("quickfix");
+  CodeActionKind.Refactor = new CodeActionKind("refactor");
+  CodeActionKind.RefactorExtract = new CodeActionKind("refactor.extract");
+  CodeActionKind.RefactorInline = new CodeActionKind("refactor.inline");
+  CodeActionKind.RefactorRewrite = new CodeActionKind("refactor.rewrite");
+  CodeActionKind.Source = new CodeActionKind("source");
+  CodeActionKind.SourceOrganizeImports = new CodeActionKind("source.organizeImports");
+  CodeActionKind.SourceFixAll = new CodeActionKind("source.fixAll");
+  CodeActionKind.Notebook = new CodeActionKind("notebook");
 
   class CancellationTokenSource {
     constructor() {

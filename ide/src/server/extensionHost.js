@@ -145,6 +145,117 @@ function packageHasExports(pkgDir) {
   }
 }
 
+/* Some extensions ship a real ES module (package.json has "type": "module", or the entry
+ * uses top-level import/export). esbenp.prettier-vscode 12.x is one of them, and loading
+ * that text through `new Function` dies with "Unexpected token '{'".
+ *
+ * A full ESM loader is not needed: the bundles esbuild/rollup emit only use *static*
+ * `import ... from "x"` headers and a trailing `export { a, b }`. Rewriting those into
+ * `require()` calls keeps the module graph identical while staying inside the CJS host.
+ * Anything the transform cannot prove safe (dynamic import(), import.meta, top-level
+ * await) bails out and is reported instead of producing a half-working module. */
+const IMPORT_RE = /^[ \t]*import\s+(?:([\s\S]*?)\s+from\s+)?["']([^"']+)["'];?[ \t]*$/gm;
+
+export function isEsModuleSource(source, packageJson = null) {
+  if (packageJson && packageJson.type === "module") return true;
+  return /(^|\n)[ \t]*(import\s+[^;\n]*\sfrom\s+["']|export\s+(default|const|function|class|\{))/.test(source);
+}
+
+function importClauseToRequire(clause, specifier) {
+  /* Deliberately *not* named `require`: Node-style ESM bundles (prettier's index.mjs)
+   * declare their own `const require = createRequire(import.meta.url)` at the top, which
+   * collides with a `require` parameter and fails with "Identifier 'require' has already
+   * been declared". __esmRequire is bound to the host loader in the wrapper. */
+  const req = `__esmRequire(${JSON.stringify(specifier)})`;
+  const text = String(clause || "").trim();
+  // `import "./x"` only needs the module evaluated, not its exports.
+  if (!text) return `${req};`;
+
+  // import "./x"  |  import "x"
+  const parts = [];
+  let rest = text;
+
+  // named imports: { a, b as c }
+  const namedMatch = /\{([\s\S]*?)\}/.exec(rest);
+  if (namedMatch) {
+    const names = namedMatch[1]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => {
+        const [orig, alias] = s.split(/\s+as\s+/).map((x) => x.trim());
+        return alias && alias !== orig ? `${orig}: ${alias}` : orig;
+      });
+    if (names.length) parts.push(`const { ${names.join(", ")} } = __esmNamespace(${req});`);
+    rest = rest.replace(namedMatch[0], "").trim();
+  }
+
+  // namespace import: * as ns
+  const nsMatch = /\*\s+as\s+([A-Za-z_$][\w$]*)/.exec(rest);
+  if (nsMatch) {
+    parts.push(`const ${nsMatch[1]} = __esmNamespace(${req});`);
+    rest = rest.replace(nsMatch[0], "").trim();
+  }
+
+  // default import: ident  (may coexist with named)
+  const defMatch = /^([A-Za-z_$][\w$]*)\s*,?\s*$/.exec(rest);
+  if (defMatch) {
+    parts.push(`const ${defMatch[1]} = __esmDefault(${req});`);
+  }
+
+  if (!parts.length) return `__esmNamespace(${req});`;
+  return parts.join(" ");
+}
+
+export function transpileEsModule(source, metaUrl = "") {
+  // `import.meta.url` is the only meta property ESM bundles in the wild use, and it is
+  // exactly the file URL of the module being evaluated, so it becomes a literal.
+  if (/\bimport\.meta\b(?!\.url)/.test(source)) {
+    throw new Error("ES module uses import.meta properties beyond import.meta.url");
+  }
+  // Only a genuine top-level await is unsupported. `await import("x")` inside an async
+  // function is normal (prettier lazily loads its "prettier" package that way).
+  if (/(^|\n)await\s/.test(source)) {
+    throw new Error("ES module awaits at the top level, which the extension host cannot emulate");
+  }
+
+  let out = source.replace(IMPORT_RE, (_m, clause, specifier) => importClauseToRequire(clause, specifier));
+
+  // import.meta.url -> the module's own file URL (as a string literal)
+  if (metaUrl) {
+    out = out.replace(/\bimport\.meta\.url\b/g, JSON.stringify(metaUrl));
+  }
+
+  /* Dynamic `import("pkg")` cannot resolve bare specifiers in this runtime, but the host's
+   * require can. Route every dynamic import through a helper: package names and "vscode"
+   * go through require(), file URLs fall back to the runtime's own import(). */
+  out = out.replace(/\bimport\s*\(/g, "__esmDynamicImport(");
+
+  // export { a, b as c };
+  out = out.replace(/(^|\n)[ \t]*export\s*\{([^}]*)\}\s*;?/g, (_m, lead, names) => {
+    const pairs = names
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => {
+        const [orig, alias] = s.split(/\s+as\s+/).map((x) => x.trim());
+        return [orig, alias || orig];
+      });
+    return `${lead}${pairs.map(([o, a]) => `exports.${a} = ${o};`).join(" ")}`;
+  });
+
+  // export default <expr>;
+  out = out.replace(/(^|\n)[ \t]*export\s+default\s+/g, "$1exports.default = ");
+
+  // export const/let/var/function/class Name
+  out = out.replace(/(^|\n)[ \t]*export\s+((?:const|let|var|function\*?|class|async\s+function\*?)\s+([A-Za-z_$][\w$]*))/g, "$1$2\n$1exports.$3 = $3;");
+
+  if (/(^|\n)[ \t]*(?:import|export)\s/.test(out)) {
+    throw new Error("ES module contains import/export syntax the extension host cannot rewrite");
+  }
+  return out;
+}
+
 export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROOT) {
   const extId = extRecord.id;
   if (!extRecord.compatible) {
@@ -251,66 +362,132 @@ export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROO
     moduleCache.set(cleanPath, mod);
     const modDir = pathMod.dirname(cleanPath);
 
-    const localRequire = (specifier) => {
-      if (specifier === "vscode") {
-        resolvedModules.push("vscode -> mochi_modules/vscode");
-        return vscodeApi;
-      }
-
-      const builtin = nodeCompat.resolve(specifier);
-      if (builtin) {
-        resolvedModules.push(`${specifier} -> mochi_modules/node-compat`);
-        return builtin;
-      }
-
-      const targetPath = resolveModulePath(specifier, modDir);
-      if (!targetPath) {
-        noteGap("node-module", specifier, { extension: extId, from: modDir });
-        throw new Error(`Module '${specifier}' not found (checked node_modules & mochi_modules)`);
-      }
-      resolvedModules.push(`${specifier} -> ${targetPath}`);
-      return loadCjsModule(targetPath);
+    /* A require scoped to an arbitrary directory — needed both for this module and for
+     * `module.createRequire(fileUrl)`, which extensions use to resolve a package from a
+     * *different* folder than the module doing the call (prettier resolves "prettier"
+     * relative to the user's configured module path). */
+    const makeRequireFrom = (fromDir) => {
+      const scoped = (specifier) => {
+        if (specifier === "vscode") {
+          resolvedModules.push("vscode -> mochi_modules/vscode");
+          return vscodeApi;
+        }
+        const builtin = nodeCompat.resolve(specifier);
+        if (builtin) {
+          resolvedModules.push(`${specifier} -> mochi_modules/node-compat`);
+          return builtin;
+        }
+        const targetPath = resolveModulePath(specifier, fromDir);
+        if (!targetPath) {
+          noteGap("node-module", specifier, { extension: extId, from: fromDir });
+          throw new Error(`Module '${specifier}' not found (checked node_modules & mochi_modules)`);
+        }
+        resolvedModules.push(`${specifier} -> ${targetPath}`);
+        return loadCjsModule(targetPath);
+      };
+      scoped.resolve = (specifier) => {
+        if (specifier === "vscode") return "mochi_modules/vscode";
+        if (nodeCompat.resolve(specifier)) return specifier;
+        const targetPath = resolveModulePath(specifier, fromDir);
+        if (!targetPath) throw new Error(`Cannot resolve '${specifier}'`);
+        return targetPath;
+      };
+      scoped.cache = Object.create(null);
+      scoped.main = undefined;
+      return scoped;
     };
 
-    localRequire.resolve = (specifier) => {
-      if (specifier === "vscode") return "mochi_modules/vscode";
-      const targetPath = resolveModulePath(specifier, modDir);
-      if (!targetPath) throw new Error(`Cannot resolve '${specifier}'`);
-      return targetPath;
-    };
+    const localRequire = makeRequireFrom(modDir);
+
+    /* `module.createRequire(...)` from a file URL: resolve inside that file's folder. */
+    nodeCompat.setCreateRequireFactory?.((fromUrl) => {
+      let dir = modDir;
+      const text = String(fromUrl || "");
+      if (text.startsWith("file:")) {
+        try {
+          dir = pathMod.dirname(nodeCompat.resolve("url").fileURLToPath(text));
+        } catch {
+          dir = modDir;
+        }
+      } else if (text) {
+        dir = pathMod.dirname(text);
+      }
+      return makeRequireFrom(dir);
+    });
+
+    mod.require = localRequire;
+    mod.filename = cleanPath;
+    mod.dirname = modDir;
+    mod.createRequire = () => localRequire;
+    mod.createRequireFromPath = () => localRequire;
 
     const hostGlobal = Object.assign(Object.create(globalThis), {
       process: nodeCompat.processObj,
       Buffer: nodeCompat.Buffer,
       setImmediate: nodeCompat.setImmediate,
-      clearImmediate: nodeCompat.clearImmediate
+      clearImmediate: nodeCompat.clearImmediate,
+      /* The runtime has no URL globals; extensions use `new URL(...)` freely. */
+      URL: nodeCompat.resolve("url").URL,
+      URLSearchParams: nodeCompat.resolve("url").URLSearchParams
     });
 
-    const fn = new Function(
-      "require",
-      "module",
-      "exports",
-      "__filename",
-      "__dirname",
-      "process",
-      "Buffer",
-      "global",
-      "setImmediate",
-      "clearImmediate",
-      cleanSource
-    );
-    fn(
-      localRequire,
-      mod,
-      mod.exports,
-      cleanPath,
-      modDir,
-      nodeCompat.processObj,
-      nodeCompat.Buffer,
-      hostGlobal,
-      nodeCompat.setImmediate,
-      nodeCompat.clearImmediate
-    );
+    /* ESM bundles: rewrite the static import/export headers into require() calls. */
+    let sourceToRun = cleanSource;
+    let transformedFromEsm = false;
+    if (/\.(mjs|cjs|js)$/.test(cleanPath) && isEsModuleSource(cleanSource)) {
+      sourceToRun = transpileEsModule(cleanSource, `file:///${cleanPath.replace(/^\/+/, "")}`);
+      transformedFromEsm = true;
+      resolvedModules.push(`${cleanPath} -> esm-transformed`);
+    }
+
+    /* Parameter list depends on the source kind. A real ES module has no CommonJS bindings
+     * at all, and Node-style bundles declare their own (`prettier/index.mjs` starts with
+     * `const require = createRequire(import.meta.url)` and its own `__filename`). Passing
+     * those as wrapper parameters therefore collides ("Identifier '...' has already been
+     * declared"). Rewritten imports go through __esmRequire, so only the helpers and the
+     * globals the runtime lacks need to be injected. */
+    const alwaysParams = {
+      module: mod,
+      exports: mod.exports,
+      process: nodeCompat.processObj,
+      Buffer: nodeCompat.Buffer,
+      global: hostGlobal,
+      setImmediate: nodeCompat.setImmediate,
+      clearImmediate: nodeCompat.clearImmediate,
+      /* Node's `import * as ns` gives an object whose named exports sit on it directly and
+       * which still answers `default`. Wrapping keeps both access styles working. */
+      __esmNamespace: (ns) => (ns && typeof ns === "object" ? Object.assign(Object.create(null), ns) : { default: ns }),
+      __esmDefault: (ns) => (ns && ns.__esModule && "default" in ns ? ns.default : ns && "default" in ns ? ns.default : ns),
+      __esmImportDefault: (ns) => ns,
+      /* Dynamic import: a bare package name ("prettier") or "vscode" cannot be resolved by
+       * the runtime's own import(), so those go through the host require. Everything else
+       * (a file: URL built with pathToFileURL) is a real ES module and uses import(). */
+      __esmDynamicImport: async (specifier) => {
+        const spec = String(specifier || "");
+        const isFilePath = /^(file:|\.{0,2}\/)/i.test(spec);
+        if (!isFilePath) {
+          const loaded = localRequire(spec);
+          return loaded && typeof loaded === "object" ? { ...loaded, default: loaded.default ?? loaded } : { default: loaded };
+        }
+        return import(spec);
+      },
+      __esmRequire: localRequire
+    };
+
+    const params = { ...alwaysParams };
+    if (!transformedFromEsm) {
+      params.require = localRequire;
+      params.__filename = cleanPath;
+      params.__dirname = modDir;
+    } else {
+      /* An ESM file may still use __filename/__dirname (Node allows neither, but bundles do
+       * emit them). Inject them only when the source does not declare its own. */
+      if (!/(^|\n)\s*(?:const|let|var)\s+__filename\b/.test(sourceToRun)) params.__filename = cleanPath;
+      if (!/(^|\n)\s*(?:const|let|var)\s+__dirname\b/.test(sourceToRun)) params.__dirname = modDir;
+    }
+
+    const fn = new Function(...Object.keys(params), sourceToRun);
+    fn(...Object.values(params));
     return mod.exports;
   }
 
