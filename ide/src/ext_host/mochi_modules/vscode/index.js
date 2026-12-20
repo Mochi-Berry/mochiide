@@ -4,9 +4,29 @@
  * and captures runtime outputs/commands so IDE UI can invoke and inspect live extensions.
  */
 import { createEventsModule } from "../node-compat/index.js";
+import { exec } from "../../../../vendor/sevm/node_modules/mochinode/index.js";
 import { WORKSPACE_ROOT } from "../../../server/paths.js";
 
 const { EventEmitter: NodeEmitter } = createEventsModule();
+const IS_WINDOWS_HOST = /^[A-Za-z]:/.test(String(WORKSPACE_ROOT)) || String(WORKSPACE_ROOT).startsWith("\\\\");
+
+/* Open a link in the user's browser: there is no webview surface yet, so external
+ * preview and embedded-preview URLs both land there. */
+async function openExternalUri(target) {
+  const url = typeof target === "string"
+    ? target
+    : target && typeof target.toString === "function"
+      ? target.toString(true)
+      : String(target || "");
+  if (!/^(https?|file):/i.test(url)) return false;
+  try {
+    if (IS_WINDOWS_HOST) exec(`cmd /c start "" "${url.replace(/"/g, "%22")}"`);
+    else exec(`xdg-open "${url.replace(/"/g, '\\"')}"`);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function createVscodeApiShim({
   extensionId = "unknown.extension",
@@ -375,6 +395,58 @@ export function createVscodeApiShim({
     setStatusBarMessage: () => new Disposable(() => {}),
     createTextEditorDecorationType: () => ({ key: "dec", dispose: () => {} }),
     registerWebviewViewProvider: () => new Disposable(() => {}),
+    /* No webview surface in the workbench yet. Extensions that create a panel still
+     * need the object; the embedded live preview wrapper contains the served URL in
+     * an iframe, so the browser opens that URL when html is assigned. */
+    createWebviewPanel(viewType, title, showOptions, options) {
+      const messageListeners = [];
+      const disposeListeners = [];
+      let html = "";
+      return {
+        viewType: String(viewType),
+        title: String(title || ""),
+        active: true,
+        visible: true,
+        options: options || {},
+        iconPath: undefined,
+        webview: {
+          options: (options && options.webviewOptions) || {},
+          cspSource: "",
+          asWebviewUri: (uri) => uri,
+          get html() {
+            return html;
+          },
+          set html(value) {
+            html = String(value == null ? "" : value);
+            const match = /https?:\/\/(?:127\.0\.0\.1|localhost):\d+[^"'\s<>]*/.exec(html);
+            if (match) openExternalUri(match[0]);
+          },
+          onDidReceiveMessage: (cb) => {
+            messageListeners.push(cb);
+            return new Disposable(() => {
+              const i = messageListeners.indexOf(cb);
+              if (i >= 0) messageListeners.splice(i, 1);
+            });
+          },
+          postMessage: async () => true
+        },
+        onDidDispose: (cb) => {
+          disposeListeners.push(cb);
+          return new Disposable(() => {});
+        },
+        onDidChangeViewState: () => new Disposable(() => {}),
+        reveal: () => {},
+        dispose: () => {
+          for (const cb of disposeListeners) {
+            try {
+              cb();
+            } catch {
+              /* panel dispose listeners must not break the host */
+            }
+          }
+        }
+      };
+    },
     registerCustomEditorProvider: () => new Disposable(() => {}),
     registerTreeDataProvider: () => new Disposable(() => {}),
     createTreeView: () => ({
@@ -813,7 +885,7 @@ export function createVscodeApiShim({
     createTelemetryLogger: () => ({ logUsage() {}, logError() {}, dispose() {}, isUsageEnabled: false, isErrorsEnabled: false, onDidChangeEnableStates: () => new Disposable(() => {}) }),
     onDidChangeTelemetryEnabled: () => new Disposable(() => {}),
     clipboard: { readText: async () => "", writeText: async () => {} },
-    openExternal: async () => true,
+    openExternal: openExternalUri,
     asExternalUri: async (u) => u,
     logLevel: 3,
     onDidChangeLogLevel: () => new Disposable(() => {})

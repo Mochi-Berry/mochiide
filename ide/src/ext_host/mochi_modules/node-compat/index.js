@@ -269,10 +269,29 @@ export function createFsModule() {
       if (!st) throw new Error(`ENOENT: no such file or directory, stat '${target}'`);
       const mode = Number(st.mode || 0);
       const isDir = (mode & os.S_IFMT) === os.S_IFDIR;
+      const mtimeMs = Number(st.mtime || 0);
+      /* Node's Stats carries Date objects, not just the ms number: live-server's
+       * directory index calls stat.mtime.getMonth() and died on undefined. */
+      const mtime = new Date(mtimeMs || Date.now());
       return {
         size: Number(st.size || 0),
         mode,
-        mtimeMs: Number(st.mtime || 0),
+        mtimeMs,
+        mtime,
+        atimeMs: mtimeMs,
+        atime: mtime,
+        ctimeMs: mtimeMs,
+        ctime: mtime,
+        birthtimeMs: mtimeMs,
+        birthtime: mtime,
+        dev: 0,
+        ino: 0,
+        nlink: 1,
+        uid: 0,
+        gid: 0,
+        rdev: 0,
+        blksize: 4096,
+        blocks: 0,
         isFile: () => !isDir,
         isDirectory: () => isDir,
         isSymbolicLink: () => false
@@ -874,6 +893,27 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
   BaseStream.Transform = BaseStream;
   BaseStream.PassThrough = BaseStream;
   BaseStream.default = BaseStream;
+  /* `Readable.from(iterable)` feeds generated pages (live-server's directory index
+   * is a Buffer): collect the chunks, then replay them through pipe(). */
+  BaseStream.from = (iterable) => {
+    const s = new BaseStream();
+    const chunks = [];
+    if (iterable !== null && iterable !== undefined && (typeof iterable === "string" || ArrayBuffer.isView(iterable))) {
+      /* a Buffer iterates as byte numbers: keep it as one chunk so write() can
+       * decode it as UTF-8 instead of receiving a number per byte */
+      chunks.push(iterable);
+    } else if (iterable !== null && iterable !== undefined && typeof iterable[Symbol.iterator] === "function") {
+      for (const chunk of iterable) chunks.push(chunk);
+    } else if (iterable !== null && iterable !== undefined) {
+      chunks.push(iterable);
+    }
+    s.pipe = (dest) => {
+      for (const chunk of chunks) dest.write(chunk);
+      dest.end();
+      return dest;
+    };
+    return s;
+  };
   /* Node exposes these on the stream module itself and bundles destructure them
    * (shellcheck: `const { getDefaultHighWaterMark: Btn } = ...`). Node 22+ uses 64 KiB
    * for byte streams and 16 objects for object mode. */
@@ -938,6 +978,23 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
 
   const isIPv4 = (s) => /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(String(s));
   const isIPv6 = (s) => /^[0-9a-fA-F:]+$/.test(String(s)) && String(s).includes(":");
+  /* Probe sockets (`new net.Socket().connect(port)` to find a free port) get an
+   * asynchronous "error", which callers treat as "nothing is listening here". */
+  function SocketShim() {
+    BaseStream.call(this);
+    this.timeout = 0;
+  }
+  SocketShim.prototype = Object.create(BaseStream.prototype);
+  SocketShim.prototype.constructor = SocketShim;
+  SocketShim.prototype.connect = function connect() {
+    setTimeout(() => this.emit("error", new Error("no real sockets in the extension host")), 0);
+    return this;
+  };
+  SocketShim.prototype.setTimeout = function setTimeoutShim(ms, cb) {
+    this.timeout = ms;
+    if (typeof cb === "function") this.once("timeout", cb);
+    return this;
+  };
   const netMod = {
     isIPv4,
     isIPv6,
@@ -951,7 +1008,7 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
       ref() { return this; }
       get listening() { return !!this._listening; }
     },
-    Socket: BaseStream,
+    Socket: SocketShim,
     createServer: (...args) => { const srv = new netMod.Server(); const cb = args.find((x) => typeof x === "function"); if (cb) srv.on("connection", cb); return srv; },
     connect: () => new BaseStream()
   };
@@ -975,8 +1032,199 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
       return new BaseStream();
     }
   }
+  /* ------------------------------------------------------------------ HTTP
+   * Extensions get a real HTTP server when the tree ships the mochinode_net engine
+   * plugin (every deployed tree does; plain-Node tests do not). The shim is imported
+   * lazily so importing node-compat never needs the native module, and Node-shaped
+   * req/res are adapted onto its parsed-request surface. WebSocket upgrades are not
+   * supported by the plugin: live preview serves pages, live reload stays off. */
+  function fileUrlPath(u) {
+    let p = decodeURIComponent(String(u || "").replace(/^file:\/\//i, ""));
+    if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1);
+    return p.replace(/\\/g, "/");
+  }
+  function extensionHostIdeRoot() {
+    const parts = fileUrlPath(import.meta.url).split("/").filter(Boolean);
+    const root = parts.slice(0, -5).join("/");
+    return /^[A-Za-z]:$/.test(parts[0] || "") ? root : "/" + root;
+  }
+
+  function nodeRequestFrom(raw) {
+    const req = new BaseStream();
+    req.method = raw.method;
+    req.url = raw.url;
+    req.headers = raw.headers || {};
+    req.httpVersion = raw.version || "1.1";
+    req.rawHeaders = [];
+    req.socket = new BaseStream();
+    req.connection = req.socket;
+    req.setEncoding = () => req;
+    req.pause = () => req;
+    req.resume = () => req;
+    const body = raw.body || "";
+    setTimeout(() => {
+      try {
+        if (body) req.emit("data", body);
+        req.emit("end");
+      } catch {
+        /* a request listener threw: the response adapter reports it */
+      }
+    }, 0);
+    return req;
+  }
+
+  function nodeResponseFrom(raw) {
+    const chunks = [];
+    const headers = {};
+    let status = 200;
+    let sent = false;
+    const rawEnd = raw.end.bind(raw);
+    const res = new BaseStream();
+    const flush = () => {
+      if (sent) return;
+      sent = true;
+      raw.statusCode = status;
+      for (const name of Object.keys(headers)) {
+        try {
+          raw.setHeader(name, headers[name]);
+        } catch {
+          /* invalid header value: drop it rather than kill the response */
+        }
+      }
+      rawEnd(chunks.join(""));
+      if (typeof res.__onDone === "function") res.__onDone();
+    };
+    Object.defineProperty(res, "statusCode", {
+      get: () => status,
+      set: (v) => {
+        status = Number(v) || 200;
+      }
+    });
+    res.statusMessage = "";
+    res.headersSent = false;
+    res.setHeader = (name, value) => {
+      headers[String(name)] = value;
+      return res;
+    };
+    res.getHeader = (name) => headers[String(name)];
+    res.getHeaders = () => ({ ...headers });
+    res.removeHeader = (name) => {
+      delete headers[String(name)];
+    };
+    res.writeHead = (code, a, b) => {
+      status = Number(code) || 200;
+      if (Array.isArray(a)) {
+        for (let i = 0; i + 1 < a.length; i += 2) headers[String(a[i])] = a[i + 1];
+        if (b && typeof b === "object") Object.assign(headers, b);
+      } else if (a && typeof a === "object") {
+        Object.assign(headers, a);
+      }
+      res.headersSent = true;
+      return res;
+    };
+    res.write = (chunk, encoding, cb) => {
+      if (chunk !== undefined && chunk !== null && typeof chunk !== "function") {
+        chunks.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
+      }
+      const done = typeof encoding === "function" ? encoding : cb;
+      if (typeof done === "function") setTimeout(done, 0);
+      return true;
+    };
+    res.end = (chunk, encoding, cb) => {
+      if (chunk !== undefined && chunk !== null && typeof chunk !== "function") {
+        chunks.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
+      }
+      const done = typeof chunk === "function" ? chunk : typeof encoding === "function" ? encoding : cb;
+      flush();
+      if (typeof done === "function") setTimeout(done, 0);
+      return res;
+    };
+    res.flushHeaders = () => {};
+    return res;
+  }
+
+  function createHttpServer(...args) {
+    let requestHandler = args.find((x) => typeof x === "function") || null;
+    const server = new eventsMod.EventEmitter();
+    let address = null;
+    let boundPort = 0;
+    server.on("request", (h) => {
+      requestHandler = h;
+    });
+    server.listen = (...listenArgs) => {
+      const cb = listenArgs.find((x) => typeof x === "function");
+      let port = 0;
+      for (const a of listenArgs) {
+        if (typeof a === "number") {
+          port = a;
+          break;
+        }
+        if (a && typeof a === "object" && a.port !== undefined) {
+          port = Number(a.port) || 0;
+          break;
+        }
+      }
+      /* a caller that asked for "any port" still needs a stable URL to open */
+      boundPort = port || 3000 + Math.floor(Math.random() * 1000);
+      const inert = () => {
+        address = { port: boundPort, address: "127.0.0.1", family: "IPv4" };
+        setTimeout(() => {
+          if (cb) cb();
+          server.emit("listening");
+        }, 0);
+      };
+      import(extensionHostIdeRoot() + "/vendor/sevm/node_modules/net/index.js")
+        .then((mod) => {
+          if (!requestHandler) {
+            inert();
+            return;
+          }
+          const nativeServer = mod.createServer(async (rawReq, rawRes) => {
+            const req = nodeRequestFrom(rawReq);
+            const res = nodeResponseFrom(rawRes);
+            const done = new Promise((resolve) => {
+              res.__onDone = resolve;
+            });
+            try {
+              await requestHandler(req, res);
+            } catch (err) {
+              console.error("[ext-host http]", (err && err.stack) || err);
+              try {
+                rawRes.statusCode = 500;
+                rawRes.end(String((err && err.message) || err));
+              } catch {
+                /* connection already closed */
+              }
+            }
+            /* Node handlers often start async work without returning it: hold the
+               connection until res.end() (or a bounded wait) instead of closing early. */
+            await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 10000))]);
+          });
+          const pending = nativeServer.listen(boundPort, () => {
+            address = { port: boundPort, address: "127.0.0.1", family: "IPv4" };
+            if (cb) cb();
+            server.emit("listening");
+          });
+          if (pending && typeof pending.catch === "function") pending.catch(inert);
+        })
+        .catch(inert);
+      return server;
+    };
+    server.close = (cb) => {
+      address = null;
+      if (cb) setTimeout(cb, 0);
+      return server;
+    };
+    server.address = () => address;
+    server.unref = () => server;
+    server.ref = () => server;
+    Object.defineProperty(server, "listening", { get: () => Boolean(address) });
+    return server;
+  }
+
   const httpStub = {
     Agent: HttpAgent,
+    createServer: createHttpServer,
     globalAgent: new HttpAgent(),
     STATUS_CODES: {
       200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently", 302: "Found",
@@ -1218,7 +1466,30 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     "node:punycode": createPunycodeModule()
   };
 
-  fsMod.createReadStream = () => new BaseStream();
+  /* Static file servers (ms-vscode.live-server) pipe a read stream into the HTTP
+   * response; the old empty BaseStream sent zero bytes. Reading is synchronous under
+   * the hood, so pipe() streams the file in chunks and ends the destination. */
+  fsMod.createReadStream = (filePath, options = {}) => {
+    const rs = new BaseStream();
+    rs.path = String(filePath);
+    rs.pipe = (dest) => {
+      try {
+        const data = fsMod.readFileSync(rs.path, options && options.encoding ? options.encoding : null);
+        const chunkSize = 64 * 1024;
+        if (typeof data === "string") {
+          for (let i = 0; i < data.length; i += chunkSize) dest.write(data.slice(i, i + chunkSize));
+        } else {
+          for (let i = 0; i < data.length; i += chunkSize) dest.write(data.subarray(i, i + chunkSize));
+        }
+        dest.end();
+      } catch (err) {
+        rs.emit("error", err);
+        if (dest && typeof dest.emit === "function") dest.emit("error", err);
+      }
+      return dest;
+    };
+    return rs;
+  };
   fsMod.createWriteStream = () => new BaseStream();
   fsMod.ReadStream = BaseStream;
   fsMod.WriteStream = BaseStream;
