@@ -270,9 +270,12 @@ const metaOut = transpileEsModule("if (import.meta.main) run(); const d = import
 ok("import.meta.main becomes false", /if \(false\) run\(\)/.test(metaOut), metaOut);
 ok("import.meta.dirname becomes the module folder", metaOut.includes('"E:/x/dist"'), metaOut);
 ok("import.meta.filename becomes the module path", metaOut.includes('"E:/x/dist/extension.js"'), metaOut);
+const metaResolveOut = transpileEsModule("const r = import.meta.resolve('./x.mjs'); const b = import.meta.resolve('prettier');", "file:///E:/x/dist/extension.js");
+ok("import.meta.resolve becomes a function", /const r = \(\(s\) =>/.test(metaResolveOut), metaResolveOut);
+ok("import.meta.resolve keeps bare specifiers", /if \(!v\.startsWith\("\."\)\) return v/.test(metaResolveOut), metaResolveOut);
 ok("import.meta beyond the supported set is rejected", (() => {
   try {
-    transpileEsModule("const x = import.meta.resolve('a');", "file:///E:/x/a.js");
+    transpileEsModule("const x = import.meta.hot;", "file:///E:/x/a.js");
     return false;
   } catch {
     return true;

@@ -233,7 +233,7 @@ export function transpileEsModule(source, metaUrl = "") {
    * loads through require() is never the entry point, so main is false. */
   const metaProps = new Set();
   for (const match of source.matchAll(/\bimport\.meta\.([A-Za-z_$][\w$]*)/g)) metaProps.add(match[1]);
-  const supportedMeta = ["url", "main", "dirname", "filename"];
+  const supportedMeta = ["url", "main", "dirname", "filename", "resolve"];
   const unsupportedMeta = [...metaProps].filter((prop) => !supportedMeta.includes(prop));
   if (unsupportedMeta.length) {
     throw new Error(`ES module uses unsupported import.meta properties: ${unsupportedMeta.join(", ")}`);
@@ -256,6 +256,14 @@ export function transpileEsModule(source, metaUrl = "") {
     const metaPath = decodeURIComponent(String(metaUrl).replace(/^file:\/\/\/?/i, "")).replace(/^\/+/, "");
     out = out.replace(/\bimport\.meta\.dirname\b/g, JSON.stringify(metaPath.replace(/\/[^/]*$/, "")));
     out = out.replace(/\bimport\.meta\.filename\b/g, JSON.stringify(metaPath));
+    /* import.meta.resolve(spec) is synchronous in Node: a URL string. Relative specifiers
+     * are joined onto this module's URL; bare/absolute ones are returned untouched (the
+     * host has no package-import map to consult). prettier/estree.mjs uses it.
+     * ponytail: no node_modules resolution; add it if an extension relies on it. */
+    out = out.replace(
+      /\bimport\.meta\.resolve\b/g,
+      `((s) => { const v = String(s); if (!v.startsWith(".")) return v; const base = ${JSON.stringify(metaUrl)}; return base.slice(0, base.lastIndexOf("/") + 1) + v; })`
+    );
   }
 
   /* Dynamic `import("pkg")` cannot resolve bare specifiers in this runtime, but the host's
