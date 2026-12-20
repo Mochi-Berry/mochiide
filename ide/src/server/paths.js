@@ -143,8 +143,24 @@ export function which(name, execFn) {
   }
 }
 
+/** Prefer a Windows system binary over whatever PATH resolves first.
+ *
+ *  On a machine with Git for Windows installed, `where tar.exe` answers
+ *  C:\Program Files\Git\usr\bin\tar.exe — an MSYS build that reads "E:/..." as
+ *  `tar cf host:path` and fails with "Cannot connect to E: resolve failed". Every
+ *  .vsix install then dies while extracting, even though the archive is fine.
+ *  C:\Windows\System32\tar.exe is bsdtar and handles Windows paths correctly.
+ *  Same story for curl.exe (Git ships its own). */
+function nativeWinTool(exe) {
+  const root = envVar("SystemRoot", "C:\\Windows");
+  const candidate = slash(`${root}/System32/${exe}`);
+  return exists(candidate) ? candidate : exe;
+}
+
 /** Bare tool names: curl/tar ship as curl.exe/tar.exe on Windows 10+, plain names elsewhere. */
-export const TOOL = IS_WINDOWS ? { curl: "curl.exe", tar: "tar.exe" } : { curl: "curl", tar: "tar" };
+export const TOOL = IS_WINDOWS
+  ? { curl: nativeWinTool("curl.exe"), tar: nativeWinTool("tar.exe") }
+  : { curl: "curl", tar: "tar" };
 
 export default {
   PLATFORM, IS_WINDOWS, IDE_ROOT, WORKSPACE_ROOT, SEVM_ROOT, VENDOR_SEVM, NATIVE_EXT, TOOL,

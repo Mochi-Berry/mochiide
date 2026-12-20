@@ -483,8 +483,8 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
     bar.addEventListener("pointerdown", (e) => {
       const btn = e.target.closest(".mbb-xkeys-key");
       if (!btn) return; // leave empty dock space available for scrolling
+      if (btn === floatingButton) return; // preserve the native click on touch devices
       e.preventDefault(); // never take focus (the soft keyboard stays up)
-      if (btn === floatingButton) return;
       stopRepeat();
       if (pinned && !fieldTarget() && doc.activeElement !== catcher) focusCatcher();
 
@@ -517,10 +517,12 @@ window.__MBB.define("services/mobileExtraKeys", (_require, _exports, module) => 
     }
     bar.addEventListener("contextmenu", (e) => e.preventDefault());
     bar.addEventListener("mousedown", (e) => {
-      if (e.target.closest(".mbb-xkeys-key")) e.preventDefault();
+      const btn = e.target.closest(".mbb-xkeys-key");
+      if (btn && btn !== floatingButton) e.preventDefault();
     });
     bar.addEventListener("touchstart", (e) => {
-      if (e.target.closest(".mbb-xkeys-key") && e.cancelable) e.preventDefault();
+      const btn = e.target.closest(".mbb-xkeys-key");
+      if (btn && btn !== floatingButton && e.cancelable) e.preventDefault();
     }, { passive: false });
 
     /* ---------- soft-keyboard letters while CTRL / ALT / SHIFT are armed ---------- */

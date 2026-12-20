@@ -9,6 +9,7 @@ import { exec } from "../../../../vendor/sevm/node_modules/mochinode/index.js";
 import { detectHostPlatform } from "../resolver/archGuard.js";
 import { WORKSPACE_ROOT } from "../../../server/paths.js";
 import { createBufferModule } from "./buffer.js";
+import { createPunycodeModule } from "./punycode.js";
 
 function normalizeSlashes(p) {
   return String(p || "").replace(/\\/g, "/");
@@ -94,6 +95,40 @@ export function createPathModule() {
   pathMod.posix = pathMod;
   pathMod.win32 = pathMod;
   return pathMod;
+}
+
+/* fs.Dirent — what readdirSync({ withFileTypes: true }) yields. The empty placeholder
+ * assigned further down used to satisfy `instanceof` only; `isFile()` / `isDirectory()`
+ * are what real code actually calls. */
+class Dirent {
+  constructor(name, parentPath, isDir, exists) {
+    this.name = String(name);
+    this.parentPath = String(parentPath || "");
+    this.path = this.parentPath;
+    this._isDir = Boolean(isDir);
+    this._exists = exists !== false;
+  }
+  isFile() {
+    return this._exists && !this._isDir;
+  }
+  isDirectory() {
+    return this._exists && this._isDir;
+  }
+  isBlockDevice() {
+    return false;
+  }
+  isCharacterDevice() {
+    return false;
+  }
+  isFIFO() {
+    return false;
+  }
+  isSocket() {
+    return false;
+  }
+  isSymbolicLink() {
+    return false;
+  }
 }
 
 export function createFsModule() {
@@ -220,15 +255,29 @@ export function createFsModule() {
         cb?.(err);
       }
     },
-    readdirSync(target) {
+    readdirSync(target, options) {
       const res = os.readdir(normalizeSlashes(target));
       const list = Array.isArray(res) && Array.isArray(res[0]) ? res[0] : res;
-      return Array.isArray(list) ? list.filter((n) => n !== "." && n !== "..") : [];
+      const names = Array.isArray(list) ? list.filter((n) => n !== "." && n !== "..") : [];
+      /* Node's `{ withFileTypes: true }` returns Dirent objects; tools like nls-style
+       * locale resolution call `entry.isFile()` on them. Ignoring the option made those
+       * die with "not a function", so honour it with a real Dirent. */
+      const withFileTypes = Boolean(options && typeof options === "object" && options.withFileTypes);
+      if (!withFileTypes) return names;
+      const dir = normalizeSlashes(target);
+      return names.map((name) => {
+        const full = `${dir.replace(/\/+$/, "")}/${name}`;
+        const st = statSafe(full);
+        const mode = Number((st && st.mode) || 0);
+        const isDir = st ? (mode & os.S_IFMT) === os.S_IFDIR : false;
+        return new Dirent(name, full, isDir, Boolean(st));
+      });
     },
     readdir(target, optsOrCb, maybeCb) {
       const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
+      const options = typeof optsOrCb === "object" && optsOrCb !== null ? optsOrCb : undefined;
       try {
-        cb?.(null, fsMod.readdirSync(target));
+        cb?.(null, fsMod.readdirSync(target, options));
       } catch (err) {
         cb?.(err);
       }
@@ -313,40 +362,87 @@ export function createFsModule() {
 }
 
 export function createEventsModule() {
-  class EventEmitter {
-    constructor() {
-      this._listeners = new Map();
+  /* Node's EventEmitter is a plain function, not a class: plenty of packages still call
+   * `EventEmitter.call(this)` inside their own constructor to inherit the behaviour
+   * (image-size does exactly that, which is how this stayed hidden until extension
+   * activation reached it). A class throws "class constructors must be invoked with 'new'".
+   * So this stays a function, with the methods on the prototype. */
+  function EventEmitter() {
+    if (!(this instanceof EventEmitter)) {
+      const created = Object.create(EventEmitter.prototype);
+      EventEmitter.apply(created, arguments);
+      return created;
     }
-    on(event, fn) {
-      if (!this._listeners.has(event)) this._listeners.set(event, []);
-      this._listeners.get(event).push(fn);
-      return this;
-    }
-    addListener(event, fn) {
-      return this.on(event, fn);
-    }
-    once(event, fn) {
-      const wrapped = (...args) => {
-        this.off(event, wrapped);
-        fn(...args);
-      };
-      return this.on(event, wrapped);
-    }
-    off(event, fn) {
-      const arr = this._listeners.get(event);
-      if (!arr) return this;
-      this._listeners.set(event, arr.filter((f) => f !== fn));
-      return this;
-    }
-    removeListener(event, fn) {
-      return this.off(event, fn);
-    }
-    emit(event, ...args) {
-      const arr = this._listeners.get(event) || [];
-      for (const fn of [...arr]) fn(...args);
-      return arr.length > 0;
-    }
+    this._listeners = new Map();
+    this._maxListeners = undefined;
   }
+
+  EventEmitter.prototype.on = function on(event, fn) {
+    if (!this._listeners) this._listeners = new Map();
+    if (!this._listeners.has(event)) this._listeners.set(event, []);
+    this._listeners.get(event).push(fn);
+    return this;
+  };
+  EventEmitter.prototype.addListener = function addListener(event, fn) {
+    return this.on(event, fn);
+  };
+  EventEmitter.prototype.prependListener = function prependListener(event, fn) {
+    if (!this._listeners) this._listeners = new Map();
+    if (!this._listeners.has(event)) this._listeners.set(event, []);
+    this._listeners.get(event).unshift(fn);
+    return this;
+  };
+  EventEmitter.prototype.once = function once(event, fn) {
+    const self = this;
+    function wrapped(...args) {
+      self.off(event, wrapped);
+      fn.apply(self, args);
+    }
+    wrapped.listener = fn;
+    return this.on(event, wrapped);
+  };
+  EventEmitter.prototype.off = function off(event, fn) {
+    if (!this._listeners) return this;
+    const arr = this._listeners.get(event);
+    if (!arr) return this;
+    this._listeners.set(event, arr.filter((f) => f !== fn && f.listener !== fn));
+    return this;
+  };
+  EventEmitter.prototype.removeListener = function removeListener(event, fn) {
+    return this.off(event, fn);
+  };
+  EventEmitter.prototype.removeAllListeners = function removeAllListeners(event) {
+    if (!this._listeners) return this;
+    if (event === undefined) this._listeners.clear();
+    else this._listeners.delete(event);
+    return this;
+  };
+  EventEmitter.prototype.listeners = function listeners(event) {
+    return ((this._listeners && this._listeners.get(event)) || []).slice();
+  };
+  EventEmitter.prototype.listenerCount = function listenerCount(event) {
+    return ((this._listeners && this._listeners.get(event)) || []).length;
+  };
+  EventEmitter.prototype.eventNames = function eventNames() {
+    return this._listeners ? [...this._listeners.keys()] : [];
+  };
+  EventEmitter.prototype.setMaxListeners = function setMaxListeners(n) {
+    this._maxListeners = n;
+    return this;
+  };
+  EventEmitter.prototype.getMaxListeners = function getMaxListeners() {
+    return this._maxListeners === undefined ? 10 : this._maxListeners;
+  };
+  EventEmitter.prototype.emit = function emit(event, ...args) {
+    const arr = (this._listeners && this._listeners.get(event)) || [];
+    if (!arr.length && event === "error") {
+      const err = args[0];
+      throw err instanceof Error ? err : new Error(`Unhandled error event: ${String(err)}`);
+    }
+    for (const fn of [...arr]) fn.apply(this, args);
+    return arr.length > 0;
+  };
+
   EventEmitter.EventEmitter = EventEmitter;
   EventEmitter.default = EventEmitter;
   return EventEmitter;
@@ -407,7 +503,30 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     userInfo: () => ({ username: "user", homedir: processObj.env.HOME || customCwd }),
     networkInterfaces: () => ({}),
     totalmem: () => 8 * 1024 * 1024 * 1024,
-    freemem: () => 4 * 1024 * 1024 * 1024
+    freemem: () => 4 * 1024 * 1024 * 1024,
+    /* os.constants.signals — redhat.vscode-xml does
+     * `[...os.constants.signals, ...killSignals].map(...)` at load; with `constants`
+     * undefined it died with "Cannot convert undefined or null to object". */
+    constants: {
+      signals: {
+        SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGILL: 4, SIGTRAP: 5, SIGABRT: 6,
+        SIGBUS: 7, SIGFPE: 8, SIGKILL: 9, SIGUSR1: 10, SIGSEGV: 11, SIGUSR2: 12,
+        SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15, SIGCHLD: 17, SIGCONT: 18, SIGSTOP: 19,
+        SIGTSTP: 20, SIGTTIN: 21, SIGTTOU: 22, SIGURG: 23, SIGXCPU: 24, SIGXFSZ: 25,
+        SIGVTALRM: 26, SIGPROF: 27, SIGWINCH: 28, SIGIO: 29, SIGPWR: 30, SIGSYS: 31
+      },
+      errno: {
+        EPERM: -1, ENOENT: -2, ESRCH: -3, EINTR: -4, EIO: -5, ENXIO: -6, E2BIG: -7,
+        ENOEXEC: -8, EBADF: -9, ECHILD: -10, EAGAIN: -11, ENOMEM: -12, EACCES: -13,
+        EFAULT: -14, EBUSY: -16, EEXIST: -17, EXDEV: -18, ENODEV: -19, ENOTDIR: -20,
+        EISDIR: -21, EINVAL: -22, ENFILE: -23, EMFILE: -24, ENOTTY: -25, EFBIG: -27,
+        ENOSPC: -28, ESPIPE: -29, EROFS: -30, EMLINK: -31, EPIPE: -32, ENAMETOOLONG: -38
+      },
+      priority: {
+        PRIORITY_LOW: 19, PRIORITY_BELOW_NORMAL: 10, PRIORITY_NORMAL: 0,
+        PRIORITY_ABOVE_NORMAL: -7, PRIORITY_HIGH: -14, PRIORITY_HIGHEST: -20
+      }
+    }
   };
 
   const childProcessMod = {
@@ -579,7 +698,49 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     dns: { lookup: (_h, _o, cb) => { const f = typeof _o === "function" ? _o : cb; if (f) setTimeout(() => f(null, "127.0.0.1", 4), 0); }, promises: { lookup: async () => ({ address: "127.0.0.1", family: 4 }) } },
     worker_threads: { isMainThread: true, parentPort: null, workerData: null, threadId: 0, Worker: class Worker { constructor() { throw new Error("worker_threads are not available in the MochiBerry extension host"); } } },
     async_hooks: { AsyncLocalStorage: class AsyncLocalStorage { getStore() { return this._s; } run(s, fn, ...a) { const p = this._s; this._s = s; try { return fn(...a); } finally { this._s = p; } } enterWith(s) { this._s = s; } disable() {} }, createHook: () => ({ enable() { return this; }, disable() { return this; } }), executionAsyncId: () => 1 },
-    diagnostics_channel: { channel: () => ({ hasSubscribers: false, publish() {}, subscribe() {}, unsubscribe() {} }), subscribe() {}, unsubscribe() {} },
+    diagnostics_channel: (() => {
+      /* lru-cache (pulled in by redhat.vscode-xml, C3 and python-envs) evaluates
+       * `diagnostics_channel.tracingChannel("lru-cache")` at module load. With only
+       * `channel()` here that call threw "not a function" and killed activation
+       * before the extension's own code ran. A tracing channel is just a bundle of
+       * five named channels, so hand back the real shape. */
+      const makeChannel = (name) => ({
+        name,
+        hasSubscribers: false,
+        publish() {},
+        subscribe() {
+          return () => {};
+        },
+        unsubscribe() {}
+      });
+      const tracingChannel = (name) => {
+        const channels = {
+          start: makeChannel(`${name}:start`),
+          end: makeChannel(`${name}:end`),
+          asyncStart: makeChannel(`${name}:asyncStart`),
+          asyncEnd: makeChannel(`${name}:asyncEnd`),
+          error: makeChannel(`${name}:error`)
+        };
+        // run the traced fn directly: nothing is subscribed, so tracing must be a no-op
+        const run = (fn) => (...args) => fn(...args);
+        return {
+          name,
+          ...channels,
+          hasSubscribers: false,
+          traceSync: (fn, ctx, ...args) => fn(...args),
+          tracePromise: (fn, ctx, ...args) => Promise.resolve().then(() => fn(...args)),
+          traceCallback: (fn, ctx, ...args) => fn(...args),
+          _run: run
+        };
+      };
+      return {
+        channel: makeChannel,
+        tracingChannel,
+        subscribe() {},
+        unsubscribe() {},
+        hasSubscribers: false
+      };
+    })(),
     v8: { getHeapStatistics: () => ({ total_heap_size: 0, used_heap_size: 0, heap_size_limit: 0 }) },
     vm: { runInThisContext: (code) => (0, eval)(code), Script: class Script { constructor(c) { this.c = c; } runInThisContext() { return (0, eval)(this.c); } } },
     module: { builtinModules: [], createRequire: () => (id) => { throw new Error(`Cannot find module '${id}'`); } },
@@ -597,7 +758,9 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     },
     timers: { setTimeout, clearTimeout, setInterval, clearInterval },
     perf_hooks: { performance: { now: () => Date.now() } },
-    readline: { createInterface: () => new eventsMod.EventEmitter() }
+    readline: { createInterface: () => new eventsMod.EventEmitter() },
+    punycode: createPunycodeModule(),
+    "node:punycode": createPunycodeModule()
   };
 
   fsMod.createReadStream = () => new BaseStream();
@@ -605,7 +768,7 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
   fsMod.ReadStream = BaseStream;
   fsMod.WriteStream = BaseStream;
   fsMod.Stats = class Stats {};
-  fsMod.Dirent = class Dirent {};
+  fsMod.Dirent = Dirent;
 
   const setImmediateFn = (fn, ...args) => setTimeout(() => fn(...args), 0);
   const clearImmediateFn = (id) => clearTimeout(id);

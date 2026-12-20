@@ -70,7 +70,11 @@ export function createVscodeApiShim({
     }
     static file(fsPath) {
       const clean = String(fsPath || "").replace(/\\/g, "/");
-      return new Uri("file", "", clean.startsWith("/") ? clean : `/${clean}`);
+      /* A Windows drive path ("E:/x") must not gain a leading slash: "/E:/x" is not a
+       * path Windows can open, and extensions build their binary path from uri.fsPath
+       * (pyrefly launched "/E:/mochiide/..." and reported "Launching server ... failed"). */
+      const isDrivePath = /^[A-Za-z]:\//.test(clean);
+      return new Uri("file", "", clean.startsWith("/") || isDrivePath ? clean : `/${clean}`);
     }
     static parse(value) {
       const str = String(value || "");
@@ -402,7 +406,36 @@ export function createVscodeApiShim({
     registerTaskProvider: () => new Disposable(() => {})
   };
 
-  const configDefaults = {};
+  const configDefaults = {
+    /* VS Code's own built-in defaults. They are not declared by any extension, but code
+     * reads them directly: markdown-all-in-one does
+     * `Object.entries(getConfiguration().get("search.exclude"))`, and without an object
+     * here that throws "Cannot convert undefined or null to object" during activation. */
+    "search.exclude": {
+      "**/node_modules": true,
+      "**/bower_components": true,
+      "**/*.code-search": true
+    },
+    "files.exclude": {
+      "**/.git": true,
+      "**/.svn": true,
+      "**/.hg": true,
+      "**/CVS": true,
+      "**/.DS_Store": true,
+      "**/Thumbs.db": true
+    },
+    "files.watcherExclude": {
+      "**/.git/objects/**": true,
+      "**/.git/subtree-cache/**": true,
+      "**/node_modules/*/**": true
+    },
+    "editor.tabSize": 4,
+    "editor.insertSpaces": true,
+    "editor.formatOnSave": false,
+    "files.autoSave": "off",
+    "files.eol": "\n",
+    "telemetry.telemetryLevel": "off"
+  };
   const configValues = {};
   {
     const contrib = packageJSON && packageJSON.contributes && packageJSON.contributes.configuration;
@@ -649,6 +682,22 @@ export function createVscodeApiShim({
     onDidChangeLogLevel: () => new Disposable(() => {})
   };
 
+  /* Memento store: extensions call keys(), get(), update() and expect values to survive.
+   * Without keys() C3's legacy-state migration threw "not a function" at activation. */
+  const mementoStore = { global: new Map(), workspace: new Map() };
+  function createMemento(scope = "global") {
+    const store = () => mementoStore[scope] || mementoStore.global;
+    return {
+      keys: () => [...store().keys()],
+      get: (key, fallback) => (store().has(key) ? store().get(key) : fallback),
+      update: async (key, value) => {
+        if (value === undefined) store().delete(key);
+        else store().set(key, value);
+      },
+      setKeysForSync: () => {}
+    };
+  }
+
   const context = {
     subscriptions: [],
     extension: selfExtension,
@@ -663,8 +712,10 @@ export function createVscodeApiShim({
     extensionUri: Uri.file(extensionPath || workspaceRoot),
     globalStorageUri: Uri.file(`${workspaceRoot}/ide/.ide/storage`),
     logUri: Uri.file(`${workspaceRoot}/ide/.ide/logs`),
-    globalState: { get: (_k, d) => d, update: async () => {}, setKeysForSync: () => {} },
-    workspaceState: { get: (_k, d) => d, update: async () => {} },
+    /* A real Memento: C3's migrate() iterates `globalState.keys()` to move legacy
+     * keys, and a stateless stub without keys() dies with "not a function". */
+    globalState: createMemento("global"),
+    workspaceState: createMemento("workspace"),
     secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} },
     asAbsolutePath: (rel) => `${extensionPath}/${String(rel).replace(/^\/+/, "")}`
   };
