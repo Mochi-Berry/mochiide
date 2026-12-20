@@ -46,6 +46,15 @@ const HONO_SERVER_PATH = `${SELF_DIR}/server/honoServer.js`;
  * .ide tree, so the owner deploy state stays exactly as it was. */
 const OWNER_TOKEN_FILE = `${hotspotRootFromEnv()}/owner.token`;
 
+/* Extensions run inside this process (no separate extension host), and their async work
+ * can reject after activation returns. One stray rejected promise must not kill the IDE:
+ * the runtime still prints "Possibly unhandled promise rejection" to stderr. */
+try {
+  std.setenv("MBJS_NO_EXIT_ON_REJECTION", "1");
+} catch {
+  /* older runtime without setenv: launched process keeps its own env */
+}
+
 function cwdString() {
   const c = os.getcwd();
   return (Array.isArray(c) ? String(c[0]) : String(c)).replace(/\\/g, "/");
