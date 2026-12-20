@@ -224,6 +224,10 @@ ok("spaceless default import binds", /__esmDefault\(__esmRequire\("node:os"\)\)/
 ok("spaceless named import binds", /Worker:\s*DGt/.test(compact), compact);
 ok("spaceless namespace import binds", /const yet = __esmNamespace\(__esmRequire\("vscode"\)\)/.test(compact), compact);
 ok("dynamic import() is not treated as a static import", isEsModuleSource('const p = import("x");') === false);
+// An object property named `imports` matched `import` and the lazy clause swallowed the
+// next real import up to its `from "x"`, so that import was never rewritten (prettier).
+const trick = transpileEsModule('const o = {\n  imports: void 0\n};\nimport { createRequire } from "module";\n', "file:///E:/x/a.js");
+ok("a property named imports does not swallow the next import", /__esmRequire\("module"\)/.test(trick), trick);
 
 // prettier index.mjs starts with its own `const require = ...` and its own __filename.
 // Passing either as a wrapper parameter produced "Identifier 'require' has already been declared".
@@ -283,7 +287,8 @@ console.log("\n=== archGuard ===");
 const archSource = fs.readFileSync(path.join(IDE, "src/ext_host/mochi_modules/resolver/archGuard.js"), "utf8");
 ok("reads magic bytes, not just suffixes", /function sniffBinaryTarget/.test(archSource));
 ok("reads into an ArrayBuffer (std.open requirement)", /new ArrayBuffer\(\d+\)/.test(archSource));
-ok("sniff is called with the absolute path", /sniffBinaryTarget\(subDir\)/.test(archSource));
+ok("sniff is called with the absolute path", /sniffBinaryTarget\(`\$\{extRoot\}\/\$\{rel\}`\)/.test(archSource));
+ok("native scan descends into nested folders", /MAX_SCAN_DEPTH/.test(archSource) && /scanNativeDir\(rel, entryHint, depth \+ 1\)/.test(archSource) && /"binaries"/.test(archSource));
 
 // A 20-byte sample cannot reach the PE header: e_lfanew points at "PE\0\0", which on real
 // Windows binaries sits past 64 bytes (notepad.exe 256, mbjs.exe 128). The old code read 20

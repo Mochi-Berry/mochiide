@@ -164,14 +164,19 @@ const STATEMENT_START = "(^|[;\\n}])";
 /* The trailing `;` is deliberately NOT consumed: it is the statement boundary that lets
  * the next import in `import A from"a";import B from"b"` match. It stays in the output
  * (a harmless extra `;;`). */
-const IMPORT_RE = new RegExp(`${STATEMENT_START}[ \\t]*import\\s*(?:([\\s\\S]*?)\\s*from\\s*)?["']([^"']+)["']`, "g");
+/* The clause is a closed set of shapes instead of a lazy `[\s\S]*?`: an object property
+ * named `imports` used to match `import` and then swallow everything up to the next
+ * `from "x"`, so the real import inside that span was never rewritten
+ * (prettier/index.mjs). `\b` keeps `imports`/`imported` out. */
+const IMPORT_CLAUSE = "(?:\\{[^}]*\\}|\\*\\s*as\\s+[A-Za-z_$][\\w$]*|[A-Za-z_$][\\w$]*)(?:\\s*,\\s*(?:\\{[^}]*\\}|\\*\\s*as\\s+[A-Za-z_$][\\w$]*))?";
+const IMPORT_RE = new RegExp(`${STATEMENT_START}[ \\t]*import\\b\\s*(?:(${IMPORT_CLAUSE})\\s*from\\s*)?["']([^"']+)["']`, "gm");
 /* The lazy clause above can run past a statement boundary when a later `from "x"` exists
  * in the file. Only rewrite clauses that actually look like an import clause. */
 const IMPORT_CLAUSE_RE = /^(?:\{[^}]*\}|\*\s*as\s+[A-Za-z_$][\w$]*|[A-Za-z_$][\w$]*(?:\s*,\s*(?:\{[^}]*\}|\*\s*as\s+[A-Za-z_$][\w$]*))?)$/;
 
 export function isEsModuleSource(source, packageJson = null) {
   if (packageJson && packageJson.type === "module") return true;
-  return /(^|[;\n}])[ \t]*(import\s*[^;\n]*\sfrom\s*["']|export\s+(default|const|function|class|\{))/.test(source);
+  return /(^|[;\n}])[ \t]*(import\b\s*[^;\n]*\sfrom\s*["']|export\s+(default|const|function|class|\{))/.test(source);
 }
 
 function importClauseToRequire(clause, specifier) {
@@ -268,8 +273,27 @@ export function transpileEsModule(source, metaUrl = "") {
   const exportNames = new Map(); // localName -> exportedName
   const addExport = (local, alias) => exportNames.set(local, alias || local);
 
+  /* Re-exports come first: `export { a } from "x"` also matches the plain export-brace
+   * pattern below, which would strip the keyword and leave a dangling `from "x"`. The
+   * bundled prettier package (prettier/index.mjs) is written this way. */
+  // export * as ns from "x";
+  out = out.replace(new RegExp(`${STATEMENT_START}[ \\t]*export\\s*\\*\\s*as\\s+([A-Za-z_$][\\w$]*)\\s*from\\s*["']([^"']+)["']`, "gm"),
+    (_m, lead, name, spec) => `${lead}exports.${name} = __esmNamespace(__esmRequire(${JSON.stringify(spec)}));`);
+  // export * from "x";  (Node skips default; later exports win over earlier stars)
+  out = out.replace(new RegExp(`${STATEMENT_START}[ \\t]*export\\s*\\*\\s*from\\s*["']([^"']+)["']`, "gm"),
+    (_m, lead, spec) => `${lead}((m) => { for (const k of Object.keys(m)) if (k !== "default" && k !== "__esModule" && !(k in exports)) exports[k] = m[k]; })(__esmRequire(${JSON.stringify(spec)}));`);
+  // export { a, b as c } from "x";
+  out = out.replace(new RegExp(`${STATEMENT_START}[ \\t]*export\\s*\\{([^}]*)\\}\\s*from\\s*["']([^"']+)["']`, "gm"),
+    (_m, lead, names, spec) => {
+      const assignments = names.split(",").map((s) => s.trim()).filter(Boolean).map((part) => {
+        const [orig, alias] = part.split(/\s+as\s+/).map((x) => x.trim());
+        return `exports.${alias || orig} = __esmRequire(${JSON.stringify(spec)}).${orig};`;
+      });
+      return lead + assignments.join(" ");
+    });
+
   // export { a, b as c };
-  out = out.replace(new RegExp(`${STATEMENT_START}[ \\t]*export\\s*\\{([^}]*)\\}`, "g"), (_m, lead, names) => {
+  out = out.replace(new RegExp(`${STATEMENT_START}[ \\t]*export\\s*\\{([^}]*)\\}`, "gm"), (_m, lead, names) => {
     for (const part of names.split(",").map((s) => s.trim()).filter(Boolean)) {
       const [orig, alias] = part.split(/\s+as\s+/).map((x) => x.trim());
       addExport(orig, alias);
@@ -278,10 +302,10 @@ export function transpileEsModule(source, metaUrl = "") {
   });
 
   // export default <expr>;  ->  exports.default = <expr>;
-  out = out.replace(new RegExp(`${STATEMENT_START}[ \\t]*export\\s+default\\s+`, "g"), "$1exports.default = ");
+  out = out.replace(new RegExp(`${STATEMENT_START}[ \\t]*export\\s+default\\s+`, "gm"), "$1exports.default = ");
 
   // export const/let/var/function/class Name ...  (drop only the keyword)
-  out = out.replace(new RegExp(`${STATEMENT_START}[ \\t]*export\\s+((?:const|let|var|async\\s+function\\*?|function\\*?|class)\\s+([A-Za-z_$][\\w$]*))`, "g"), (_m, lead, decl, name) => {
+  out = out.replace(new RegExp(`${STATEMENT_START}[ \\t]*export\\s+((?:const|let|var|async\\s+function\\*?|function\\*?|class)\\s+([A-Za-z_$][\\w$]*))`, "gm"), (_m, lead, decl, name) => {
     addExport(name);
     return `${lead}${decl}`;
   });
