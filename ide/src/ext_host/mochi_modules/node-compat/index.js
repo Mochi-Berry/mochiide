@@ -195,6 +195,56 @@ export function createFsModule() {
   const fdTable = new Map();
   let nextFd = 10;
 
+  const getBuffer = () => createBufferModule().Buffer;
+
+  /* std.open is the only real file API in the runtime, and std.loadFile returns text
+   * (escaped for non-text bytes). Read raw bytes through a binary handle instead, so
+   * readFileSync/copyFileSync do not corrupt binary files (VSIX, wasm, images). */
+  function readFileBytes(clean) {
+    const handle = std.open(clean, "rb");
+    if (!handle) throw new Error(`ENOENT: cannot read '${clean}'`);
+    try {
+      const chunks = [];
+      let total = 0;
+      const chunk = new ArrayBuffer(64 * 1024);
+      for (;;) {
+        const n = handle.read(chunk, 0, chunk.byteLength);
+        if (!n || n < 0) break;
+        const part = new Uint8Array(n);
+        part.set(new Uint8Array(chunk, 0, n));
+        chunks.push(part);
+        total += n;
+      }
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const part of chunks) { out.set(part, offset); offset += part.length; }
+      return out;
+    } finally {
+      try { handle.close(); } catch { /* ignore */ }
+    }
+  }
+
+  function decodeBytes(bytes, encoding) {
+    const enc = String(encoding || "utf8").toLowerCase();
+    if (enc === "utf8" || enc === "utf-8") return new TextDecoder().decode(bytes);
+    if (enc === "hex") return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    if (enc === "base64") {
+      let bin = "";
+      for (const b of bytes) bin += String.fromCharCode(b);
+      return btoa(bin);
+    }
+    // ascii / latin1 / binary: one char per byte
+    return Array.from(bytes, (b) => String.fromCharCode(b)).join("");
+  }
+
+  /* Node flags ("a", "a+", "wx", "r+") mapped onto fopen modes; the old code only knew
+   * "w" vs read, so append truncated the file and r+ was read-only. */
+  function openMode(flags) {
+    const flag = String(flags || "r");
+    const base = flag.includes("a") ? "a" : flag.includes("w") ? "w" : "r";
+    return `${base}b${flag.includes("+") ? "+" : ""}`;
+  }
+
   const fsConstants = { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1 };
 
   const fsMod = {
@@ -263,13 +313,12 @@ export function createFsModule() {
       },
       { native: (target, optsOrCb, maybeCb) => fsMod.realpath(target, optsOrCb, maybeCb) }
     ),
-    readFileSync(target, options = "utf8") {
-      const encoding = typeof options === "string" ? options : options?.encoding || "utf8";
-      const content = std.loadFile(normalizeSlashes(target));
-      if (content === null || content === undefined) {
-        throw new Error(`ENOENT: cannot read '${target}'`);
-      }
-      return encoding ? String(content) : content;
+    readFileSync(target, options = undefined) {
+      const encoding = typeof options === "string" ? options : options ? options.encoding : undefined;
+      const bytes = readFileBytes(normalizeSlashes(target));
+      // Node returns a Buffer unless an encoding is given.
+      if (encoding === null || encoding === undefined) return getBuffer().from(bytes);
+      return decodeBytes(bytes, encoding);
     },
     readFile(target, optsOrCb, maybeCb) {
       const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
@@ -280,18 +329,43 @@ export function createFsModule() {
         cb?.(err);
       }
     },
-    writeFileSync(target, data) {
+    writeFileSync(target, data, options = undefined) {
       const clean = normalizeSlashes(target);
       mkdirRecursive(pathMod.dirname(clean));
-      const f = std.open(clean, "w");
-      if (!f) throw new Error(`EACCES: cannot write '${target}'`);
-      f.puts(String(data ?? ""));
-      f.close();
+      const flag = typeof options === "string" ? options : (options && options.flag) || "w";
+      const handle = std.open(clean, String(flag).includes("a") ? "ab" : "wb");
+      if (!handle) throw new Error(`EACCES: cannot write '${target}'`);
+      try {
+        if (ArrayBuffer.isView(data) || data instanceof ArrayBuffer) {
+          const bytes = data instanceof ArrayBuffer
+            ? new Uint8Array(data)
+            : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+          if (bytes.length) handle.write(bytes.buffer, bytes.byteOffset, bytes.length);
+          return;
+        }
+        handle.puts(String(data ?? ""));
+      } finally {
+        try { handle.close(); } catch { /* ignore */ }
+      }
     },
     writeFile(target, data, optsOrCb, maybeCb) {
       const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
+      const opts = typeof optsOrCb === "function" ? undefined : optsOrCb;
       try {
-        fsMod.writeFileSync(target, data);
+        fsMod.writeFileSync(target, data, opts);
+        cb?.(null);
+      } catch (err) {
+        cb?.(err);
+      }
+    },
+    appendFileSync(target, data, options) {
+      fsMod.writeFileSync(target, data, { ...(options && typeof options === "object" ? options : {}), flag: "a" });
+    },
+    appendFile(target, data, optsOrCb, maybeCb) {
+      const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
+      const opts = typeof optsOrCb === "function" ? undefined : optsOrCb;
+      try {
+        fsMod.appendFileSync(target, data, opts);
         cb?.(null);
       } catch (err) {
         cb?.(err);
@@ -359,10 +433,14 @@ export function createFsModule() {
       try { os.remove(normalizeSlashes(target)); } catch { /* ignore */ }
     },
     copyFileSync(src, dest) {
-      fsMod.writeFileSync(dest, fsMod.readFileSync(src, "utf8"));
+      fsMod.writeFileSync(dest, readFileBytes(normalizeSlashes(src)));
     },
     openSync(target, flags = "r") {
-      const f = std.open(normalizeSlashes(target), String(flags).includes("w") ? "wb" : "rb");
+      const flag = String(flags);
+      if (flag.includes("x") && fsMod.existsSync(target)) {
+        throw new Error(`EEXIST: file already exists, open '${target}'`);
+      }
+      const f = std.open(normalizeSlashes(target), openMode(flag));
       if (!f) throw new Error(`ENOENT: open '${target}'`);
       const id = nextFd++;
       fdTable.set(id, { handle: f, path: normalizeSlashes(target) });
@@ -400,12 +478,40 @@ export function createFsModule() {
         cb?.(err);
       }
     },
+    readSync(fd, buffer, offset = 0, length) {
+      const entry = fdTable.get(fd);
+      if (!entry) throw new Error(`EBADF: bad file descriptor ${fd}`);
+      const len = typeof length === "number" ? length : buffer.byteLength - offset;
+      return entry.handle.read(buffer, offset, len);
+    },
+    writeSync(fd, data, offsetOrPosition, lengthOrEncoding) {
+      const entry = fdTable.get(fd);
+      if (!entry) throw new Error(`EBADF: bad file descriptor ${fd}`);
+      if (ArrayBuffer.isView(data)) {
+        const offset = typeof offsetOrPosition === "number" ? offsetOrPosition : 0;
+        const length = typeof lengthOrEncoding === "number" ? lengthOrEncoding : data.byteLength - offset;
+        return entry.handle.write(data.buffer, data.byteOffset + offset, length);
+      }
+      return entry.handle.puts(String(data));
+    },
+    fsyncSync(fd) {
+      const entry = fdTable.get(fd);
+      if (!entry) throw new Error(`EBADF: bad file descriptor ${fd}`);
+      entry.handle.flush?.();
+    },
+    fdatasyncSync(fd) {
+      fsMod.fsyncSync(fd);
+    },
+    fsync(fd, cb) {
+      try { fsMod.fsyncSync(fd); cb?.(null); } catch (err) { cb?.(err); }
+    },
     watch: () => ({ close: () => {}, on: () => {} }),
     watchFile: () => {},
     unwatchFile: () => {},
     promises: {
       readFile: async (t, o) => fsMod.readFileSync(t, o),
-      writeFile: async (t, d) => fsMod.writeFileSync(t, d),
+      writeFile: async (t, d, o) => fsMod.writeFileSync(t, d, o),
+      appendFile: async (t, d, o) => fsMod.appendFileSync(t, d, o),
       readdir: async (t) => fsMod.readdirSync(t),
       stat: async (t) => fsMod.statSync(t),
       lstat: async (t) => fsMod.lstatSync(t),

@@ -161,6 +161,20 @@ ok("name and path are kept", dFile.name === "a.json" && dFile.path === "E:/tmp/a
 
 const ncAll = fs.readFileSync(NODE_COMPAT, "utf8");
 ok("readdirSync honours { withFileTypes: true }", /withFileTypes/.test(ncAll));
+// fs used to read text via std.loadFile and write with puts(String(data)): binary files
+// (VSIX, wasm, images) were corrupted and `flag: "a"` truncated. std.open is the only
+// real file API here, so the shim must drive it in binary mode with Node flag semantics.
+const fsHelpers = new Function(`${section(ncSource, "function readFileBytes", "const fsConstants")}; return { decodeBytes, openMode };`)();
+ok("readFileSync reads raw bytes via std.open", /readFileBytes\(normalizeSlashes\(target\)\)/.test(ncAll));
+ok("readFileSync returns a Buffer unless an encoding is given", /return getBuffer\(\)\.from\(bytes\)/.test(ncAll));
+ok("writeFileSync writes binary data", /handle\.write\(bytes\.buffer/.test(ncAll));
+ok("writeFileSync honours the append flag", /String\(flag\)\.includes\("a"\) \? "ab" : "wb"/.test(ncAll));
+ok("copyFileSync copies bytes, not utf8 text", /copyFileSync\(src, dest\) \{\s*fsMod\.writeFileSync\(dest, readFileBytes/.test(ncAll));
+ok("fd read/write/fsync exist", /readSync\(fd, buffer/.test(ncAll) && /writeSync\(fd, data/.test(ncAll) && /fsyncSync\(fd\)/.test(ncAll));
+ok("openMode keeps append/plus/x semantics", fsHelpers.openMode("a") === "ab" && fsHelpers.openMode("a+") === "ab+" && fsHelpers.openMode("r+") === "rb+" && fsHelpers.openMode("w") === "wb", JSON.stringify(["a", "a+", "r+", "w"].map(fsHelpers.openMode)));
+const utf8Bytes = fsHelpers.decodeBytes(new Uint8Array([0x68, 0x69]), "utf8");
+const hexBytes = fsHelpers.decodeBytes(new Uint8Array([255, 16]), "hex");
+ok("decodeBytes handles utf8 and hex", utf8Bytes === "hi" && hexBytes === "ff10", JSON.stringify([utf8Bytes, hexBytes]));
 ok("the real Dirent is exported (not an empty placeholder)", !/fsMod\.Dirent = class Dirent \{\};/.test(ncAll));
 ok("os.constants.signals exists", /signals:\s*\{/.test(ncAll));
 ok("diagnostics_channel has tracingChannel", /tracingChannel/.test(ncAll));
