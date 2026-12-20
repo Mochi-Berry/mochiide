@@ -815,7 +815,26 @@ window.__MBB.define("App", (require, _exports, module) => {
         { id: "markdownPreview", icon: "📖", title: "Markdown: Open Preview", category: "Markdown", shortcut: "Ctrl+Shift+V" },
         { id: "markdownPreviewSide", icon: "📖", title: "Markdown: Open Preview to the Side", category: "Markdown", shortcut: "Ctrl+K V" },
         { id: "htmlPreview", icon: "🧾", title: "HTML: Open Preview", category: "HTML", shortcut: "" },
-        { id: "browserOpen", icon: "🌐", title: "MochiBrowser: Open URL...", category: "MochiBrowser", shortcut: "" }
+        { id: "browserOpen", icon: "🌐", title: "MochiBrowser: Open URL...", category: "MochiBrowser", shortcut: "" },
+        /* Commands contributed by installed extensions. `contributes.commands` is the manifest
+         * declaration (title/category/command id); the host can only run one once the extension
+         * is activated, so activation happens on first run (see runPaletteCommand). */
+        ...(extensionsMgr.extensions.value || [])
+          .filter((ext) => ext.installed !== false && ext.enabled !== false)
+          .flatMap((ext) => {
+            const contributed = (ext.contributes && ext.contributes.commands) || [];
+            return contributed
+              .filter((cmd) => cmd && cmd.command)
+              .map((cmd) => ({
+                id: `ext:${ext.id}:${cmd.command}`,
+                icon: "🧩",
+                title: `${cmd.category ? `${cmd.category}: ` : ""}${cmd.title || cmd.command}`,
+                category: ext.name || ext.id,
+                shortcut: "",
+                extensionId: ext.id,
+                commandId: cmd.command
+              }));
+          })
       ]);
 
       /* README / Markdown + HTML preview of the active file, MochiBrowser tabs */
@@ -1062,6 +1081,32 @@ window.__MBB.define("App", (require, _exports, module) => {
       }
 
       function runPaletteCommand(id) {
+        /* Extension command picked from the palette: "ext:<extensionId>:<commandId>".
+         * The host can only run a command from an activated extension, so activate first
+         * (cheap when it is already active) and surface the error instead of failing mute. */
+        if (String(id).startsWith("ext:")) {
+          const rest = String(id).slice(4);
+          const sep = rest.indexOf(":");
+          const extensionId = sep === -1 ? "" : rest.slice(0, sep);
+          const commandId = sep === -1 ? "" : rest.slice(sep + 1);
+          if (!extensionId || !commandId) return;
+          (async () => {
+            try {
+              await apiClient.activateExtension(extensionId);
+              const res = await apiClient.runExtensionCommand(extensionId, commandId);
+              if (res && res.ok === false && res.error) {
+                notify({ message: res.error, severity: "error", source: commandId });
+              }
+            } catch (err) {
+              notify({
+                message: `${commandId}: ${String((err && err.message) || err)}`,
+                severity: "error",
+                source: "Command"
+              });
+            }
+          })();
+          return;
+        }
         if (String(id).startsWith("remote.")) {
           if (id === "remote.clone") modals.openModal("gitClone");
           else if (id === "remote.scm") handleOpenScm();

@@ -731,6 +731,28 @@ export function createVscodeApiShim({
     };
   }
 
+  /* SecretStorage. A bare {get,store,delete} object is not enough: GitLens subscribes to
+   * `secrets.onDidChange` in its Storage constructor, and activation died with
+   * "not a function" before any of its code ran. Real VS Code also fires the event when a
+   * secret changes, so implement it with the shim's own EventEmitter. */
+  function createSecretStorage() {
+    const store = new Map();
+    const emitter = new EventEmitter();
+    return {
+      get: async (key) => (store.has(String(key)) ? store.get(String(key)) : undefined),
+      store: async (key, value) => {
+        if (value === undefined) store.delete(String(key));
+        else store.set(String(key), value);
+        emitter.fire({ key: String(key) });
+      },
+      delete: async (key) => {
+        store.delete(String(key));
+        emitter.fire({ key: String(key) });
+      },
+      onDidChange: emitter.event
+    };
+  }
+
   const context = {
     subscriptions: [],
     extension: selfExtension,
@@ -749,7 +771,7 @@ export function createVscodeApiShim({
      * keys, and a stateless stub without keys() dies with "not a function". */
     globalState: createMemento("global"),
     workspaceState: createMemento("workspace"),
-    secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} },
+    secrets: createSecretStorage(),
     asAbsolutePath: (rel) => `${extensionPath}/${String(rel).replace(/^\/+/, "")}`
   };
 
