@@ -165,13 +165,33 @@ ok("the real Dirent is exported (not an empty placeholder)", !/fsMod\.Dirent = c
 ok("os.constants.signals exists", /signals:\s*\{/.test(ncAll));
 ok("diagnostics_channel has tracingChannel", /tracingChannel/.test(ncAll));
 ok("realpath exposes .native", /realpath:\s*Object\.assign\(/.test(ncAll));
+// hashicorp.terraform's bundled SDK reads zlib.constants at module load; with an empty
+// shim, activation threw "cannot read property 'Z_SYNC_FLUSH' of undefined".
+ok("zlib.constants has Z_SYNC_FLUSH / BROTLI_OPERATION_FLUSH / ZSTD_e_flush", /Z_SYNC_FLUSH:\s*2/.test(ncAll) && /BROTLI_OPERATION_FLUSH:\s*1/.test(ncAll) && /ZSTD_e_flush:\s*1/.test(ncAll));
+ok("zlib exposes the stream factories behind createUnzip", /createUnzip:\s*stream/.test(ncAll) && /constants,\s*\n\s*createGzip/.test(ncAll));
+ok("zlib does not fake brotli/zstd compressors (callers probe isFunction)", !/createBrotliDecompress:/.test(ncAll) && !/createZstdDecompress:/.test(ncAll));
+// @mswjs/interceptors (bundled in hashicorp.terraform) requires("_http_common") and reads
+// HTTPParser.REQUEST/RESPONSE + kOn* slot names when it builds its parsers.
+ok("_http_common.HTTPParser shim exists for mswjs interceptors", /_http_common:\s*\(/.test(ncAll) && /class HTTPParser \{/.test(ncAll) && /HTTPParser\.REQUEST = 0/.test(ncAll) && /HTTPParser\.kOnMessageComplete = 3/.test(ncAll));
+// `class X extends http.Agent` is defined at module load; without an Agent export the
+// whole bundle failed with "parent class must be constructor" (hashicorp.terraform).
+ok("http.Agent exists for subclasses", /class HttpAgent extends BaseStream/.test(ncAll) && /Agent:\s*HttpAgent/.test(ncAll) && /globalAgent:\s*new HttpAgent\(\)/.test(ncAll));
 ok("util/types and friends are mapped", /"util\/types":\s*utilMod\.types/.test(ncAll) && /"assert\/strict":/.test(ncAll));
+
+console.log("\n=== util shim ===");
+const utilMod = new Function(`${section(ncSource, "const ansiColors = {", "utilMod.types = utilMod.types;")}; return utilMod;`)();
+const cbValue = await new Promise((res) => utilMod.callbackify(async (x) => x + 1)(2, (err, v) => res([err, v])));
+ok("callbackify forwards a resolved value", cbValue[0] === null && cbValue[1] === 3, JSON.stringify(cbValue));
+const cbArray = await new Promise((res) => utilMod.callbackify(async () => [1, 2])((err, a, b) => res([err, a, b])));
+ok("callbackify spreads an array result", cbArray[1] === 1 && cbArray[2] === 2, JSON.stringify(cbArray));
+const cbError = await new Promise((res) => utilMod.callbackify(async () => { throw new Error("boom"); })((err) => res(err && err.message)));
+ok("callbackify forwards a rejection", cbError === "boom", String(cbError));
 
 /* ------------------------------------------------------------------ ESM transform */
 console.log("\n=== ESM -> CJS transform ===");
 const hostSource = fs.readFileSync(EXT_HOST, "utf8");
 const esm = new Function(
-  `${section(hostSource, "const IMPORT_RE", "export async function activateExtension")};
+  `${section(hostSource, "const STATEMENT_START", "export async function activateExtension")};
    return { isEsModuleSource, transpileEsModule };`
 )();
 const { isEsModuleSource, transpileEsModule } = esm;
@@ -194,6 +214,16 @@ ok("namespace import bound", /const ns = __esmNamespace\(__esmRequire\("other"\)
 ok("side-effect import is just evaluated", /__esmRequire\("side-effect"\);/.test(out));
 ok("export { activate } becomes an assignment", /exports\.activate = activate;/.test(out));
 ok("no import/export syntax survives", !/(^|\n)\s*(?:import|export)\s/.test(out));
+
+// Minified bundles omit spaces: `import EGt from"node:os"`, `import{Worker as D}from"x"`,
+// `import*as v from"vscode"`. Left untransformed they are a parse error in the CJS wrapper
+// ("Unexpected identifier 'EGt'", timonwong.shellcheck).
+const compact = transpileEsModule('import EGt from"node:os";\nimport{Worker as DGt}from"node:worker_threads";\nimport*as yet from"vscode";', "file:///E:/x/a.js");
+ok("spaceless import forms are all transformed", !/(^|\n)[ \t]*import[\s{"*]/.test(compact), compact);
+ok("spaceless default import binds", /__esmDefault\(__esmRequire\("node:os"\)\)/.test(compact), compact);
+ok("spaceless named import binds", /Worker:\s*DGt/.test(compact), compact);
+ok("spaceless namespace import binds", /const yet = __esmNamespace\(__esmRequire\("vscode"\)\)/.test(compact), compact);
+ok("dynamic import() is not treated as a static import", isEsModuleSource('const p = import("x");') === false);
 
 // prettier index.mjs starts with its own `const require = ...` and its own __filename.
 // Passing either as a wrapper parameter produced "Identifier 'require' has already been declared".
@@ -230,7 +260,13 @@ ok("a module declaring require/__filename compiles without a collision", collide
 
 // dynamic import() must go through the host helper in BOTH module kinds
 ok("dynamic import is routed in an ES module", /__esmDynamicImport\(/.test(transpileEsModule('export const p = import("./a.mjs");', "file:///E:/x/a.js")));
-ok("import.meta beyond .url is rejected", (() => {
+// Bun/Deno-style import.meta.main and Node's import.meta.dirname/filename show up in real
+// bundles now (timonwong.shellcheck). A host-loaded module is never the entry point.
+const metaOut = transpileEsModule("if (import.meta.main) run(); const d = import.meta.dirname; const f = import.meta.filename;", "file:///E:/x/dist/extension.js");
+ok("import.meta.main becomes false", /if \(false\) run\(\)/.test(metaOut), metaOut);
+ok("import.meta.dirname becomes the module folder", metaOut.includes('"E:/x/dist"'), metaOut);
+ok("import.meta.filename becomes the module path", metaOut.includes('"E:/x/dist/extension.js"'), metaOut);
+ok("import.meta beyond the supported set is rejected", (() => {
   try {
     transpileEsModule("const x = import.meta.resolve('a');", "file:///E:/x/a.js");
     return false;

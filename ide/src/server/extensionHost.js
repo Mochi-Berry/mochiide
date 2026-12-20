@@ -154,11 +154,24 @@ function packageHasExports(pkgDir) {
  * `require()` calls keeps the module graph identical while staying inside the CJS host.
  * Anything the transform cannot prove safe (dynamic import(), import.meta, top-level
  * await) bails out and is reported instead of producing a half-working module. */
-const IMPORT_RE = /^[ \t]*import\s+(?:([\s\S]*?)\s+from\s+)?["']([^"']+)["'];?[ \t]*$/gm;
+/* Minified bundles drop the spaces JavaScript allows: `import EGt from"node:os"`,
+ * `import{Worker as D}from"node:worker_threads"`, `import*as v from"vscode"` (and the same
+ * for exports, which can sit mid-line after `;` or `}`). Requiring whitespace and a line
+ * start left those untransformed inside the CommonJS wrapper, which then failed to parse
+ * ("Unexpected identifier 'EGt'" in timonwong.shellcheck). Dynamic `import(` is still
+ * excluded: it has no `from` and no quoted specifier directly after the keyword. */
+const STATEMENT_START = "(^|[;\\n}])";
+/* The trailing `;` is deliberately NOT consumed: it is the statement boundary that lets
+ * the next import in `import A from"a";import B from"b"` match. It stays in the output
+ * (a harmless extra `;;`). */
+const IMPORT_RE = new RegExp(`${STATEMENT_START}[ \\t]*import\\s*(?:([\\s\\S]*?)\\s*from\\s*)?["']([^"']+)["']`, "g");
+/* The lazy clause above can run past a statement boundary when a later `from "x"` exists
+ * in the file. Only rewrite clauses that actually look like an import clause. */
+const IMPORT_CLAUSE_RE = /^(?:\{[^}]*\}|\*\s*as\s+[A-Za-z_$][\w$]*|[A-Za-z_$][\w$]*(?:\s*,\s*(?:\{[^}]*\}|\*\s*as\s+[A-Za-z_$][\w$]*))?)$/;
 
 export function isEsModuleSource(source, packageJson = null) {
   if (packageJson && packageJson.type === "module") return true;
-  return /(^|\n)[ \t]*(import\s+[^;\n]*\sfrom\s+["']|export\s+(default|const|function|class|\{))/.test(source);
+  return /(^|[;\n}])[ \t]*(import\s*[^;\n]*\sfrom\s*["']|export\s+(default|const|function|class|\{))/.test(source);
 }
 
 function importClauseToRequire(clause, specifier) {
@@ -191,7 +204,7 @@ function importClauseToRequire(clause, specifier) {
   }
 
   // namespace import: * as ns
-  const nsMatch = /\*\s+as\s+([A-Za-z_$][\w$]*)/.exec(rest);
+  const nsMatch = /\*\s*as\s+([A-Za-z_$][\w$]*)/.exec(rest);
   if (nsMatch) {
     parts.push(`const ${nsMatch[1]} = __esmNamespace(${req});`);
     rest = rest.replace(nsMatch[0], "").trim();
@@ -208,10 +221,17 @@ function importClauseToRequire(clause, specifier) {
 }
 
 export function transpileEsModule(source, metaUrl = "") {
-  // `import.meta.url` is the only meta property ESM bundles in the wild use, and it is
-  // exactly the file URL of the module being evaluated, so it becomes a literal.
-  if (/\bimport\.meta\b(?!\.url)/.test(source)) {
-    throw new Error("ES module uses import.meta properties beyond import.meta.url");
+  /* `import.meta.url` was the only meta property bundles used to use. Now they also use
+   * Bun/Deno-style `import.meta.main` (true when the file is the entry point) and Node's
+   * `import.meta.dirname` / `import.meta.filename`; timonwong.shellcheck failed with
+   * "ES module uses import.meta properties beyond import.meta.url". A module the host
+   * loads through require() is never the entry point, so main is false. */
+  const metaProps = new Set();
+  for (const match of source.matchAll(/\bimport\.meta\.([A-Za-z_$][\w$]*)/g)) metaProps.add(match[1]);
+  const supportedMeta = ["url", "main", "dirname", "filename"];
+  const unsupportedMeta = [...metaProps].filter((prop) => !supportedMeta.includes(prop));
+  if (unsupportedMeta.length) {
+    throw new Error(`ES module uses unsupported import.meta properties: ${unsupportedMeta.join(", ")}`);
   }
   // Only a genuine top-level await is unsupported. `await import("x")` inside an async
   // function is normal (prettier lazily loads its "prettier" package that way).
@@ -219,11 +239,18 @@ export function transpileEsModule(source, metaUrl = "") {
     throw new Error("ES module awaits at the top level, which the extension host cannot emulate");
   }
 
-  let out = source.replace(IMPORT_RE, (_m, clause, specifier) => importClauseToRequire(clause, specifier));
+  let out = source.replace(IMPORT_RE, (match, lead, clause, specifier) => {
+    if (clause !== undefined && !IMPORT_CLAUSE_RE.test(clause.trim())) return match;
+    return `${lead}${importClauseToRequire(clause, specifier)}`;
+  });
 
   // import.meta.url -> the module's own file URL (as a string literal)
+  out = out.replace(/\bimport\.meta\.main\b/g, "false");
   if (metaUrl) {
     out = out.replace(/\bimport\.meta\.url\b/g, JSON.stringify(metaUrl));
+    const metaPath = decodeURIComponent(String(metaUrl).replace(/^file:\/\/\/?/i, "")).replace(/^\/+/, "");
+    out = out.replace(/\bimport\.meta\.dirname\b/g, JSON.stringify(metaPath.replace(/\/[^/]*$/, "")));
+    out = out.replace(/\bimport\.meta\.filename\b/g, JSON.stringify(metaPath));
   }
 
   /* Dynamic `import("pkg")` cannot resolve bare specifiers in this runtime, but the host's
@@ -242,7 +269,7 @@ export function transpileEsModule(source, metaUrl = "") {
   const addExport = (local, alias) => exportNames.set(local, alias || local);
 
   // export { a, b as c };
-  out = out.replace(/(^|\n)[ \t]*export\s*\{([^}]*)\}\s*;?/g, (_m, lead, names) => {
+  out = out.replace(new RegExp(`${STATEMENT_START}[ \\t]*export\\s*\\{([^}]*)\\}`, "g"), (_m, lead, names) => {
     for (const part of names.split(",").map((s) => s.trim()).filter(Boolean)) {
       const [orig, alias] = part.split(/\s+as\s+/).map((x) => x.trim());
       addExport(orig, alias);
@@ -251,10 +278,10 @@ export function transpileEsModule(source, metaUrl = "") {
   });
 
   // export default <expr>;  ->  exports.default = <expr>;
-  out = out.replace(/(^|\n)[ \t]*export\s+default\s+/g, "$1exports.default = ");
+  out = out.replace(new RegExp(`${STATEMENT_START}[ \\t]*export\\s+default\\s+`, "g"), "$1exports.default = ");
 
   // export const/let/var/function/class Name ...  (drop only the keyword)
-  out = out.replace(/(^|\n)[ \t]*export\s+((?:const|let|var|async\s+function\*?|function\*?|class)\s+([A-Za-z_$][\w$]*))/g, (_m, lead, decl, name) => {
+  out = out.replace(new RegExp(`${STATEMENT_START}[ \\t]*export\\s+((?:const|let|var|async\\s+function\\*?|function\\*?|class)\\s+([A-Za-z_$][\\w$]*))`, "g"), (_m, lead, decl, name) => {
     addExport(name);
     return `${lead}${decl}`;
   });
@@ -266,7 +293,7 @@ export function transpileEsModule(source, metaUrl = "") {
     out = `${out}\n${tail}\n`;
   }
 
-  if (/(^|\n)[ \t]*(?:import|export)\s/.test(out)) {
+  if (/(^|[;\n}])[ \t]*(?:import|export)\s/.test(out)) {
     throw new Error("ES module contains import/export syntax the extension host cannot rewrite");
   }
   return out;
@@ -479,8 +506,19 @@ export async function activateExtension(extRecord, workspaceRoot = WORKSPACE_ROO
       setImmediate: nodeCompat.setImmediate,
       clearImmediate: nodeCompat.clearImmediate,
       /* Node's `import * as ns` gives an object whose named exports sit on it directly and
-       * which still answers `default`. Wrapping keeps both access styles working. */
-      __esmNamespace: (ns) => (ns && typeof ns === "object" ? Object.assign(Object.create(null), ns) : { default: ns }),
+       * which still answers `default`. Wrapping keeps both access styles working. A
+       * builtin can itself be a function (the stream shim is the Stream constructor with
+       * Readable/Writable/PassThrough as static properties); spreading only objects dropped
+       * those, and `class X extends PassThrough` died with "parent class must be
+       * constructor" in timonwong.shellcheck. */
+      __esmNamespace: (ns) => {
+        if (ns && (typeof ns === "object" || typeof ns === "function")) {
+          const out = Object.assign(Object.create(null), ns);
+          if (typeof ns === "function" && !("default" in out)) out.default = ns;
+          return out;
+        }
+        return { default: ns };
+      },
       __esmDefault: (ns) => (ns && ns.__esModule && "default" in ns ? ns.default : ns && "default" in ns ? ns.default : ns),
       __esmImportDefault: (ns) => ns,
       /* Dynamic import. Two things the runtime's own import() cannot do, and both show up

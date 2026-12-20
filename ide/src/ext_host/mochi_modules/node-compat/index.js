@@ -11,6 +11,18 @@ import { WORKSPACE_ROOT } from "../../../server/paths.js";
 import { createBufferModule } from "./buffer.js";
 import { createPunycodeModule } from "./punycode.js";
 import { URLImpl, URLSearchParamsImpl } from "./url-polyfill.js";
+import { installWebGlobals } from "./web-compat.js";
+
+/* mbjs has no Web classes at all; extension bundles evaluate `class X extends
+ * TransformStream` / `new TextEncoder()` while loading (hashicorp.terraform failed with
+ * "parent class must be constructor"). Buffer.from(str) also needs a global TextEncoder. */
+installWebGlobals();
+try {
+  if (typeof globalThis.URL === "undefined") globalThis.URL = URLImpl;
+  if (typeof globalThis.URLSearchParams === "undefined") globalThis.URLSearchParams = URLSearchParamsImpl;
+} catch {
+  /* frozen global object */
+}
 
 function normalizeSlashes(p) {
   return String(p || "").replace(/\\/g, "/");
@@ -616,18 +628,48 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
 
   const bufferPolyfill = createBufferModule().Buffer;
 
+  /* Node's util.inspect carries a `.colors` table and util.styleText applies it; shellcheck
+   * builds its style helpers with `Object.keys(inspect.colors)` at load time, which threw
+   * "Cannot convert undefined or null to object" without it. */
+  const ansiColors = {
+    reset: [0, 0], bold: [1, 22], dim: [2, 22], italic: [3, 23], underline: [4, 24],
+    blink: [5, 25], inverse: [7, 27], hidden: [8, 28], strikethrough: [9, 29],
+    black: [30, 39], red: [31, 39], green: [32, 39], yellow: [33, 39], blue: [34, 39],
+    magenta: [35, 39], cyan: [36, 39], white: [37, 39], gray: [90, 39], blackBright: [90, 39],
+    redBright: [91, 39], greenBright: [92, 39], yellowBright: [93, 39], blueBright: [94, 39],
+    magentaBright: [95, 39], cyanBright: [96, 39], whiteBright: [97, 39],
+    bgBlack: [40, 49], bgRed: [41, 49], bgGreen: [42, 49], bgYellow: [43, 49], bgBlue: [44, 49],
+    bgMagenta: [45, 49], bgCyan: [46, 49], bgWhite: [47, 49]
+  };
+
   const utilMod = {
     promisify: (fn) => (...args) =>
       new Promise((resolve, reject) => {
         fn(...args, (err, res) => (err ? reject(err) : resolve(res)));
       }),
+    /* The inverse of promisify: shellcheck's bundle wraps async functions with it at load
+     * time (`Frt(async ...)`), so without it the module died with "not a function". Like
+     * Node, an array result is spread into the callback arguments. */
+    callbackify: (fn) => (...args) => {
+      const cb = args.pop();
+      Promise.resolve(fn(...args)).then(
+        (res) => (Array.isArray(res) ? cb(null, ...res) : cb(null, res)),
+        (err) => cb(err)
+      );
+    },
     inherits(ctor, superCtor) {
       if (ctor && superCtor) {
         Object.setPrototypeOf(ctor.prototype, superCtor.prototype);
       }
     },
     format: (...args) => args.map(String).join(" "),
-    inspect: (v) => String(v),
+    inspect: Object.assign((v) => String(v), { colors: ansiColors }),
+    styleText: (format, text) => {
+      const codes = (Array.isArray(format) ? format : [format]).map((f) => ansiColors[f]).filter(Boolean);
+      const open = codes.map((c) => `\u001b[${c[0]}m`).join("");
+      const close = codes.slice().reverse().map((c) => `\u001b[${c[1]}m`).join("");
+      return `${open}${text}${close}`;
+    },
     deprecate: (fn) => fn,
     debuglog: () => () => {},
     isDeepStrictEqual: (a, b) => JSON.stringify(a) === JSON.stringify(b),
@@ -701,7 +743,23 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
   BaseStream.Transform = BaseStream;
   BaseStream.PassThrough = BaseStream;
   BaseStream.default = BaseStream;
+  /* Node exposes these on the stream module itself and bundles destructure them
+   * (shellcheck: `const { getDefaultHighWaterMark: Btn } = ...`). Node 22+ uses 64 KiB
+   * for byte streams and 16 objects for object mode. */
+  BaseStream.getDefaultHighWaterMark = (objectMode) => (objectMode ? 16 : 64 * 1024);
+  BaseStream.setDefaultHighWaterMark = () => {};
   const streamMod = BaseStream;
+
+  /* A bundled proxy agent computes
+   * `new TLSocket(new PassThrough)._handle._parentWrap.constructor` at load time. With
+   * TLSSocket = BaseStream there is no `_handle`, and shellcheck died with "cannot read
+   * property '_parentWrap' of undefined". Mirror Node: the handle wraps the socket. */
+  class TLSSocket extends BaseStream {
+    constructor(socket) {
+      super();
+      this._handle = { _parentWrap: socket || this };
+    }
+  }
 
   const assertMod = (cond, msg) => {
     if (!cond) throw new Error(msg || "Assertion failed");
@@ -742,9 +800,69 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     connect: () => new BaseStream()
   };
 
+  /* Bundled HTTP clients subclass http.Agent (`class X extends http.Agent`). With no
+   * Agent export the class definition itself threw "parent class must be constructor"
+   * (hashicorp.terraform). There are no real sockets here, so the agent is inert. */
+  class HttpAgent extends BaseStream {
+    constructor(options = {}) {
+      super();
+      this.options = options || {};
+      this.sockets = {};
+      this.freeSockets = {};
+      this.requests = {};
+    }
+    destroy() {}
+    getName() {
+      return "";
+    }
+    createConnection() {
+      return new BaseStream();
+    }
+  }
   const httpStub = {
+    Agent: HttpAgent,
+    globalAgent: new HttpAgent(),
+    STATUS_CODES: {
+      200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently", 302: "Found",
+      304: "Not Modified", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
+      404: "Not Found", 405: "Method Not Allowed", 409: "Conflict", 422: "Unprocessable Entity",
+      429: "Too Many Requests", 500: "Internal Server Error", 502: "Bad Gateway",
+      503: "Service Unavailable", 504: "Gateway Timeout"
+    },
+    METHODS: ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"],
     request: () => new BaseStream(),
     get: () => new BaseStream()
+  };
+
+  /* node:stream/consumers: drain a stream into one value. Shellcheck imports it at load
+   * time; without the subpath entry it died with "Module 'node:stream/consumers' not
+   * found". */
+  const streamConsumers = {
+    text: async (s) => {
+      let out = "";
+      for await (const chunk of s) out += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+      return out;
+    },
+    json: async (s) => JSON.parse(await streamConsumers.text(s)),
+    buffer: async (s) => {
+      const chunks = [];
+      let len = 0;
+      for await (const chunk of s) {
+        const u = typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk;
+        chunks.push(u);
+        len += u.length;
+      }
+      const out = new Uint8Array(len);
+      let off = 0;
+      for (const u of chunks) { out.set(u, off); off += u.length; }
+      return out;
+    },
+    arrayBuffer: async (s) => (await streamConsumers.buffer(s)).buffer,
+    bytes: async (s) => streamConsumers.buffer(s),
+    blob: async (s) => {
+      const bytes = await streamConsumers.buffer(s);
+      return typeof Blob === "function" ? new Blob([bytes]) : bytes;
+    }
   };
 
   const builtins = {
@@ -760,6 +878,7 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     url: urlMod,
     stream: streamMod,
     "stream/promises": {},
+    "stream/consumers": streamConsumers,
     /* Subpath builtins appear as their own specifiers ("util/types", "assert/strict",
      * "path/posix"). Without entries here they fell through to the node_modules search and
      * died with "Module 'util/types' not found" (ms-python.vscode-python-envs). */
@@ -777,7 +896,7 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     assert: assertMod,
     crypto: cryptoMod,
     net: netMod,
-    tls: { ...netMod, TLSSocket: BaseStream, createSecureContext: () => ({}), checkServerIdentity: () => undefined, DEFAULT_MIN_VERSION: "TLSv1.2" },
+    tls: { ...netMod, TLSSocket, createSecureContext: () => ({}), checkServerIdentity: () => undefined, DEFAULT_MIN_VERSION: "TLSv1.2" },
     http2: { connect: () => new BaseStream(), createServer: netMod.createServer, constants: {} },
     dns: { lookup: (_h, _o, cb) => { const f = typeof _o === "function" ? _o : cb; if (f) setTimeout(() => f(null, "127.0.0.1", 4), 0); }, promises: { lookup: async () => ({ address: "127.0.0.1", family: 4 }) } },
     worker_threads: { isMainThread: true, parentPort: null, workerData: null, threadId: 0, Worker: class Worker { constructor() { throw new Error("worker_threads are not available in the MochiBerry extension host"); } } },
@@ -845,8 +964,74 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     constants: {},
     http: httpStub,
     https: httpStub,
-    zlib: { createGunzip: () => new BaseStream(), createGzip: () => new BaseStream() },
-    tty: { isatty: () => false },
+    /* Node internal, required by @mswjs/interceptors (bundled in hashicorp.terraform):
+     * it builds `new HTTPParser` and reads HTTPParser.REQUEST/RESPONSE plus the kOn*
+     * callback slot names at construction. http/https are stubs here, so no real bytes
+     * ever reach the parser — it only has to exist, accept initialize/execute/free and
+     * the computed callback properties assigned on the instance. */
+    _http_common: (() => {
+      class HTTPParser {
+        initialize() { return 0; }
+        execute() { return 0; }
+        finish() { return 0; }
+        pause() {}
+        resume() {}
+        free() {}
+      }
+      HTTPParser.REQUEST = 0;
+      HTTPParser.RESPONSE = 1;
+      HTTPParser.kOnHeaders = 0;
+      HTTPParser.kOnHeadersComplete = 1;
+      HTTPParser.kOnBody = 2;
+      HTTPParser.kOnMessageComplete = 3;
+      return { HTTPParser };
+    })(),
+    /* zlib: no real compressor exists in this runtime (mbjs:std exposes none), so the
+     * factories hand back pass-through streams. The `constants` table is NOT optional:
+     * bundled HTTP clients read it at module load, and an empty object made
+     * hashicorp.terraform's activation throw "cannot read property 'Z_SYNC_FLUSH' of
+     * undefined". Values match Node's zlib constants. The brotli and zstd factories are left
+     * out on purpose: callers probe isFunction(...) before advertising br/zstd. */
+    zlib: (() => {
+      const stream = () => new BaseStream();
+      const constants = {
+        Z_NO_FLUSH: 0, Z_PARTIAL_FLUSH: 1, Z_SYNC_FLUSH: 2, Z_FULL_FLUSH: 3, Z_FINISH: 4, Z_BLOCK: 5,
+        Z_OK: 0, Z_STREAM_END: 1, Z_NEED_DICT: 2, Z_ERRNO: -1, Z_STREAM_ERROR: -2, Z_DATA_ERROR: -3,
+        Z_MEM_ERROR: -4, Z_BUF_ERROR: -5, Z_VERSION_ERROR: -6,
+        Z_NO_COMPRESSION: 0, Z_BEST_SPEED: 1, Z_BEST_COMPRESSION: 9, Z_DEFAULT_COMPRESSION: -1,
+        Z_DEFAULT_STRATEGY: 0, Z_FILTERED: 1, Z_HUFFMAN_ONLY: 2, Z_RLE: 3, Z_FIXED: 4,
+        Z_MIN_WINDOWBITS: 8, Z_MAX_WINDOWBITS: 15, Z_DEFAULT_WINDOWBITS: 15,
+        Z_MIN_CHUNK: 64, Z_DEFAULT_CHUNK: 16384,
+        Z_MIN_LEVEL: -1, Z_MAX_LEVEL: 9, Z_DEFAULT_LEVEL: -1,
+        BROTLI_OPERATION_PROCESS: 0, BROTLI_OPERATION_FLUSH: 1, BROTLI_OPERATION_FINISH: 2,
+        BROTLI_OPERATION_EMIT_METADATA: 3,
+        BROTLI_PARAM_MODE: 0, BROTLI_PARAM_QUALITY: 1, BROTLI_PARAM_LGWIN: 2, BROTLI_PARAM_LGBLOCK: 3,
+        BROTLI_MODE_GENERIC: 0, BROTLI_MODE_TEXT: 1, BROTLI_MODE_FONT: 2,
+        ZSTD_e_continue: 0, ZSTD_e_flush: 1, ZSTD_e_end: 2
+      };
+      return {
+        constants,
+        createGzip: stream,
+        createGunzip: stream,
+        createDeflate: stream,
+        createInflate: stream,
+        createDeflateRaw: stream,
+        createInflateRaw: stream,
+        createUnzip: stream
+      };
+    })(),
+    /* Color-capable CLIs probe `tty.WriteStream.prototype.getColorDepth` (shellcheck via
+     * yargs' defaultContext). Without WriteStream that probe throws "cannot read property
+     * 'prototype' of undefined"; no TTY here, so report no colors. */
+    tty: {
+      isatty: () => false,
+      ReadStream: class ReadStream extends BaseStream {},
+      WriteStream: class WriteStream extends BaseStream {
+        getColorDepth() { return 1; }
+        hasColors() { return false; }
+        getWindowSize() { return [80, 24]; }
+      }
+    },
     querystring: {
       parse: (s) => Object.fromEntries(new URLSearchParamsImpl(String(s || ""))),
       stringify: (o) => new URLSearchParamsImpl(o || {}).toString()
@@ -857,6 +1042,13 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     timers: { setTimeout, clearTimeout, setInterval, clearInterval },
     perf_hooks: { performance: { now: () => Date.now() } },
     readline: { createInterface: () => new eventsMod.EventEmitter() },
+    /* Shellcheck imports node:readline/promises; without the subpath entry it died with
+     * "Module 'node:readline/promises' not found". There is no real TTY here, so the
+     * interface answers an empty line and closes. */
+    "readline/promises": {
+      createInterface: () => Object.assign(new eventsMod.EventEmitter(), { question: async () => "", close() {} }),
+      Interface: class Interface extends eventsMod.EventEmitter {}
+    },
     punycode: createPunycodeModule(),
     "node:punycode": createPunycodeModule()
   };
