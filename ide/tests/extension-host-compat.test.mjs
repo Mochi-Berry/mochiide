@@ -179,6 +179,9 @@ ok("decodeBytes handles utf8 and hex", utf8Bytes === "hi" && hexBytes === "ff10"
 // (APPDATA, TEMP ...) and markdown-all-in-one does JSON.parse(process.env.VSCODE_NLS_CONFIG).
 ok("process.env merges the real environment", /std\.getenviron/.test(ncAll) && /\.\.\.real,/.test(ncAll));
 ok("process.env has VSCODE_NLS_CONFIG", /VSCODE_NLS_CONFIG: JSON\.stringify\(\{ locale: "en"/.test(ncAll));
+// redhat.java's bundled deps call Readable.call(this)/Duplex.apply(this, ...): a class parent
+// throws "class constructors must be invoked with 'new'" during activation.
+ok("stream.Readable is callable without new", /function BaseStream\(\)/.test(ncAll) && !/class BaseStream extends/.test(ncAll));
 ok("the real Dirent is exported (not an empty placeholder)", !/fsMod\.Dirent = class Dirent \{\};/.test(ncAll));
 ok("os.constants.signals exists", /signals:\s*\{/.test(ncAll));
 ok("diagnostics_channel has tracingChannel", /tracingChannel/.test(ncAll));

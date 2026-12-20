@@ -846,13 +846,26 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     domainToUnicode: (d) => String(d || "")
   };
 
-  class BaseStream extends eventsMod.EventEmitter {
-    pipe(dest) { return dest; }
-    write() { return true; }
-    end() {}
-    destroy() {}
-    setEncoding() { return this; }
+  /* Same lesson as EventEmitter above: bundled libs still call `Readable.call(this)` /
+   * `Duplex.apply(this, args)` (redhat.java's dependencies do), and a class throws
+   * "class constructors must be invoked with 'new'". */
+  function BaseStream() {
+    if (!(this instanceof BaseStream)) {
+      const created = Object.create(BaseStream.prototype);
+      BaseStream.apply(created, arguments);
+      return created;
+    }
+    eventsMod.EventEmitter.call(this);
+    this.readable = true;
+    this.writable = true;
   }
+  BaseStream.prototype = Object.create(eventsMod.EventEmitter.prototype);
+  BaseStream.prototype.constructor = BaseStream;
+  BaseStream.prototype.pipe = function pipe(dest) { return dest; };
+  BaseStream.prototype.write = function write() { return true; };
+  BaseStream.prototype.end = function end() {};
+  BaseStream.prototype.destroy = function destroy() {};
+  BaseStream.prototype.setEncoding = function setEncoding() { return this; };
 
   BaseStream.Stream = BaseStream;
   BaseStream.Readable = BaseStream;
