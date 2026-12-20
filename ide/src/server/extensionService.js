@@ -1513,12 +1513,53 @@ export function uninstallExtension(id) {
   return listAllExtensions();
 }
 
+/* One activation per extension at a time: boot (onStartupFinished), a page reload and
+ * onLanguage/onCommand can ask for the same extension while the first is still running,
+ * and a second activate would register the same commands twice. */
+const activationInFlight = new Map();
+
 export async function activateInstalledExtension(id) {
+  const prior = activationInFlight.get(id);
+  if (prior) return await prior;
+  const run = (async () => {
+    const { extensions, builtin } = listAllExtensions();
+    const target = extensions.find((e) => e.id === id) || builtin.find((e) => e.id === id && e.installed);
+    if (!target) throw new Error(`Extension '${id}' not found on disk.`);
+    if (!target.enabled) throw new Error(`Extension '${id}' is disabled.`);
+    return await activateExtension(target, WORKSPACE_ROOT);
+  })();
+  activationInFlight.set(id, run);
+  try {
+    return await run;
+  } finally {
+    activationInFlight.delete(id);
+  }
+}
+
+/* Lazy activation, like VS Code's activation events: onStartupFinished at boot,
+ * onLanguage:<id> when a file of that language opens, onCommand before a command runs.
+ * Only the events the workbench can observe are dispatched; the rest stay dormant. */
+export async function activateExtensionsForEvent(event) {
+  const wanted = String(event || "");
+  if (!wanted) return [];
   const { extensions, builtin } = listAllExtensions();
-  const target = extensions.find((e) => e.id === id) || builtin.find((e) => e.id === id && e.installed);
-  if (!target) throw new Error(`Extension '${id}' not found on disk.`);
-  if (!target.enabled) throw new Error(`Extension '${id}' is disabled.`);
-  return await activateExtension(target, WORKSPACE_ROOT);
+  const targets = [...extensions, ...builtin.filter((e) => e.installed)].filter(
+    (e) =>
+      e.enabled !== false &&
+      Array.isArray(e.activationEvents) &&
+      e.activationEvents.some((ev) => ev === wanted || ev === "*")
+  );
+  const activated = [];
+  for (const target of targets) {
+    if (getActiveExtensionHostState(target.id)) continue;
+    try {
+      await activateInstalledExtension(target.id);
+      activated.push(target.id);
+    } catch {
+      /* one broken extension must not stop the others from activating */
+    }
+  }
+  return activated;
 }
 
 export async function restartInstalledExtension(id) {
@@ -1527,5 +1568,14 @@ export async function restartInstalledExtension(id) {
 }
 
 export async function invokeInstalledExtensionCommand(id, commandId) {
+  // VS Code fires onCommand:<id> before running it; without this the command is
+  // "not registered" whenever the extension was not manually activated first.
+  if (!getActiveExtensionHostState(id)) {
+    try {
+      await activateInstalledExtension(id);
+    } catch {
+      /* let execute fail with the real error */
+    }
+  }
   return await executeExtensionCommand(id, commandId);
 }

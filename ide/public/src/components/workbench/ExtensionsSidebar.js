@@ -56,7 +56,14 @@ window.__MBB.define("components/workbench/ExtensionsSidebar", (_require, _export
       });
       const visibleExtensions = computed(() => {
         if (filterMode.value === "openvsx") {
-          return props.marketplaceResults || [];
+          /* Market results come from Open VSX and know nothing about the local disk;
+           * after an install/uninstall the installed list is fresher, so merge it in:
+           * card flips between Install and Disable/Uninstall without a re-search. */
+          const installedById = new Map((props.extensions || []).map((ext) => [ext.id, ext]));
+          return (props.marketplaceResults || []).map((ext) => {
+            const installed = installedById.get(ext.id);
+            return installed ? { ...ext, ...installed } : ext;
+          });
         }
         const q = searchQuery.value.trim().toLowerCase();
         return (props.extensions || []).filter((ext) => {

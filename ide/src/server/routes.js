@@ -38,6 +38,7 @@ import {
   workspaceFingerprint
 } from "./workspaceService.js";
 import {
+  activateExtensionsForEvent,
   activateInstalledExtension,
   deleteCustomTheme,
   exportThemeZipPackage,
@@ -2039,6 +2040,21 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     try {
       const hostState = await activateInstalledExtension(body.id);
       res.json({ ok: true, hostState, ...listAllExtensions() });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  app.post("/api/extensions/event", async (req, res) => {
+    const body = readJsonBody(req);
+    const event = String(body.event || "");
+    if (!event) {
+      res.status(400).json({ error: "event is required." });
+      return;
+    }
+    try {
+      const activated = await activateExtensionsForEvent(event);
+      res.json({ ok: true, activated, ...listAllExtensions() });
     } catch (err) {
       res.status(400).json({ ok: false, error: String(err && err.message ? err.message : err) });
     }
