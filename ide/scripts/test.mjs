@@ -19,6 +19,7 @@ const IDE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const TESTS = [
   "tests/mcp-tools.test.mjs",
   "tests/node-compat-buffer.test.mjs",
+  "tests/extension-host-compat.test.mjs",
   "tests/mochicode-prefs.test.mjs",
   "tests/mochibrowser-forms.test.mjs",
   "tests/preferences-bundle-offline.mjs"

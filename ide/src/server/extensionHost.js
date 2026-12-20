@@ -231,24 +231,40 @@ export function transpileEsModule(source, metaUrl = "") {
    * go through require(), file URLs fall back to the runtime's own import(). */
   out = out.replace(/\bimport\s*\(/g, "__esmDynamicImport(");
 
+  /* Exports are rewritten in two passes, the way bundlers do it: strip the `export`
+   * keyword where it appears, collect the names, then append `exports.X = X` at the very
+   * end. Inserting the assignment next to the declaration looks equivalent but breaks on
+   * multi-line statements — `export const loaded = require("x")` became
+   *   const loaded
+   *   exports.loaded = loaded; = require("x")
+   * which is invalid JavaScript. */
+  const exportNames = new Map(); // localName -> exportedName
+  const addExport = (local, alias) => exportNames.set(local, alias || local);
+
   // export { a, b as c };
   out = out.replace(/(^|\n)[ \t]*export\s*\{([^}]*)\}\s*;?/g, (_m, lead, names) => {
-    const pairs = names
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((s) => {
-        const [orig, alias] = s.split(/\s+as\s+/).map((x) => x.trim());
-        return [orig, alias || orig];
-      });
-    return `${lead}${pairs.map(([o, a]) => `exports.${a} = ${o};`).join(" ")}`;
+    for (const part of names.split(",").map((s) => s.trim()).filter(Boolean)) {
+      const [orig, alias] = part.split(/\s+as\s+/).map((x) => x.trim());
+      addExport(orig, alias);
+    }
+    return lead;
   });
 
-  // export default <expr>;
+  // export default <expr>;  ->  exports.default = <expr>;
   out = out.replace(/(^|\n)[ \t]*export\s+default\s+/g, "$1exports.default = ");
 
-  // export const/let/var/function/class Name
-  out = out.replace(/(^|\n)[ \t]*export\s+((?:const|let|var|function\*?|class|async\s+function\*?)\s+([A-Za-z_$][\w$]*))/g, "$1$2\n$1exports.$3 = $3;");
+  // export const/let/var/function/class Name ...  (drop only the keyword)
+  out = out.replace(/(^|\n)[ \t]*export\s+((?:const|let|var|async\s+function\*?|function\*?|class)\s+([A-Za-z_$][\w$]*))/g, (_m, lead, decl, name) => {
+    addExport(name);
+    return `${lead}${decl}`;
+  });
+
+  if (exportNames.size) {
+    const tail = [...exportNames.entries()]
+      .map(([local, exported]) => `exports.${exported} = ${local};`)
+      .join(" ");
+    out = `${out}\n${tail}\n`;
+  }
 
   if (/(^|\n)[ \t]*(?:import|export)\s/.test(out)) {
     throw new Error("ES module contains import/export syntax the extension host cannot rewrite");
