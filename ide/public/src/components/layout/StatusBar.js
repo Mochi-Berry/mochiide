@@ -262,7 +262,7 @@ window.__MBB.define("components/layout/StatusBar", (require, _exports, module) =
       const moreRows = computed(() => {
         const rows = [
           { id: "setup", emoji: "🎀", codicon: "settings", label: "Mochi Setup", value: `${execModeShort(props.setupState.execMode)} (${props.setupState.targetOs})`, run: () => emit("open-modal", "mochiSetup") },
-          { id: "engine", emoji: props.engineStatus.available ? "⚡" : "○", codicon: props.engineStatus.available ? "zap" : "circle-slash", label: "mbjs.exe", value: props.engineStatus.available ? "ready" : "offline", run: () => emit("open-modal", "runOutput") },
+          { id: "engine", emoji: props.engineStatus.available ? "⚡" : "○", codicon: props.engineStatus.available ? "zap" : "circle-slash", label: props.engineStatus.binaryName || "mbjs", value: props.engineStatus.available ? "ready" : "offline", run: () => emit("open-modal", "runOutput") },
           { id: "terminal", emoji: "💻", codicon: "terminal", label: "Terminal", value: `${props.terminalCount} · ${props.terminalOpen ? "shown" : "hidden"}`, run: () => emit("toggle-terminal") }
         ];
         if (props.liveSyncNote) rows.push({ id: "sync", emoji: "🔄", codicon: "sync", label: "Live sync", value: props.liveSyncNote });
@@ -353,7 +353,7 @@ window.__MBB.define("components/layout/StatusBar", (require, _exports, module) =
             :title="engineStatus.binaryPath"
             @click="$emit('open-modal', 'runOutput')"
           >
-            {{ engineStatus.available ? "⚡ mbjs.exe ready" : "○ mbjs.exe offline" }}
+            {{ engineStatus.available ? "⚡ " + (engineStatus.binaryName || "mbjs") + " ready" : "○ " + (engineStatus.binaryName || "mbjs") + " offline" }}
           </button>
           <button
             type="button"
@@ -401,7 +401,7 @@ window.__MBB.define("components/layout/StatusBar", (require, _exports, module) =
           aria-label="More status items"
           :aria-expanded="moreOpen ? 'true' : 'false'"
           @click="toggleMore"
-        ><span class="ico-emoji" aria-hidden="true">{{ engineStatus.available ? '⚡' : '○' }}</span><i class="ico-code codicon" :class="engineStatus.available ? 'codicon-zap' : 'codicon-circle-slash'" aria-hidden="true"></i><span class="sb-more-label">mbjs.exe</span><span class="ico-emoji" aria-hidden="true">{{ moreOpen ? '▴' : '▾' }}</span><i class="ico-code codicon" :class="moreOpen ? 'codicon-chevron-up' : 'codicon-chevron-down'" aria-hidden="true"></i></button>
+        ><span class="ico-emoji" aria-hidden="true">{{ engineStatus.available ? '⚡' : '○' }}</span><i class="ico-code codicon" :class="engineStatus.available ? 'codicon-zap' : 'codicon-circle-slash'" aria-hidden="true"></i><span class="sb-more-label">{{ engineStatus.binaryName || "mbjs" }}</span><span class="ico-emoji" aria-hidden="true">{{ moreOpen ? '▴' : '▾' }}</span><i class="ico-code codicon" :class="moreOpen ? 'codicon-chevron-up' : 'codicon-chevron-down'" aria-hidden="true"></i></button>
         <button
           type="button"
           class="status-pill status-bell"

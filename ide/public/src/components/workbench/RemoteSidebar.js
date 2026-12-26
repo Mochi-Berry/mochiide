@@ -30,7 +30,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
       });
 
       /* Hotspot Remote Workspace */
-      const hotspot = ref({ ok: false, enabled: false, basePort: 9000, urls: [], addresses: null, devices: [], firewallHint: "" });
+      const hotspot = ref({ ok: false, enabled: false, state: "off", error: "", basePort: 9000, urls: [], joinUrls: [], addresses: null, devices: [], firewallHint: "" });
       const hotspotBusy = ref(false);
       const qrOpen = ref(false);
       const qrTitle = ref("Scan to connect");
@@ -40,10 +40,11 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
 
       const info = ref({
         host: "127.0.0.1:8080",
-        workspaceRoot: "E:/mochiide",
+        workspaceRoot: "",
         ptyAvailable: false,
         ptyMode: "pipe",
-        platform: "win32",
+        platform: "",
+        binaryName: "mbjs",
         sshConfigPath: "",
         sshHosts: [],
         wsl: { available: false, distros: [], error: "" },
@@ -218,6 +219,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
         try {
           const data = await apiClient.getHotspotStatus();
           if (data && data.ok) hotspot.value = data;
+          else if (data) hotspot.value = { ...hotspot.value, ok: false, error: data.error || "" };
         } catch (err) {
           /* hotspot is optional: keep the provider list usable */
           hotspot.value = { ...hotspot.value, ok: false, enabled: false, error: String(err && err.message ? err.message : err) };
@@ -232,8 +234,9 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
           if (res && res.ok) {
             statusNote.value = `Hotspot workspace on :${res.basePort}`;
             await loadHotspot();
-            const urls = (res.urls || []).map((u) => ({ address: u.address, kind: u.kind, url: u.url }));
-            if (urls.length) showQr("Scan to join the workspace", urls);
+            const urls = (res.joinUrls && res.joinUrls.length ? res.joinUrls : res.urls || []).map((u) => ({ address: u.address, kind: u.kind, url: u.url }));
+            if (urls.length) showQr("Scan to join the workspace", urls, res.joinExpiresAt ? `Join token berlaku sampai ${res.joinExpiresAt} (sekali pakai)` : "");
+            else statusNote.value = res.error || "Lobby on, but no LAN/hotspot address is reachable yet.";
           } else {
             statusNote.value = String(res && res.error ? res.error : "Could not start the hotspot workspace.");
           }
@@ -269,12 +272,28 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
         qrOpen.value = true;
       }
 
-      function openLobbyQr() {
-        const urls = (hotspot.value.urls || []).map((u) => ({ address: u.address, kind: u.kind, url: u.url }));
+      async function disableHotspot() {
+        hotspotBusy.value = true;
+        try {
+          const res = await apiClient.disableHotspot();
+          statusNote.value = res && res.ok ? "Hotspot lobby off" : String((res && res.error) || "Could not stop the hotspot lobby.");
+          await loadHotspot();
+        } catch (err) {
+          statusNote.value = String(err && err.message ? err.message : err);
+        } finally {
+          hotspotBusy.value = false;
+        }
+      }
+
+      async function openLobbyQr() {
+        await loadHotspot();
+        const urls = (hotspot.value.joinUrls && hotspot.value.joinUrls.length ? hotspot.value.joinUrls : hotspot.value.urls || []).map((u) => ({ address: u.address, kind: u.kind, url: u.url }));
         showQr(
           "Scan to join the workspace",
           urls,
-          hotspot.value.firewallHint || ""
+          hotspot.value.enabled
+            ? (hotspot.value.joinExpiresAt ? `Join token berlaku sampai ${hotspot.value.joinExpiresAt} (sekali pakai)` : hotspot.value.firewallHint || "")
+            : (hotspot.value.error || "Lobby is off — enable it first, then scan the QR.")
         );
       }
 
@@ -343,6 +362,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
         buildOpen,
         loadHotspot,
         enableHotspot,
+        disableHotspot,
         addDevice,
         openLobbyQr,
         openDeviceQr
@@ -460,7 +480,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
 
             <div class="meta-kv-row">
               <span>Lobby</span>
-              <strong>{{ hotspot.enabled ? ':' + hotspot.basePort + ' (on)' : 'off' }}</strong>
+              <strong>{{ hotspotBusy ? 'starting…' : hotspot.enabled ? ':' + hotspot.basePort + ' (on)' : 'off' }}</strong>
             </div>
             <div class="meta-kv-row">
               <span>Devices</span>
@@ -475,13 +495,20 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
                 :disabled="hotspotBusy"
                 @click="enableHotspot"
               ><span>Enable on :{{ hotspot.basePort }}</span></button>
-              <button
-                v-else
-                type="button"
-                class="launcher-btn"
-                :disabled="hotspotBusy"
-                @click="addDevice"
-              ><span>+ Device slot</span></button>
+              <template v-else>
+                <button
+                  type="button"
+                  class="launcher-btn"
+                  :disabled="hotspotBusy"
+                  @click="addDevice"
+                ><span>+ Device slot</span></button>
+                <button
+                  type="button"
+                  class="launcher-btn"
+                  :disabled="hotspotBusy"
+                  @click="disableHotspot"
+                ><span>Turn off</span></button>
+              </template>
             </div>
 
             <template v-if="hotspot.devices && hotspot.devices.length">
@@ -497,6 +524,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
               No devices yet — a phone that scans the join QR gets its own port and its own workspace.
             </p>
 
+            <p v-if="hotspot.error" class="launcher-desc hotspot-hint">{{ hotspot.error }}</p>
             <p v-if="hotspot.firewallHint" class="launcher-desc hotspot-hint">{{ hotspot.firewallHint }}</p>
           </div>
 
@@ -590,7 +618,7 @@ window.__MBB.define("components/workbench/RemoteSidebar", (require, _exports, mo
             </div>
             <div class="meta-kv-row">
               <span>PTY Bridge</span>
-              <strong>{{ info.ptyAvailable ? info.ptyMode.toUpperCase() : 'Pipe' }}</strong>
+              <strong>{{ info.ptyAvailable ? info.ptyMode.toUpperCase() : 'pipe (no PTY)' }}</strong>
             </div>
             <div class="meta-kv-row">
               <span>OS</span>

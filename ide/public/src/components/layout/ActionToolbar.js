@@ -57,7 +57,7 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
       { id: "newMbjsTerminal", emoji: "⚡", icon: "terminal-bash", label: "New MochiBerry Shell (mbjs)" },
       { id: "toggleTerminal", emoji: "🪟", icon: "terminal", label: "Toggle Terminal Panel", shortcut: "Ctrl+`" },
       { divider: true },
-      { id: "runApp", emoji: "▶", icon: "play", label: "Run Active Script (mbjs.exe)" },
+      { id: "runApp", emoji: "▶", icon: "play", label: "Run Active Script (mbjs)" },
       { id: "runSample", emoji: "🍓", icon: "beaker", label: "Run MochiBerry Check" },
       { id: "openRunOutput", emoji: "⚡", icon: "output", label: "Open Run Summary Modal" },
       { divider: true },
@@ -71,7 +71,7 @@ window.__MBB.define("components/layout/ActionToolbar", (_require, _exports, modu
       { id: "returnMain", emoji: "🏠", icon: "home", label: "Go to Main Welcome" }
     ],
     Run: [
-      { id: "runApp", emoji: "▶", icon: "play", label: "Start Execution (mbjs.exe)", shortcut: "F5" },
+      { id: "runApp", emoji: "▶", icon: "play", label: "Start Execution (mbjs)", shortcut: "F5" },
       { id: "runSample", emoji: "🍓", icon: "beaker", label: "Run Sample Benchmark" },
       { divider: true },
       { id: "mochiSetup", emoji: "🎀", icon: "settings", label: "Configure Runtime & Target..." }

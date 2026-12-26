@@ -195,7 +195,11 @@ window.__MBB.define("components/modals/SettingsModal", (require, _exports, modul
       const mcpCopied = ref("");
       async function loadMcpInfo() {
         try {
-          mcpInfo.value = await (await fetch("/api/agent/mcp-info")).json();
+          const res = await fetch("/api/agent/mcp-info");
+          const data = await res.json().catch(() => ({}));
+          mcpInfo.value = res.ok && data && data.ok !== false
+            ? data
+            : { ok: false, error: (data && data.error) || `MCP info failed (${res.status})` };
         } catch (err) {
           mcpInfo.value = { ok: false, error: String(err && err.message ? err.message : err) };
         }

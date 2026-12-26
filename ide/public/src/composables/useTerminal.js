@@ -65,7 +65,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
   }
 
   const DEFAULT_PROFILES = [
-    { id: "mbjs", label: "mbjs.exe", title: "MochiBerry Engine REPL", icon: "⚡", kind: "pty", supported: true, executable: "", reason: "" },
+    { id: "mbjs", label: (window.__MBBIDE_BOOTSTRAP__?.host?.binaryName || "mbjs"), title: "MochiBerry Engine REPL", icon: "⚡", kind: "pty", supported: true, executable: "", reason: "" },
     { id: "mochicode", label: "mochicode", title: "MochiCode IDE Inspector Shell", icon: "🍓", kind: "ide", supported: true, executable: "mochicode", reason: "" },
     { id: "powershell", label: "powershell.exe", title: "Windows PowerShell", icon: "💠", kind: "pty", supported: true, executable: "", reason: "" },
     { id: "cmd", label: "cmd.exe", title: "Command Prompt", icon: "🪟", kind: "pty", supported: true, executable: "", reason: "" },
@@ -81,7 +81,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
     const clean = String(shellId || "mbjs").toLowerCase();
     const found = (shellProfiles.value || DEFAULT_PROFILES).find((p) => p.id === clean);
     if (found) return found.label;
-    return clean === "mbjs" ? "mbjs.exe" : clean;
+    return clean === "mbjs" ? (window.__MBBIDE_BOOTSTRAP__?.host?.binaryName || "mbjs") : clean;
   }
 
   function profileIconFor(shellId) {
@@ -402,7 +402,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
       const startWork = (async () => {
         try {
           const cwd = mochiShellContext?.workspace?.projectSource?.value;
-          const safeCwd = cwd && /^[A-Za-z]:[\\/]/.test(cwd) ? cwd : "E:/mochiide/ide";
+          const safeCwd = cwd && (/^[A-Za-z]:[\\/]/.test(cwd) || cwd.startsWith("/")) ? cwd : "";
           const res = await apiClient.startMbjsRepl({
             shell: tab.shellMode,
             cwd: safeCwd,
@@ -427,7 +427,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
           ptyWrite(tab, `\x1b[31m${msg}\x1b[0m\r\n`);
           if (/not found|404/i.test(msg)) {
             ptyWrite(tab, 
-              "\x1b[90m(Port 8080 is still held by an old mbjs.exe process. Restart server with: npm start)\x1b[0m\r\n"
+              "\x1b[90m(Port 8080 is still held by an old mbjs process. Restart server with: npm start)\x1b[0m\r\n"
             );
           }
           syncPtyView(tab);
@@ -473,7 +473,7 @@ window.__MBB.define("composables/useTerminal", (require, exports) => {
             sessionId: tab.replSessionId,
             shell: tab.shellMode,
             data: payload,
-            cwd: "E:/mochiide/ide",
+            cwd: "",
             cols: tab.ptyCols,
             rows: tab.ptyRowsCount
           });

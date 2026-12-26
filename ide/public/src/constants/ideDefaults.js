@@ -123,7 +123,7 @@ window.__MBB.define("constants/ideDefaults", (_require, exports) => {
             path: "src/main.js",
             lang: "MBJS",
             badge: "JS",
-            content: `// Runnable directly on MochiBerry (mbjs.exe --std)
+            content: `// Runnable directly on MochiBerry (mbjs --std)
 const fib = (n) => (n < 2 ? n : fib(n - 1) + fib(n - 2));
 
 console.log("Hello from MochiBerry (mbjs)!");

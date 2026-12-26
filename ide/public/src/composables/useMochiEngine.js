@@ -10,7 +10,7 @@ window.__MBB.define("composables/useMochiEngine", (require, exports) => {
     checked: false,
     available: false,
     version: "Checking MochiBerry...",
-    binaryPath: "E:/bcf/mochiberry/build_manual/mbjs.exe",
+    binaryPath: "",
     error: ""
   });
 
@@ -66,7 +66,7 @@ window.__MBB.define("composables/useMochiEngine", (require, exports) => {
           ...result,
           filePath: targetFile.path
         };
-        logExecutionResult(lastRunResult.value, "mbjs.exe");
+        logExecutionResult(lastRunResult.value, window.__MBBIDE_BOOTSTRAP__?.host?.binaryName || "mbjs");
         react(result.ok ? "Yay! Done! ★" : "Check terminal!", `${result.durationMs}ms`);
       } catch (err) {
         lastRunResult.value = {
@@ -75,7 +75,7 @@ window.__MBB.define("composables/useMochiEngine", (require, exports) => {
           stdout: "",
           stderr:
             err instanceof Error
-              ? `${err.message} (Make sure MochiBerry is running: mbjs.exe -m src/server.js)`
+              ? `${err.message} (Make sure MochiBerry is running: mbjs -m src/server.js)`
               : String(err),
           durationMs: 0,
           binaryPath: engineStatus.binaryPath,
@@ -83,7 +83,7 @@ window.__MBB.define("composables/useMochiEngine", (require, exports) => {
           target: setupState.targetOs,
           filePath: targetFile.path
         };
-        logExecutionResult(lastRunResult.value, "mbjs.exe");
+        logExecutionResult(lastRunResult.value, window.__MBBIDE_BOOTSTRAP__?.host?.binaryName || "mbjs");
         react("Server Offline", "Start mbjs");
       } finally {
         isRunning.value = false;
@@ -96,7 +96,7 @@ window.__MBB.define("composables/useMochiEngine", (require, exports) => {
     async function runSampleSnippet(setupState) {
       if (isRunning.value) return;
       const sampleCode = [
-        'const greeting = "Hello from MochiBerry (mbjs.exe)!";',
+        'const greeting = "Hello from MochiBerry (mbjs)!";',
         "const fib = (n) => (n < 2 ? n : fib(n - 1) + fib(n - 2));",
         "console.log(greeting);",
         'console.log("Fib(0..10):", Array.from({ length: 11 }, (_, i) => fib(i)).join(", "));',

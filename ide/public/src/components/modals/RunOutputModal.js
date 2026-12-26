@@ -13,7 +13,7 @@ window.__MBB.define("components/modals/RunOutputModal", (require, _exports, modu
     },
     emits: ["close", "run-sample"],
     template: `
-      <BaseModal :open="open" title="⚡ MochiBerry Engine Output (mbjs.exe)" @close="$emit('close')">
+      <BaseModal :open="open" title="⚡ MochiBerry Engine Output (mbjs)" @close="$emit('close')">
         <div class="setup-section">
           <span class="setup-label">ENGINE STATUS</span>
           <p class="meta-line"><strong>Version:</strong> {{ engineStatus.version }}</p>
@@ -35,7 +35,7 @@ window.__MBB.define("components/modals/RunOutputModal", (require, _exports, modu
         <div v-else class="setup-section">
           <p class="meta-line">
             Click <strong>Run App</strong> or <strong>Run Sample</strong> to execute JavaScript directly on
-            <code>mbjs.exe</code> via the MochiBerry Hono server.
+            <code>mbjs</code> via the MochiBerry Hono server.
           </p>
         </div>
 

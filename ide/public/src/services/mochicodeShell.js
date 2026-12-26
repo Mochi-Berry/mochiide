@@ -208,7 +208,7 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
       '  mochi.settings() / ({ fontSize: 15 })   Open Settings or update UI settings',
       '  mochi.history() / mochi.returnmain()    Open History modal or Return Main',
       '  mochi.modal("settings" | "close")       Open any IDE modal or close it',
-      "  mochi.run()                             Run active file with mbjs.exe",
+      "  mochi.run()                             Run active file with mbjs",
       '  mochi.terminal("mochicode" | "mbjs")    Open a new terminal tab',
       "",
       "Live Config & State Inspection / Mutation:",
@@ -708,7 +708,7 @@ window.__MBB.define("services/mochicodeShell", (require, exports) => {
           files: workspace.files.value,
           setupState: workspace.setupState
         });
-        return `Running ${workspace.activeFile.value?.path || "workspace"} via mbjs.exe...`;
+        return `Running ${workspace.activeFile.value?.path || "workspace"} via mbjs...`;
       },
 
       terminal(action = "mochicode", opts = null) {

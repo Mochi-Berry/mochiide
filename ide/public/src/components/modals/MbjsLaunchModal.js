@@ -65,7 +65,7 @@ window.__MBB.define("components/modals/MbjsLaunchModal", (require, _exports, mod
       );
 
       const previewCommand = computed(() => {
-        const parts = ["mbjs.exe"];
+        const parts = [window.__MBBIDE_BOOTSTRAP__?.host?.binaryName || "mbjs"];
         if (draft.interactive) parts.push("-i");
         if (draft.autoline) parts.push("--autoline");
         if (draft.autoclean) parts.push("--autoclean");
@@ -140,7 +140,7 @@ window.__MBB.define("components/modals/MbjsLaunchModal", (require, _exports, mod
       };
     },
     template: `
-      <BaseModal :open="open" title="⚡ Launch MochiBerry REPL (mbjs.exe PTY)" @close="$emit('close')">
+      <BaseModal :open="open" title="⚡ Launch MochiBerry REPL (mbjs PTY)" @close="$emit('close')">
         <div class="setup-section">
           <span class="setup-label">1. STRICTNESS (--typestricty=N) &amp; LANGUAGE SUPERSET</span>
           <div class="chip-row">

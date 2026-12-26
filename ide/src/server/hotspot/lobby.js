@@ -17,7 +17,7 @@ import {
 } from "./identity.js";
 import { firewallHint, urlsForPort } from "./netinfo.js";
 
-export function createLobby({ registry, createHttpApp, pool, engineStatus }) {
+export function createLobby({ registry, createHttpApp, pool, engineStatus, isEnabled = null }) {
   function deviceIdFromRequest(req) {
     const cookies = parseCookies(req.headers.cookie);
     return verifyDeviceCookieToken(registry.secret, cookies[DEVICE_COOKIE]);
@@ -26,7 +26,13 @@ export function createLobby({ registry, createHttpApp, pool, engineStatus }) {
   async function ensureDevice(req, { label = "" } = {}) {
     return pool.exclusive(async () => {
       let deviceId = deviceIdFromRequest(req);
-      if (!deviceId) deviceId = newDeviceId();
+      if (!deviceId) {
+        /* New device: the QR's one-time join token is the ticket. A bare
+         * lobby URL (guessed, photographed, or stale) no longer joins. */
+        const join = registry.consumeJoinToken(String(req.query?.join || ""));
+        if (!join.ok) return { ok: false, status: 401, error: join.error };
+        deviceId = newDeviceId();
+      }
 
       let registered = registry.get(deviceId);
       if (!registered) {
@@ -62,12 +68,22 @@ export function createLobby({ registry, createHttpApp, pool, engineStatus }) {
 
   const app = createHttpApp();
 
+  /* The listener cannot be unbound on this runtime, so "off" is a gate:
+   * a stopped lobby refuses joins instead of silently staying joinable. */
+  app.use((req, res, next) => {
+    if (isEnabled && !isEnabled() && req.path !== "/healthz") {
+      res.status(503).json({ ok: false, error: "hotspot lobby is off — enable it from the owner workspace", lobby: registry.basePort });
+      return;
+    }
+    next();
+  });
+
   /* Scan-and-go: allocate, then hand the browser to the device's own port. */
   app.get("/", async (req, res) => {
     try {
       const out = await ensureDevice(req);
       if (!out.ok) {
-        res.status(503).json({ ok: false, error: out.error, lobby: registry.basePort });
+        res.status(out.status || 503).json({ ok: false, error: out.error, lobby: registry.basePort });
         return;
       }
       const targetHost = resolveRedirectHost(req, out.port);
@@ -87,7 +103,7 @@ export function createLobby({ registry, createHttpApp, pool, engineStatus }) {
     try {
       const out = await ensureDevice(req);
       if (!out.ok) {
-        res.status(503).json({ ok: false, error: out.error, lobby: registry.basePort });
+        res.status(out.status || 503).json({ ok: false, error: out.error, lobby: registry.basePort });
         return;
       }
       const targetHost = resolveRedirectHost(req, out.port);

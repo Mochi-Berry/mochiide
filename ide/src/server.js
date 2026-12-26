@@ -37,7 +37,8 @@ import {
   randomHex
 } from "./server/hotspot/identity.js";
 
-import { SEVM_ROOT, IS_WINDOWS, fileUrlToPath } from "./server/paths.js";
+import { SEVM_ROOT, IS_WINDOWS, PLATFORM, fileUrlToPath } from "./server/paths.js";
+import { decideOwnerAccess, ownerLockedBody, publicOwnerSession } from "./server/hotspot/ownerAccess.js";
 /* Dynamic imports are cwd-relative on mbjs, so resolve the bridge by file URL
  * (the import runs while cwd is temporarily SEVM_ROOT). file:///E:/x -> E:/x, file:///opt/x -> /opt/x */
 const SELF_DIR = fileUrlToPath(import.meta.url).split("/").slice(0, -1).join("/");
@@ -294,23 +295,42 @@ async function main() {
   if (!registry.ownerSession) registry.setOwnerSession(null);
 
   let lobbyPort = null;
-  const lobbyApp = createLobby({ registry, createHttpApp, pool, engineStatus: initialEngineStatus });
+  const lobbyApp = createLobby({ registry, createHttpApp, pool, engineStatus: initialEngineStatus, isEnabled: () => hotspotService.enabled });
 
   const hotspotService = {
     enabled: false,
+    state: "off",
+    lastError: "",
+    /* Fresh one-time join URLs for the QR: LAN address + ?join=<token>.
+     * The owner recovery token never rides in a QR. */
+    joinUrls(port) {
+      const info = urlsForPortSafe(port);
+      if (!info.urls.length) return { joinUrls: [], joinExpiresAt: "", addresses: info.info };
+      const issued = registry.issueJoinToken();
+      return {
+        joinUrls: info.urls.map((u) => ({ ...u, url: `${u.url}?join=${issued.token}` })),
+        joinExpiresAt: issued.expiresAt,
+        addresses: info.info
+      };
+    },
     get basePort() {
       return lobbyPort || registry.basePort;
     },
     async start({ basePort } = {}) {
       if (hotspotService.enabled && lobbyPort) {
+        const join = hotspotService.joinUrls(lobbyPort);
         return {
           ok: true,
           alreadyRunning: true,
+          state: "on",
           basePort: lobbyPort,
           urls: urlsForPortSafe(lobbyPort).urls,
+          ...join,
           firewallHint: firewallHint(lobbyPort)
         };
       }
+      hotspotService.state = "starting";
+      hotspotService.lastError = "";
       const requestedPort = Number(basePort) || registry.basePort;
       if (basePort && Number(basePort) !== registry.basePort) {
         registry.basePort = Number(basePort);
@@ -344,7 +364,9 @@ async function main() {
       }
 
       if (!boundPort) {
-        return { ok: false, error: lastError || "No free lobby port available", basePort: requestedPort };
+        hotspotService.state = "off";
+        hotspotService.lastError = lastError || "No free lobby port available";
+        return { ok: false, state: "off", error: hotspotService.lastError, basePort: requestedPort };
       }
 
       lobbyPort = boundPort;
@@ -353,25 +375,47 @@ async function main() {
         registry.save();
       }
       hotspotService.enabled = true;
+      hotspotService.state = "on";
+      const join = hotspotService.joinUrls(boundPort);
+      if (!join.joinUrls.length) {
+        hotspotService.lastError =
+          (join.addresses && join.addresses.error) || "no LAN/hotspot IPv4 address found";
+      }
       return {
         ok: true,
+        state: "on",
         basePort: boundPort,
         urls: urlsForPortSafe(boundPort).urls,
+        ...join,
+        error: hotspotService.lastError || undefined,
         firewallHint: firewallHint(boundPort)
       };
+    },
+    /* Stop = gate the lobby (listener stays bound on this runtime, joins are
+     * refused) and say so honestly instead of pretending the port closed. */
+    stop() {
+      hotspotService.enabled = false;
+      hotspotService.state = "off";
+      return { ok: true, state: "off", enabled: false, basePort: lobbyPort || registry.basePort };
     },
     status() {
       const effectivePort = lobbyPort || registry.basePort;
       const info = urlsForPortSafe(effectivePort);
+      const join = hotspotService.enabled
+        ? hotspotService.joinUrls(effectivePort)
+        : { joinUrls: [], joinExpiresAt: "" };
       return {
         ok: true,
         enabled: hotspotService.enabled,
+        state: hotspotService.state,
+        error: hotspotService.lastError || undefined,
         basePort: effectivePort,
         lobbyPort,
         urls: info.urls,
+        ...join,
         addresses: info.info,
         firewallHint: firewallHint(effectivePort),
-        ownerSession: registry.ownerSession,
+        ownerSession: publicOwnerSession(registry.ownerSession),
         ownerRecoveryTokenFile: OWNER_TOKEN_FILE,
         devices: hotspotService.devices().devices
       };
@@ -427,43 +471,96 @@ async function main() {
   app.use(apiLogMiddleware); // .ide/logs/parameter.log: every /api call, terminal stdin/stdout
 
   /*
-   * Owner exclusivity: the admin workspace may be open on one remote device at
-   * a time. Loopback (the machine itself) is always allowed; the first remote
-   * browser claims the session, and any other remote device is rejected until
-   * the claim is released with ?owner=<token from OWNER_TOKEN_FILE> or
-   * POST /api/hotspot/owner/release from the claiming device.
+   * Owner exclusivity as a lease (see hotspot/ownerAccess.js): loopback is
+   * always allowed; the first remote browser claims the session and keeps it
+   * alive with any request (heartbeat). A second session with the owner
+   * recovery token takes over at once; a second session without it gets
+   * honest read-only access while the holder is alive, and claims the
+   * workspace automatically once the holder's lease goes stale. Mutations
+   * from a read-only session are refused with code "owner_locked" and the
+   * takeover endpoint, instead of every save/run/terminal/MCP call failing
+   * behind a UI that looked fully usable.
    */
-  app.use((req, res, next) => {
-    if (isLoopbackHost(req.headers.host)) return next();
-
+  let lastOwnerTouchMs = 0;
+  const touchOwnerLease = () => {
+    const now = Date.now();
+    if (now - lastOwnerTouchMs < 5000) return;
+    lastOwnerTouchMs = now;
+    registry.touchOwnerSession();
+  };
+  const claimOwnerSession = (req, res, via) => {
     const cookies = parseCookies(req.headers.cookie);
-    const presented = cookies[OWNER_COOKIE] || "";
-    const active = registry.ownerSession;
-    const query = String(req.query?.owner || "");
+    const key = cookies[OWNER_COOKIE] || randomHex(12);
+    registry.setOwnerSession({ key, host: String(req.headers.host || ""), via });
+    lastOwnerTouchMs = Date.now();
+    res.set("Set-Cookie", cookieHeader(OWNER_COOKIE, key));
+    req.ownerAccess = { mode: "owner", via };
+  };
 
-    if (query && query === ownerRecoveryToken) {
-      registry.setOwnerSession({ key: presented || randomHex(12), host: String(req.headers.host || ""), via: "token" });
-      res.set("Set-Cookie", cookieHeader(OWNER_COOKIE, registry.ownerSession.key));
-      return next();
-    }
-
-    if (!active) {
-      const key = presented || randomHex(12);
-      registry.setOwnerSession({ key, host: String(req.headers.host || ""), via: "first-claim" });
-      res.set("Set-Cookie", cookieHeader(OWNER_COOKIE, key));
-      return next();
-    }
-
-    if (active.key === presented) return next();
-
-    res.status(409).json({
-      ok: false,
-      error:
-        "Owner workspace is already open on another device " +
-        `(${active.host || "unknown host"} since ${active.claimedAt}). ` +
-        "Close it there, or reopen this browser with ?owner=<token> from ide/.ide/owner.token.",
-      ownerSession: { host: active.host, claimedAt: active.claimedAt }
+  app.use((req, res, next) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const decision = decideOwnerAccess({
+      loopback: isLoopbackHost(req.headers.host),
+      presentedKey: cookies[OWNER_COOKIE] || "",
+      active: registry.ownerSession,
+      queryToken: String(req.query?.owner || ""),
+      recoveryToken: ownerRecoveryToken,
+      method: req.method,
+      path: req.path || "/"
     });
+    if (decision.action === "allow") {
+      req.ownerAccess = { mode: decision.mode, via: decision.via };
+      if (decision.mode === "owner" && decision.via !== "loopback") touchOwnerLease();
+      return next();
+    }
+    if (decision.action === "claim" || decision.action === "takeover") {
+      claimOwnerSession(req, res, decision.via);
+      return next();
+    }
+    if (decision.action === "readonly") {
+      req.ownerAccess = { mode: "readonly", ownerSession: publicOwnerSession(registry.ownerSession) };
+      return next();
+    }
+    res.status(409).json(ownerLockedBody(registry.ownerSession, OWNER_TOKEN_FILE));
+  });
+
+  /* Owner session endpoints. Registered before registerApiRoutes: its
+   * /api/* fallback used to swallow /api/hotspot/owner/release entirely. */
+  app.get("/api/hotspot/owner/status", (req, res) => {
+    res.json({
+      ok: true,
+      mode: (req.ownerAccess && req.ownerAccess.mode) || "owner",
+      ownerSession: publicOwnerSession(registry.ownerSession),
+      tokenFile: OWNER_TOKEN_FILE
+    });
+  });
+  app.post("/api/hotspot/owner/heartbeat", (req, res) => {
+    if (req.ownerAccess && req.ownerAccess.mode === "owner") touchOwnerLease();
+    res.json({
+      ok: true,
+      mode: (req.ownerAccess && req.ownerAccess.mode) || "owner",
+      ownerSession: publicOwnerSession(registry.ownerSession)
+    });
+  });
+  app.post("/api/hotspot/owner/takeover", (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const token = String(body.token || req.query?.owner || "");
+    if (!token || token !== ownerRecoveryToken) {
+      res.status(401).json({ ok: false, error: `Owner token required (see ${OWNER_TOKEN_FILE} on the host).` });
+      return;
+    }
+    claimOwnerSession(req, res, "token");
+    res.json({ ok: true, mode: "owner", ownerSession: publicOwnerSession(registry.ownerSession) });
+  });
+  app.post("/api/hotspot/owner/release", (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const active = registry.ownerSession;
+    if (active && active.key !== cookies[OWNER_COOKIE] && !isLoopbackHost(req.headers.host)) {
+      res.status(409).json(ownerLockedBody(active, OWNER_TOKEN_FILE));
+      return;
+    }
+    registry.setOwnerSession(null);
+    res.json({ ok: true, released: true });
   });
 
   /* Version / build info: the web UI polls this to notice it is running a stale build
@@ -487,21 +584,12 @@ async function main() {
   registerMcpRoutes(app, { version: MOCHI_IDE_VERSION });
   registerApiRoutes(app, OWNER_CONTEXT);
 
-  app.post("/api/hotspot/owner/release", (req, res) => {
-    const cookies = parseCookies(req.headers.cookie);
-    const active = registry.ownerSession;
-    if (active && active.key !== cookies[OWNER_COOKIE]) {
-      res.status(409).json({ ok: false, error: "Only the device that claimed the owner workspace can release it." });
-      return;
-    }
-    registry.setOwnerSession(null);
-    res.json({ ok: true, released: true });
-  });
-
-  app.get("/", (_req, res) => {
+  app.get("/", (req, res) => {
     const html = frontend.renderHtml({
       workspace: getWorkspace(),
       engineStatus: initialEngineStatus,
+      host: { platform: PLATFORM, binaryName: IS_WINDOWS ? "mbjs.exe" : "mbjs" },
+      ownerAccess: req.ownerAccess || { mode: "owner" },
       hotspot: {
         role: "owner",
         enabled: hotspotService.enabled,

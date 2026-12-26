@@ -126,6 +126,36 @@ window.__MBB.define("App", (require, _exports, module) => {
         const boot = window.__MBBIDE_BOOTSTRAP__;
         if (boot.workspace) workspace.hydrateWorkspace(boot.workspace, { restoreSession: true });
         if (boot.engineStatus) engine.hydrateEngineStatus(boot.engineStatus);
+        /* Owner lease: heartbeat keeps this session the holder; a read-only
+         * session (another device holds the workspace) is told up front and
+         * offered takeover with the owner token instead of failing later. */
+        try {
+          const { apiClient } = require("services/apiClient");
+          const beat = () => apiClient.ownerHeartbeat().catch(() => {});
+          beat();
+          window.setInterval(beat, 20000);
+          if (boot.ownerAccess && boot.ownerAccess.mode === "readonly") {
+            notify({
+              severity: "warning",
+              source: "Owner workspace",
+              message: "Workspace sedang dibuka di perangkat lain — sesi ini hanya-baca.",
+              detail: "Simpan/run/terminal/MCP ditolak sampai sesi ini mengambil alih dengan owner token, atau sesi lain berhenti (lease kedaluwarsa).",
+              actions: [{
+                label: "Ambil alih…",
+                run: async () => {
+                  const token = window.prompt("Owner token (dari file owner.token di host):", "");
+                  if (!token) return;
+                  try {
+                    await apiClient.ownerTakeover(token);
+                    window.location.reload();
+                  } catch (err) {
+                    notify({ severity: "error", source: "Owner workspace", message: String(err && err.message ? err.message : err) });
+                  }
+                }
+              }]
+            });
+          }
+        } catch { /* owner lease is best-effort in the UI; the server enforces it */ }
       }
 
       function getEditorComponent() {

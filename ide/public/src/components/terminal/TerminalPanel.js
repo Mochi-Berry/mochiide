@@ -844,11 +844,11 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
 
       const activeShellLabel = computed(() => {
         const tab = props.activeTerminal;
-        if (!tab) return "mbjs.exe";
+        if (!tab) return window.__MBBIDE_BOOTSTRAP__?.host?.binaryName || "mbjs";
         if (tab.shellLabel) return tab.shellLabel;
         const found = (props.shellProfiles || []).find((p) => p.id === tab.shellMode);
         if (found) return found.label;
-        return tab.shellMode === "mbjs" ? "mbjs.exe" : tab.shellMode;
+        return tab.shellMode === "mbjs" ? (window.__MBBIDE_BOOTSTRAP__?.host?.binaryName || "mbjs") : tab.shellMode;
       });
 
       function tabIcon(tab) {
@@ -1380,7 +1380,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
                   <button
                     type="button"
                     class="mini-icon-btn term-caret-btn"
-                    title="Select Terminal Shell Profile (mbjs.exe, powershell, cmd, bash, sh, git-bash)"
+                    title="Select Terminal Shell Profile (mbjs, powershell, cmd, bash, sh, git-bash)"
                     @click="toggleAddMenu"
                   >▾</button>
                 </div>
@@ -1414,7 +1414,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
                   >
                     <span class="term-prof-left">
                       <span>⚙</span>
-                      <strong>mbjs.exe CLI Flags...</strong>
+                      <strong>mbjs CLI Flags...</strong>
                     </span>
                   </button>
                 </div>
@@ -1458,7 +1458,7 @@ window.__MBB.define("components/terminal/TerminalPanel", (_require, _exports, mo
                   >
                     <span class="term-prof-left">
                       <span>⚙</span>
-                      <strong>mbjs.exe CLI Flags...</strong>
+                      <strong>mbjs CLI Flags...</strong>
                     </span>
                   </button>
                 </div>

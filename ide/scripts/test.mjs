@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const IDE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const TESTS = [
+  "tests/owner-access.test.mjs",
   "tests/mcp-tools.test.mjs",
   "tests/node-compat-buffer.test.mjs",
   "tests/extension-host-compat.test.mjs",

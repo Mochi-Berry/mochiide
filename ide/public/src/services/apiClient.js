@@ -13,6 +13,7 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
       const err = new Error(data.error || data.stderr || `Request failed (${response.status})`);
       err.status = response.status;
       err.code = data.code || "";
+      err.data = data;
       throw err;
     }
     return data;
@@ -494,6 +495,25 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
       return request("/api/hotspot/enable", {
         method: "POST",
         body: JSON.stringify(basePort ? { basePort } : {})
+      });
+    },
+
+    disableHotspot() {
+      return request("/api/hotspot/disable", { method: "POST", body: JSON.stringify({}) });
+    },
+
+    ownerStatus() {
+      return request("/api/hotspot/owner/status");
+    },
+
+    ownerHeartbeat() {
+      return request("/api/hotspot/owner/heartbeat", { method: "POST", body: JSON.stringify({}) });
+    },
+
+    ownerTakeover(token) {
+      return request("/api/hotspot/owner/takeover", {
+        method: "POST",
+        body: JSON.stringify({ token: String(token || "") })
       });
     },
 

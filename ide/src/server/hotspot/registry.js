@@ -16,7 +16,8 @@
 import * as std from "mbjs:std";
 import * as os from "mbjs:os";
 import { loadNative } from "../../../vendor/sevm/node_modules/mochinode/index.js";
-import { randomHex } from "./identity.js";
+import { hmacSha256Hex, randomHex } from "./identity.js";
+import { consumeJoinToken, issueJoinToken } from "./joinTokens.js";
 import { WORKSPACE_ROOT, SEVM_ROOT } from "../paths.js";
 
 export const DEFAULT_HOTSPOT_ROOT = `${WORKSPACE_ROOT}/.mbbide/hotspot`;
@@ -99,7 +100,7 @@ export function createRegistry({ stateRoot = DEFAULT_HOTSPOT_ROOT, basePort = DE
   mkdirp(`${root}/devices`);
 
   const file = `${root}/registry.json`;
-  let data = { version: 1, basePort, secret: "", devices: {}, ownerSession: null };
+  let data = { version: 1, basePort, secret: "", devices: {}, ownerSession: null, joinTokens: {} };
   try {
     const text = std.loadFile(file);
     if (text) {
@@ -236,9 +237,33 @@ export function createRegistry({ stateRoot = DEFAULT_HOTSPOT_ROOT, basePort = DE
       return data.ownerSession || null;
     },
     setOwnerSession(session) {
-      data.ownerSession = session ? { ...session, claimedAt: new Date().toISOString() } : null;
+      const now = new Date().toISOString();
+      data.ownerSession = session ? { ...session, claimedAt: now, lastSeenAt: now } : null;
       save();
       return data.ownerSession;
+    },
+    /* Heartbeat: the holder's lease stays alive while it keeps asking.
+     * Caller throttles; this only stamps + persists. */
+    touchOwnerSession() {
+      if (!data.ownerSession) return null;
+      data.ownerSession.lastSeenAt = new Date().toISOString();
+      save();
+      return data.ownerSession;
+    },
+    /* One-time lobby join tokens for the QR (hashes only, see joinTokens.js). */
+    issueJoinToken() {
+      const hash = (token) => hmacSha256Hex(data.secret, `join:${token}`);
+      const issued = issueJoinToken(data.joinTokens || {}, { hash, random: randomHex });
+      data.joinTokens = issued.store;
+      save();
+      return { token: issued.token, expiresAt: new Date(issued.expiresAt).toISOString() };
+    },
+    consumeJoinToken(token) {
+      const hash = (t) => hmacSha256Hex(data.secret, `join:${t}`);
+      const result = consumeJoinToken(data.joinTokens || {}, token, { hash });
+      data.joinTokens = result.store;
+      save();
+      return result.ok ? { ok: true } : { ok: false, error: result.error };
     },
     save,
     stateDirFor,

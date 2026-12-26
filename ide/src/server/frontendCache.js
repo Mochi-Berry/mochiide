@@ -70,6 +70,7 @@ const BUNDLE_MODULE_FILES = [
   "src/constants/ideDefaults.js",
   "src/data/extensionsCatalog.js",
   "src/services/apiClient.js",
+  "src/services/hostInfo.js",
   "src/services/notifications.js",
   "src/services/outlineSymbols.js",
   "src/services/localHistory.js",

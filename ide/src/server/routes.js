@@ -71,7 +71,7 @@ import {
 } from "./preferencesService.js";
 import { firewallHint, urlsForPort } from "./hotspot/netinfo.js";
 import { LOGO_FILES } from "./logoAssets.js";
-import { IDE_ROOT, WORKSPACE_ROOT, IS_WINDOWS as IS_WINDOWS_HOST, SEVM_ROOT } from "./paths.js";
+import { IDE_ROOT, WORKSPACE_ROOT, IS_WINDOWS as IS_WINDOWS_HOST, PLATFORM as HOST_PLATFORM, SEVM_ROOT } from "./paths.js";
 import { registerMochiBrowser } from "../../extensions/default/mochibrowser-extide/server/fetch.js";
 
 function resolveUserHomeDir() {
@@ -692,7 +692,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
    * hotspot administration. A guest app answers 404 for all of them, so a guest
    * cannot read the owner's SSH config, ssh into docker, or manage the workspace. */
   if (!isOwner) {
-    const OWNER_ONLY = ["/api/remote", "/api/scm", "/api/extensions", "/api/themes", "/api/media", "/api/browser", "/api/mochi", "/api/mochisetup/run", "/api/hotspot/status", "/api/hotspot/devices", "/api/hotspot/enable"];
+    const OWNER_ONLY = ["/api/remote", "/api/scm", "/api/extensions", "/api/themes", "/api/media", "/api/browser", "/api/mochi", "/api/mochisetup/run", "/api/hotspot/status", "/api/hotspot/devices", "/api/hotspot/enable", "/api/hotspot/disable"];
     app.use((req, res, next) => {
       const path = String(req.path || "");
       if (OWNER_ONLY.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) {
@@ -712,7 +712,7 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
   });
 
   app.get("/api/engine/status", (_req, res) => {
-    res.json(getEngineStatus());
+    res.json({ ...getEngineStatus(), platform: HOST_PLATFORM, binaryName: IS_WINDOWS_HOST ? "mbjs.exe" : "mbjs" });
   });
 
   app.post("/api/engine/run", (req, res) => {
@@ -1930,7 +1930,8 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
       engineVersion: engine.version || "QuickJS-NG Runtime",
       ptyAvailable: Boolean(pty.available),
       ptyMode: pty.mode || "pipe",
-      platform: os.platform || "win32",
+      platform: HOST_PLATFORM,
+      binaryName: IS_WINDOWS_HOST ? "mbjs.exe" : "mbjs",
       sshConfigPath: ssh.configPath,
       sshHosts: ssh.hosts,
       wsl,
@@ -2428,6 +2429,14 @@ export function registerApiRoutes(app, ctx = OWNER_CONTEXT) {
     }
     const body = readJsonBody(req);
     res.json(await ctx.hotspot.start({ basePort: Number(body.basePort || 0) || undefined }));
+  });
+
+  app.post("/api/hotspot/disable", (_req, res) => {
+    if (!ctx.hotspot || typeof ctx.hotspot.stop !== "function") {
+      res.status(503).json({ ok: false, error: "hotspot service not initialised" });
+      return;
+    }
+    res.json(ctx.hotspot.stop());
   });
 
   app.post("/api/hotspot/devices", async (req, res) => {
