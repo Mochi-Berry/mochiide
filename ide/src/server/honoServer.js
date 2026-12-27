@@ -498,6 +498,15 @@ function httpRequest(c) {
   } catch {
     params = {};
   }
+  /* One req object per HTTP request, shared by every middleware and the
+   * terminal handler. Building a fresh object per call dropped fields
+   * middleware attached (e.g. req.ownerAccess from the owner-lease
+   * middleware), so a read-only session was reported as mode "owner"
+   * and the takeover banner never appeared. */
+  if (raw._httpReq) {
+    raw._httpReq.params = params;
+    return raw._httpReq;
+  }
   const req = {
     method: String(raw.method || "GET"),
     url: String(net.url || c.req.path),
@@ -513,6 +522,7 @@ function httpRequest(c) {
       return this.get(name);
     }
   };
+  raw._httpReq = req;
   return req;
 }
 
