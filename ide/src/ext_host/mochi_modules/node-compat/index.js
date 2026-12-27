@@ -11,18 +11,6 @@ import { WORKSPACE_ROOT } from "../../../server/paths.js";
 import { createBufferModule } from "./buffer.js";
 import { createPunycodeModule } from "./punycode.js";
 import { URLImpl, URLSearchParamsImpl } from "./url-polyfill.js";
-import { installWebGlobals } from "./web-compat.js";
-
-/* mbjs has no Web classes at all; extension bundles evaluate `class X extends
- * TransformStream` / `new TextEncoder()` while loading (hashicorp.terraform failed with
- * "parent class must be constructor"). Buffer.from(str) also needs a global TextEncoder. */
-installWebGlobals();
-try {
-  if (typeof globalThis.URL === "undefined") globalThis.URL = URLImpl;
-  if (typeof globalThis.URLSearchParams === "undefined") globalThis.URLSearchParams = URLSearchParamsImpl;
-} catch {
-  /* frozen global object */
-}
 
 function normalizeSlashes(p) {
   return String(p || "").replace(/\\/g, "/");
@@ -195,56 +183,6 @@ export function createFsModule() {
   const fdTable = new Map();
   let nextFd = 10;
 
-  const getBuffer = () => createBufferModule().Buffer;
-
-  /* std.open is the only real file API in the runtime, and std.loadFile returns text
-   * (escaped for non-text bytes). Read raw bytes through a binary handle instead, so
-   * readFileSync/copyFileSync do not corrupt binary files (VSIX, wasm, images). */
-  function readFileBytes(clean) {
-    const handle = std.open(clean, "rb");
-    if (!handle) throw new Error(`ENOENT: cannot read '${clean}'`);
-    try {
-      const chunks = [];
-      let total = 0;
-      const chunk = new ArrayBuffer(64 * 1024);
-      for (;;) {
-        const n = handle.read(chunk, 0, chunk.byteLength);
-        if (!n || n < 0) break;
-        const part = new Uint8Array(n);
-        part.set(new Uint8Array(chunk, 0, n));
-        chunks.push(part);
-        total += n;
-      }
-      const out = new Uint8Array(total);
-      let offset = 0;
-      for (const part of chunks) { out.set(part, offset); offset += part.length; }
-      return out;
-    } finally {
-      try { handle.close(); } catch { /* ignore */ }
-    }
-  }
-
-  function decodeBytes(bytes, encoding) {
-    const enc = String(encoding || "utf8").toLowerCase();
-    if (enc === "utf8" || enc === "utf-8") return new TextDecoder().decode(bytes);
-    if (enc === "hex") return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-    if (enc === "base64") {
-      let bin = "";
-      for (const b of bytes) bin += String.fromCharCode(b);
-      return btoa(bin);
-    }
-    // ascii / latin1 / binary: one char per byte
-    return Array.from(bytes, (b) => String.fromCharCode(b)).join("");
-  }
-
-  /* Node flags ("a", "a+", "wx", "r+") mapped onto fopen modes; the old code only knew
-   * "w" vs read, so append truncated the file and r+ was read-only. */
-  function openMode(flags) {
-    const flag = String(flags || "r");
-    const base = flag.includes("a") ? "a" : flag.includes("w") ? "w" : "r";
-    return `${base}b${flag.includes("+") ? "+" : ""}`;
-  }
-
   const fsConstants = { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1 };
 
   const fsMod = {
@@ -269,29 +207,10 @@ export function createFsModule() {
       if (!st) throw new Error(`ENOENT: no such file or directory, stat '${target}'`);
       const mode = Number(st.mode || 0);
       const isDir = (mode & os.S_IFMT) === os.S_IFDIR;
-      const mtimeMs = Number(st.mtime || 0);
-      /* Node's Stats carries Date objects, not just the ms number: live-server's
-       * directory index calls stat.mtime.getMonth() and died on undefined. */
-      const mtime = new Date(mtimeMs || Date.now());
       return {
         size: Number(st.size || 0),
         mode,
-        mtimeMs,
-        mtime,
-        atimeMs: mtimeMs,
-        atime: mtime,
-        ctimeMs: mtimeMs,
-        ctime: mtime,
-        birthtimeMs: mtimeMs,
-        birthtime: mtime,
-        dev: 0,
-        ino: 0,
-        nlink: 1,
-        uid: 0,
-        gid: 0,
-        rdev: 0,
-        blksize: 4096,
-        blocks: 0,
+        mtimeMs: Number(st.mtime || 0),
         isFile: () => !isDir,
         isDirectory: () => isDir,
         isSymbolicLink: () => false
@@ -332,12 +251,13 @@ export function createFsModule() {
       },
       { native: (target, optsOrCb, maybeCb) => fsMod.realpath(target, optsOrCb, maybeCb) }
     ),
-    readFileSync(target, options = undefined) {
-      const encoding = typeof options === "string" ? options : options ? options.encoding : undefined;
-      const bytes = readFileBytes(normalizeSlashes(target));
-      // Node returns a Buffer unless an encoding is given.
-      if (encoding === null || encoding === undefined) return getBuffer().from(bytes);
-      return decodeBytes(bytes, encoding);
+    readFileSync(target, options = "utf8") {
+      const encoding = typeof options === "string" ? options : options?.encoding || "utf8";
+      const content = std.loadFile(normalizeSlashes(target));
+      if (content === null || content === undefined) {
+        throw new Error(`ENOENT: cannot read '${target}'`);
+      }
+      return encoding ? String(content) : content;
     },
     readFile(target, optsOrCb, maybeCb) {
       const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
@@ -348,43 +268,18 @@ export function createFsModule() {
         cb?.(err);
       }
     },
-    writeFileSync(target, data, options = undefined) {
+    writeFileSync(target, data) {
       const clean = normalizeSlashes(target);
       mkdirRecursive(pathMod.dirname(clean));
-      const flag = typeof options === "string" ? options : (options && options.flag) || "w";
-      const handle = std.open(clean, String(flag).includes("a") ? "ab" : "wb");
-      if (!handle) throw new Error(`EACCES: cannot write '${target}'`);
-      try {
-        if (ArrayBuffer.isView(data) || data instanceof ArrayBuffer) {
-          const bytes = data instanceof ArrayBuffer
-            ? new Uint8Array(data)
-            : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-          if (bytes.length) handle.write(bytes.buffer, bytes.byteOffset, bytes.length);
-          return;
-        }
-        handle.puts(String(data ?? ""));
-      } finally {
-        try { handle.close(); } catch { /* ignore */ }
-      }
+      const f = std.open(clean, "w");
+      if (!f) throw new Error(`EACCES: cannot write '${target}'`);
+      f.puts(String(data ?? ""));
+      f.close();
     },
     writeFile(target, data, optsOrCb, maybeCb) {
       const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
-      const opts = typeof optsOrCb === "function" ? undefined : optsOrCb;
       try {
-        fsMod.writeFileSync(target, data, opts);
-        cb?.(null);
-      } catch (err) {
-        cb?.(err);
-      }
-    },
-    appendFileSync(target, data, options) {
-      fsMod.writeFileSync(target, data, { ...(options && typeof options === "object" ? options : {}), flag: "a" });
-    },
-    appendFile(target, data, optsOrCb, maybeCb) {
-      const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
-      const opts = typeof optsOrCb === "function" ? undefined : optsOrCb;
-      try {
-        fsMod.appendFileSync(target, data, opts);
+        fsMod.writeFileSync(target, data);
         cb?.(null);
       } catch (err) {
         cb?.(err);
@@ -452,14 +347,10 @@ export function createFsModule() {
       try { os.remove(normalizeSlashes(target)); } catch { /* ignore */ }
     },
     copyFileSync(src, dest) {
-      fsMod.writeFileSync(dest, readFileBytes(normalizeSlashes(src)));
+      fsMod.writeFileSync(dest, fsMod.readFileSync(src, "utf8"));
     },
     openSync(target, flags = "r") {
-      const flag = String(flags);
-      if (flag.includes("x") && fsMod.existsSync(target)) {
-        throw new Error(`EEXIST: file already exists, open '${target}'`);
-      }
-      const f = std.open(normalizeSlashes(target), openMode(flag));
+      const f = std.open(normalizeSlashes(target), String(flags).includes("w") ? "wb" : "rb");
       if (!f) throw new Error(`ENOENT: open '${target}'`);
       const id = nextFd++;
       fdTable.set(id, { handle: f, path: normalizeSlashes(target) });
@@ -497,40 +388,12 @@ export function createFsModule() {
         cb?.(err);
       }
     },
-    readSync(fd, buffer, offset = 0, length) {
-      const entry = fdTable.get(fd);
-      if (!entry) throw new Error(`EBADF: bad file descriptor ${fd}`);
-      const len = typeof length === "number" ? length : buffer.byteLength - offset;
-      return entry.handle.read(buffer, offset, len);
-    },
-    writeSync(fd, data, offsetOrPosition, lengthOrEncoding) {
-      const entry = fdTable.get(fd);
-      if (!entry) throw new Error(`EBADF: bad file descriptor ${fd}`);
-      if (ArrayBuffer.isView(data)) {
-        const offset = typeof offsetOrPosition === "number" ? offsetOrPosition : 0;
-        const length = typeof lengthOrEncoding === "number" ? lengthOrEncoding : data.byteLength - offset;
-        return entry.handle.write(data.buffer, data.byteOffset + offset, length);
-      }
-      return entry.handle.puts(String(data));
-    },
-    fsyncSync(fd) {
-      const entry = fdTable.get(fd);
-      if (!entry) throw new Error(`EBADF: bad file descriptor ${fd}`);
-      entry.handle.flush?.();
-    },
-    fdatasyncSync(fd) {
-      fsMod.fsyncSync(fd);
-    },
-    fsync(fd, cb) {
-      try { fsMod.fsyncSync(fd); cb?.(null); } catch (err) { cb?.(err); }
-    },
     watch: () => ({ close: () => {}, on: () => {} }),
     watchFile: () => {},
     unwatchFile: () => {},
     promises: {
       readFile: async (t, o) => fsMod.readFileSync(t, o),
-      writeFile: async (t, d, o) => fsMod.writeFileSync(t, d, o),
-      appendFile: async (t, d, o) => fsMod.appendFileSync(t, d, o),
+      writeFile: async (t, d) => fsMod.writeFileSync(t, d),
       readdir: async (t) => fsMod.readdirSync(t),
       stat: async (t) => fsMod.statSync(t),
       lstat: async (t) => fsMod.lstatSync(t),
@@ -643,24 +506,12 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     arch: host.arch === "x86_64" ? "x64" : host.arch === "aarch64" ? "arm64" : host.arch,
     version: "v20.0.0-mbjs-compat",
     versions: { mbjs: "0.0.4", quickjs: "0.18.0", node: "20.0.0" },
-    env: (() => {
-      let real = {};
-      try {
-        real = typeof std.getenviron === "function" ? std.getenviron() || {} : {};
-      } catch {
-        real = {};
-      }
-      return {
-        ...real,
-        OS: host.os,
-        ARCH: host.arch,
-        HOME: (typeof std.getenv === "function" && (std.getenv("USERPROFILE") || std.getenv("HOME"))) || real.HOME || "",
-        PATH: (typeof std.getenv === "function" && std.getenv("PATH")) || real.PATH || "",
-        // VS Code always exports this; extensions parse it at activation
-        // (markdown-all-in-one: JSON.parse(process.env.VSCODE_NLS_CONFIG).locale).
-        VSCODE_NLS_CONFIG: JSON.stringify({ locale: "en", availableLanguages: {} })
-      };
-    })(),
+    env: {
+      OS: host.os,
+      ARCH: host.arch,
+      HOME: (typeof std.getenv === "function" && (std.getenv("USERPROFILE") || std.getenv("HOME"))) || "",
+      PATH: (typeof std.getenv === "function" && std.getenv("PATH")) || ""
+    },
     cwd: () => customCwd,
     nextTick: (fn, ...args) => Promise.resolve().then(() => fn(...args)),
     argv: ["mbjs", "extensionHost"],
@@ -765,48 +616,18 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
 
   const bufferPolyfill = createBufferModule().Buffer;
 
-  /* Node's util.inspect carries a `.colors` table and util.styleText applies it; shellcheck
-   * builds its style helpers with `Object.keys(inspect.colors)` at load time, which threw
-   * "Cannot convert undefined or null to object" without it. */
-  const ansiColors = {
-    reset: [0, 0], bold: [1, 22], dim: [2, 22], italic: [3, 23], underline: [4, 24],
-    blink: [5, 25], inverse: [7, 27], hidden: [8, 28], strikethrough: [9, 29],
-    black: [30, 39], red: [31, 39], green: [32, 39], yellow: [33, 39], blue: [34, 39],
-    magenta: [35, 39], cyan: [36, 39], white: [37, 39], gray: [90, 39], blackBright: [90, 39],
-    redBright: [91, 39], greenBright: [92, 39], yellowBright: [93, 39], blueBright: [94, 39],
-    magentaBright: [95, 39], cyanBright: [96, 39], whiteBright: [97, 39],
-    bgBlack: [40, 49], bgRed: [41, 49], bgGreen: [42, 49], bgYellow: [43, 49], bgBlue: [44, 49],
-    bgMagenta: [45, 49], bgCyan: [46, 49], bgWhite: [47, 49]
-  };
-
   const utilMod = {
     promisify: (fn) => (...args) =>
       new Promise((resolve, reject) => {
         fn(...args, (err, res) => (err ? reject(err) : resolve(res)));
       }),
-    /* The inverse of promisify: shellcheck's bundle wraps async functions with it at load
-     * time (`Frt(async ...)`), so without it the module died with "not a function". Like
-     * Node, an array result is spread into the callback arguments. */
-    callbackify: (fn) => (...args) => {
-      const cb = args.pop();
-      Promise.resolve(fn(...args)).then(
-        (res) => (Array.isArray(res) ? cb(null, ...res) : cb(null, res)),
-        (err) => cb(err)
-      );
-    },
     inherits(ctor, superCtor) {
       if (ctor && superCtor) {
         Object.setPrototypeOf(ctor.prototype, superCtor.prototype);
       }
     },
     format: (...args) => args.map(String).join(" "),
-    inspect: Object.assign((v) => String(v), { colors: ansiColors }),
-    styleText: (format, text) => {
-      const codes = (Array.isArray(format) ? format : [format]).map((f) => ansiColors[f]).filter(Boolean);
-      const open = codes.map((c) => `\u001b[${c[0]}m`).join("");
-      const close = codes.slice().reverse().map((c) => `\u001b[${c[1]}m`).join("");
-      return `${open}${text}${close}`;
-    },
+    inspect: (v) => String(v),
     deprecate: (fn) => fn,
     debuglog: () => () => {},
     isDeepStrictEqual: (a, b) => JSON.stringify(a) === JSON.stringify(b),
@@ -865,26 +686,13 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     domainToUnicode: (d) => String(d || "")
   };
 
-  /* Same lesson as EventEmitter above: bundled libs still call `Readable.call(this)` /
-   * `Duplex.apply(this, args)` (redhat.java's dependencies do), and a class throws
-   * "class constructors must be invoked with 'new'". */
-  function BaseStream() {
-    if (!(this instanceof BaseStream)) {
-      const created = Object.create(BaseStream.prototype);
-      BaseStream.apply(created, arguments);
-      return created;
-    }
-    eventsMod.EventEmitter.call(this);
-    this.readable = true;
-    this.writable = true;
+  class BaseStream extends eventsMod.EventEmitter {
+    pipe(dest) { return dest; }
+    write() { return true; }
+    end() {}
+    destroy() {}
+    setEncoding() { return this; }
   }
-  BaseStream.prototype = Object.create(eventsMod.EventEmitter.prototype);
-  BaseStream.prototype.constructor = BaseStream;
-  BaseStream.prototype.pipe = function pipe(dest) { return dest; };
-  BaseStream.prototype.write = function write() { return true; };
-  BaseStream.prototype.end = function end() {};
-  BaseStream.prototype.destroy = function destroy() {};
-  BaseStream.prototype.setEncoding = function setEncoding() { return this; };
 
   BaseStream.Stream = BaseStream;
   BaseStream.Readable = BaseStream;
@@ -893,69 +701,7 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
   BaseStream.Transform = BaseStream;
   BaseStream.PassThrough = BaseStream;
   BaseStream.default = BaseStream;
-  /* `Readable.from(iterable)` feeds generated pages (live-server's directory index
-   * is a Buffer): collect the chunks, then replay them through pipe(). */
-  BaseStream.from = (iterable) => {
-    const s = new BaseStream();
-    const chunks = [];
-    if (iterable !== null && iterable !== undefined && (typeof iterable === "string" || ArrayBuffer.isView(iterable))) {
-      /* a Buffer iterates as byte numbers: keep it as one chunk so write() can
-       * decode it as UTF-8 instead of receiving a number per byte */
-      chunks.push(iterable);
-    } else if (iterable !== null && iterable !== undefined && typeof iterable[Symbol.iterator] === "function") {
-      for (const chunk of iterable) chunks.push(chunk);
-    } else if (iterable !== null && iterable !== undefined) {
-      chunks.push(iterable);
-    }
-    s.pipe = (dest) => {
-      for (const chunk of chunks) dest.write(chunk);
-      dest.end();
-      return dest;
-    };
-    return s;
-  };
-  /* Node exposes these on the stream module itself and bundles destructure them
-   * (shellcheck: `const { getDefaultHighWaterMark: Btn } = ...`). Node 22+ uses 64 KiB
-   * for byte streams and 16 objects for object mode. */
-  BaseStream.getDefaultHighWaterMark = (objectMode) => (objectMode ? 16 : 64 * 1024);
-  BaseStream.setDefaultHighWaterMark = () => {};
-  BaseStream.finished = (stream, cb) => {
-    let done = false;
-    const finish = (err) => {
-      if (done) return;
-      done = true;
-      cb?.(err || null);
-    };
-    if (stream && typeof stream.once === "function") {
-      stream.once("end", () => finish());
-      stream.once("finish", () => finish());
-      stream.once("close", () => finish());
-      stream.once("error", (err) => finish(err));
-    } else {
-      finish();
-    }
-    return () => {};
-  };
-  BaseStream.pipeline = (...args) => {
-    const cb = typeof args[args.length - 1] === "function" ? args.pop() : null;
-    const streams = args.filter((s) => s && typeof s.pipe === "function");
-    for (let i = 0; i < streams.length - 1; i++) streams[i].pipe(streams[i + 1]);
-    const last = streams[streams.length - 1];
-    if (cb && last) BaseStream.finished(last, cb);
-    return last;
-  };
   const streamMod = BaseStream;
-
-  /* A bundled proxy agent computes
-   * `new TLSocket(new PassThrough)._handle._parentWrap.constructor` at load time. With
-   * TLSSocket = BaseStream there is no `_handle`, and shellcheck died with "cannot read
-   * property '_parentWrap' of undefined". Mirror Node: the handle wraps the socket. */
-  class TLSSocket extends BaseStream {
-    constructor(socket) {
-      super();
-      this._handle = { _parentWrap: socket || this };
-    }
-  }
 
   const assertMod = (cond, msg) => {
     if (!cond) throw new Error(msg || "Assertion failed");
@@ -978,23 +724,6 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
 
   const isIPv4 = (s) => /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(String(s));
   const isIPv6 = (s) => /^[0-9a-fA-F:]+$/.test(String(s)) && String(s).includes(":");
-  /* Probe sockets (`new net.Socket().connect(port)` to find a free port) get an
-   * asynchronous "error", which callers treat as "nothing is listening here". */
-  function SocketShim() {
-    BaseStream.call(this);
-    this.timeout = 0;
-  }
-  SocketShim.prototype = Object.create(BaseStream.prototype);
-  SocketShim.prototype.constructor = SocketShim;
-  SocketShim.prototype.connect = function connect() {
-    setTimeout(() => this.emit("error", new Error("no real sockets in the extension host")), 0);
-    return this;
-  };
-  SocketShim.prototype.setTimeout = function setTimeoutShim(ms, cb) {
-    this.timeout = ms;
-    if (typeof cb === "function") this.once("timeout", cb);
-    return this;
-  };
   const netMod = {
     isIPv4,
     isIPv6,
@@ -1008,265 +737,14 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
       ref() { return this; }
       get listening() { return !!this._listening; }
     },
-    Socket: SocketShim,
+    Socket: BaseStream,
     createServer: (...args) => { const srv = new netMod.Server(); const cb = args.find((x) => typeof x === "function"); if (cb) srv.on("connection", cb); return srv; },
     connect: () => new BaseStream()
   };
 
-  /* Bundled HTTP clients subclass http.Agent (`class X extends http.Agent`). With no
-   * Agent export the class definition itself threw "parent class must be constructor"
-   * (hashicorp.terraform). There are no real sockets here, so the agent is inert. */
-  class HttpAgent extends BaseStream {
-    constructor(options = {}) {
-      super();
-      this.options = options || {};
-      this.sockets = {};
-      this.freeSockets = {};
-      this.requests = {};
-    }
-    destroy() {}
-    getName() {
-      return "";
-    }
-    createConnection() {
-      return new BaseStream();
-    }
-  }
-  /* ------------------------------------------------------------------ HTTP
-   * Extensions get a real HTTP server when the tree ships the mochinode_net engine
-   * plugin (every deployed tree does; plain-Node tests do not). The shim is imported
-   * lazily so importing node-compat never needs the native module, and Node-shaped
-   * req/res are adapted onto its parsed-request surface. WebSocket upgrades are not
-   * supported by the plugin: live preview serves pages, live reload stays off. */
-  function fileUrlPath(u) {
-    let p = decodeURIComponent(String(u || "").replace(/^file:\/\//i, ""));
-    if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1);
-    return p.replace(/\\/g, "/");
-  }
-  function extensionHostIdeRoot() {
-    const parts = fileUrlPath(import.meta.url).split("/").filter(Boolean);
-    const root = parts.slice(0, -5).join("/");
-    return /^[A-Za-z]:$/.test(parts[0] || "") ? root : "/" + root;
-  }
-
-  function nodeRequestFrom(raw) {
-    const req = new BaseStream();
-    req.method = raw.method;
-    req.url = raw.url;
-    req.headers = raw.headers || {};
-    req.httpVersion = raw.version || "1.1";
-    req.rawHeaders = [];
-    req.socket = new BaseStream();
-    req.connection = req.socket;
-    req.setEncoding = () => req;
-    req.pause = () => req;
-    req.resume = () => req;
-    const body = raw.body || "";
-    setTimeout(() => {
-      try {
-        if (body) req.emit("data", body);
-        req.emit("end");
-      } catch {
-        /* a request listener threw: the response adapter reports it */
-      }
-    }, 0);
-    return req;
-  }
-
-  function nodeResponseFrom(raw) {
-    const chunks = [];
-    const headers = {};
-    let status = 200;
-    let sent = false;
-    const rawEnd = raw.end.bind(raw);
-    const res = new BaseStream();
-    const flush = () => {
-      if (sent) return;
-      sent = true;
-      raw.statusCode = status;
-      for (const name of Object.keys(headers)) {
-        try {
-          raw.setHeader(name, headers[name]);
-        } catch {
-          /* invalid header value: drop it rather than kill the response */
-        }
-      }
-      rawEnd(chunks.join(""));
-      if (typeof res.__onDone === "function") res.__onDone();
-    };
-    Object.defineProperty(res, "statusCode", {
-      get: () => status,
-      set: (v) => {
-        status = Number(v) || 200;
-      }
-    });
-    res.statusMessage = "";
-    res.headersSent = false;
-    res.setHeader = (name, value) => {
-      headers[String(name)] = value;
-      return res;
-    };
-    res.getHeader = (name) => headers[String(name)];
-    res.getHeaders = () => ({ ...headers });
-    res.removeHeader = (name) => {
-      delete headers[String(name)];
-    };
-    res.writeHead = (code, a, b) => {
-      status = Number(code) || 200;
-      if (Array.isArray(a)) {
-        for (let i = 0; i + 1 < a.length; i += 2) headers[String(a[i])] = a[i + 1];
-        if (b && typeof b === "object") Object.assign(headers, b);
-      } else if (a && typeof a === "object") {
-        Object.assign(headers, a);
-      }
-      res.headersSent = true;
-      return res;
-    };
-    res.write = (chunk, encoding, cb) => {
-      if (chunk !== undefined && chunk !== null && typeof chunk !== "function") {
-        chunks.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
-      }
-      const done = typeof encoding === "function" ? encoding : cb;
-      if (typeof done === "function") setTimeout(done, 0);
-      return true;
-    };
-    res.end = (chunk, encoding, cb) => {
-      if (chunk !== undefined && chunk !== null && typeof chunk !== "function") {
-        chunks.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
-      }
-      const done = typeof chunk === "function" ? chunk : typeof encoding === "function" ? encoding : cb;
-      flush();
-      if (typeof done === "function") setTimeout(done, 0);
-      return res;
-    };
-    res.flushHeaders = () => {};
-    return res;
-  }
-
-  function createHttpServer(...args) {
-    let requestHandler = args.find((x) => typeof x === "function") || null;
-    const server = new eventsMod.EventEmitter();
-    let address = null;
-    let boundPort = 0;
-    server.on("request", (h) => {
-      requestHandler = h;
-    });
-    server.listen = (...listenArgs) => {
-      const cb = listenArgs.find((x) => typeof x === "function");
-      let port = 0;
-      for (const a of listenArgs) {
-        if (typeof a === "number") {
-          port = a;
-          break;
-        }
-        if (a && typeof a === "object" && a.port !== undefined) {
-          port = Number(a.port) || 0;
-          break;
-        }
-      }
-      /* a caller that asked for "any port" still needs a stable URL to open */
-      boundPort = port || 3000 + Math.floor(Math.random() * 1000);
-      const inert = () => {
-        address = { port: boundPort, address: "127.0.0.1", family: "IPv4" };
-        setTimeout(() => {
-          if (cb) cb();
-          server.emit("listening");
-        }, 0);
-      };
-      import(extensionHostIdeRoot() + "/vendor/sevm/node_modules/net/index.js")
-        .then((mod) => {
-          if (!requestHandler) {
-            inert();
-            return;
-          }
-          const nativeServer = mod.createServer(async (rawReq, rawRes) => {
-            const req = nodeRequestFrom(rawReq);
-            const res = nodeResponseFrom(rawRes);
-            const done = new Promise((resolve) => {
-              res.__onDone = resolve;
-            });
-            try {
-              await requestHandler(req, res);
-            } catch (err) {
-              console.error("[ext-host http]", (err && err.stack) || err);
-              try {
-                rawRes.statusCode = 500;
-                rawRes.end(String((err && err.message) || err));
-              } catch {
-                /* connection already closed */
-              }
-            }
-            /* Node handlers often start async work without returning it: hold the
-               connection until res.end() (or a bounded wait) instead of closing early. */
-            await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 10000))]);
-          });
-          const pending = nativeServer.listen(boundPort, () => {
-            address = { port: boundPort, address: "127.0.0.1", family: "IPv4" };
-            if (cb) cb();
-            server.emit("listening");
-          });
-          if (pending && typeof pending.catch === "function") pending.catch(inert);
-        })
-        .catch(inert);
-      return server;
-    };
-    server.close = (cb) => {
-      address = null;
-      if (cb) setTimeout(cb, 0);
-      return server;
-    };
-    server.address = () => address;
-    server.unref = () => server;
-    server.ref = () => server;
-    Object.defineProperty(server, "listening", { get: () => Boolean(address) });
-    return server;
-  }
-
   const httpStub = {
-    Agent: HttpAgent,
-    createServer: createHttpServer,
-    globalAgent: new HttpAgent(),
-    STATUS_CODES: {
-      200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently", 302: "Found",
-      304: "Not Modified", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
-      404: "Not Found", 405: "Method Not Allowed", 409: "Conflict", 422: "Unprocessable Entity",
-      429: "Too Many Requests", 500: "Internal Server Error", 502: "Bad Gateway",
-      503: "Service Unavailable", 504: "Gateway Timeout"
-    },
-    METHODS: ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"],
     request: () => new BaseStream(),
     get: () => new BaseStream()
-  };
-
-  /* node:stream/consumers: drain a stream into one value. Shellcheck imports it at load
-   * time; without the subpath entry it died with "Module 'node:stream/consumers' not
-   * found". */
-  const streamConsumers = {
-    text: async (s) => {
-      let out = "";
-      for await (const chunk of s) out += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
-      return out;
-    },
-    json: async (s) => JSON.parse(await streamConsumers.text(s)),
-    buffer: async (s) => {
-      const chunks = [];
-      let len = 0;
-      for await (const chunk of s) {
-        const u = typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk;
-        chunks.push(u);
-        len += u.length;
-      }
-      const out = new Uint8Array(len);
-      let off = 0;
-      for (const u of chunks) { out.set(u, off); off += u.length; }
-      return out;
-    },
-    arrayBuffer: async (s) => (await streamConsumers.buffer(s)).buffer,
-    bytes: async (s) => streamConsumers.buffer(s),
-    blob: async (s) => {
-      const bytes = await streamConsumers.buffer(s);
-      return typeof Blob === "function" ? new Blob([bytes]) : bytes;
-    }
   };
 
   const builtins = {
@@ -1281,17 +759,7 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     util: utilMod,
     url: urlMod,
     stream: streamMod,
-    "stream/promises": {
-      pipeline: (...args) =>
-        new Promise((resolve, reject) => {
-          streamMod.pipeline(...args, (err, ...rest) => (err ? reject(err) : resolve(rest.length > 1 ? rest : rest[0])));
-        }),
-      finished: (stream) =>
-        new Promise((resolve, reject) => {
-          streamMod.finished(stream, (err) => (err ? reject(err) : resolve()));
-        })
-    },
-    "stream/consumers": streamConsumers,
+    "stream/promises": {},
     /* Subpath builtins appear as their own specifiers ("util/types", "assert/strict",
      * "path/posix"). Without entries here they fell through to the node_modules search and
      * died with "Module 'util/types' not found" (ms-python.vscode-python-envs). */
@@ -1309,7 +777,7 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     assert: assertMod,
     crypto: cryptoMod,
     net: netMod,
-    tls: { ...netMod, TLSSocket, createSecureContext: () => ({}), checkServerIdentity: () => undefined, DEFAULT_MIN_VERSION: "TLSv1.2" },
+    tls: { ...netMod, TLSSocket: BaseStream, createSecureContext: () => ({}), checkServerIdentity: () => undefined, DEFAULT_MIN_VERSION: "TLSv1.2" },
     http2: { connect: () => new BaseStream(), createServer: netMod.createServer, constants: {} },
     dns: { lookup: (_h, _o, cb) => { const f = typeof _o === "function" ? _o : cb; if (f) setTimeout(() => f(null, "127.0.0.1", 4), 0); }, promises: { lookup: async () => ({ address: "127.0.0.1", family: 4 }) } },
     worker_threads: { isMainThread: true, parentPort: null, workerData: null, threadId: 0, Worker: class Worker { constructor() { throw new Error("worker_threads are not available in the MochiBerry extension host"); } } },
@@ -1377,74 +845,8 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     constants: {},
     http: httpStub,
     https: httpStub,
-    /* Node internal, required by @mswjs/interceptors (bundled in hashicorp.terraform):
-     * it builds `new HTTPParser` and reads HTTPParser.REQUEST/RESPONSE plus the kOn*
-     * callback slot names at construction. http/https are stubs here, so no real bytes
-     * ever reach the parser — it only has to exist, accept initialize/execute/free and
-     * the computed callback properties assigned on the instance. */
-    _http_common: (() => {
-      class HTTPParser {
-        initialize() { return 0; }
-        execute() { return 0; }
-        finish() { return 0; }
-        pause() {}
-        resume() {}
-        free() {}
-      }
-      HTTPParser.REQUEST = 0;
-      HTTPParser.RESPONSE = 1;
-      HTTPParser.kOnHeaders = 0;
-      HTTPParser.kOnHeadersComplete = 1;
-      HTTPParser.kOnBody = 2;
-      HTTPParser.kOnMessageComplete = 3;
-      return { HTTPParser };
-    })(),
-    /* zlib: no real compressor exists in this runtime (mbjs:std exposes none), so the
-     * factories hand back pass-through streams. The `constants` table is NOT optional:
-     * bundled HTTP clients read it at module load, and an empty object made
-     * hashicorp.terraform's activation throw "cannot read property 'Z_SYNC_FLUSH' of
-     * undefined". Values match Node's zlib constants. The brotli and zstd factories are left
-     * out on purpose: callers probe isFunction(...) before advertising br/zstd. */
-    zlib: (() => {
-      const stream = () => new BaseStream();
-      const constants = {
-        Z_NO_FLUSH: 0, Z_PARTIAL_FLUSH: 1, Z_SYNC_FLUSH: 2, Z_FULL_FLUSH: 3, Z_FINISH: 4, Z_BLOCK: 5,
-        Z_OK: 0, Z_STREAM_END: 1, Z_NEED_DICT: 2, Z_ERRNO: -1, Z_STREAM_ERROR: -2, Z_DATA_ERROR: -3,
-        Z_MEM_ERROR: -4, Z_BUF_ERROR: -5, Z_VERSION_ERROR: -6,
-        Z_NO_COMPRESSION: 0, Z_BEST_SPEED: 1, Z_BEST_COMPRESSION: 9, Z_DEFAULT_COMPRESSION: -1,
-        Z_DEFAULT_STRATEGY: 0, Z_FILTERED: 1, Z_HUFFMAN_ONLY: 2, Z_RLE: 3, Z_FIXED: 4,
-        Z_MIN_WINDOWBITS: 8, Z_MAX_WINDOWBITS: 15, Z_DEFAULT_WINDOWBITS: 15,
-        Z_MIN_CHUNK: 64, Z_DEFAULT_CHUNK: 16384,
-        Z_MIN_LEVEL: -1, Z_MAX_LEVEL: 9, Z_DEFAULT_LEVEL: -1,
-        BROTLI_OPERATION_PROCESS: 0, BROTLI_OPERATION_FLUSH: 1, BROTLI_OPERATION_FINISH: 2,
-        BROTLI_OPERATION_EMIT_METADATA: 3,
-        BROTLI_PARAM_MODE: 0, BROTLI_PARAM_QUALITY: 1, BROTLI_PARAM_LGWIN: 2, BROTLI_PARAM_LGBLOCK: 3,
-        BROTLI_MODE_GENERIC: 0, BROTLI_MODE_TEXT: 1, BROTLI_MODE_FONT: 2,
-        ZSTD_e_continue: 0, ZSTD_e_flush: 1, ZSTD_e_end: 2
-      };
-      return {
-        constants,
-        createGzip: stream,
-        createGunzip: stream,
-        createDeflate: stream,
-        createInflate: stream,
-        createDeflateRaw: stream,
-        createInflateRaw: stream,
-        createUnzip: stream
-      };
-    })(),
-    /* Color-capable CLIs probe `tty.WriteStream.prototype.getColorDepth` (shellcheck via
-     * yargs' defaultContext). Without WriteStream that probe throws "cannot read property
-     * 'prototype' of undefined"; no TTY here, so report no colors. */
-    tty: {
-      isatty: () => false,
-      ReadStream: class ReadStream extends BaseStream {},
-      WriteStream: class WriteStream extends BaseStream {
-        getColorDepth() { return 1; }
-        hasColors() { return false; }
-        getWindowSize() { return [80, 24]; }
-      }
-    },
+    zlib: { createGunzip: () => new BaseStream(), createGzip: () => new BaseStream() },
+    tty: { isatty: () => false },
     querystring: {
       parse: (s) => Object.fromEntries(new URLSearchParamsImpl(String(s || ""))),
       stringify: (o) => new URLSearchParamsImpl(o || {}).toString()
@@ -1455,41 +857,11 @@ export function createNodeBuiltinMap(customCwd = WORKSPACE_ROOT) {
     timers: { setTimeout, clearTimeout, setInterval, clearInterval },
     perf_hooks: { performance: { now: () => Date.now() } },
     readline: { createInterface: () => new eventsMod.EventEmitter() },
-    /* Shellcheck imports node:readline/promises; without the subpath entry it died with
-     * "Module 'node:readline/promises' not found". There is no real TTY here, so the
-     * interface answers an empty line and closes. */
-    "readline/promises": {
-      createInterface: () => Object.assign(new eventsMod.EventEmitter(), { question: async () => "", close() {} }),
-      Interface: class Interface extends eventsMod.EventEmitter {}
-    },
     punycode: createPunycodeModule(),
     "node:punycode": createPunycodeModule()
   };
 
-  /* Static file servers (ms-vscode.live-server) pipe a read stream into the HTTP
-   * response; the old empty BaseStream sent zero bytes. Reading is synchronous under
-   * the hood, so pipe() streams the file in chunks and ends the destination. */
-  fsMod.createReadStream = (filePath, options = {}) => {
-    const rs = new BaseStream();
-    rs.path = String(filePath);
-    rs.pipe = (dest) => {
-      try {
-        const data = fsMod.readFileSync(rs.path, options && options.encoding ? options.encoding : null);
-        const chunkSize = 64 * 1024;
-        if (typeof data === "string") {
-          for (let i = 0; i < data.length; i += chunkSize) dest.write(data.slice(i, i + chunkSize));
-        } else {
-          for (let i = 0; i < data.length; i += chunkSize) dest.write(data.subarray(i, i + chunkSize));
-        }
-        dest.end();
-      } catch (err) {
-        rs.emit("error", err);
-        if (dest && typeof dest.emit === "function") dest.emit("error", err);
-      }
-      return dest;
-    };
-    return rs;
-  };
+  fsMod.createReadStream = () => new BaseStream();
   fsMod.createWriteStream = () => new BaseStream();
   fsMod.ReadStream = BaseStream;
   fsMod.WriteStream = BaseStream;

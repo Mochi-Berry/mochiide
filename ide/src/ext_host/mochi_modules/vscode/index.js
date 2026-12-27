@@ -4,29 +4,9 @@
  * and captures runtime outputs/commands so IDE UI can invoke and inspect live extensions.
  */
 import { createEventsModule } from "../node-compat/index.js";
-import { exec } from "../../../../vendor/sevm/node_modules/mochinode/index.js";
 import { WORKSPACE_ROOT } from "../../../server/paths.js";
 
 const { EventEmitter: NodeEmitter } = createEventsModule();
-const IS_WINDOWS_HOST = /^[A-Za-z]:/.test(String(WORKSPACE_ROOT)) || String(WORKSPACE_ROOT).startsWith("\\\\");
-
-/* Open a link in the user's browser: there is no webview surface yet, so external
- * preview and embedded-preview URLs both land there. */
-async function openExternalUri(target) {
-  const url = typeof target === "string"
-    ? target
-    : target && typeof target.toString === "function"
-      ? target.toString(true)
-      : String(target || "");
-  if (!/^(https?|file):/i.test(url)) return false;
-  try {
-    if (IS_WINDOWS_HOST) exec(`cmd /c start "" "${url.replace(/"/g, "%22")}"`);
-    else exec(`xdg-open "${url.replace(/"/g, '\\"')}"`);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export function createVscodeApiShim({
   extensionId = "unknown.extension",
@@ -134,7 +114,6 @@ export function createVscodeApiShim({
   const ConfigurationTarget = { Global: 1, Workspace: 2, WorkspaceFolder: 3 };
   const ViewColumn = { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3 };
   const ProgressLocation = { SourceControl: 1, Window: 10, Notification: 15 };
-  const QuickInputButtonLocation = { Inline: 1, Title: 2 };
   const ExtensionMode = { Production: 1, Development: 2, Test: 3 };
   const FileType = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 };
   const SymbolKind = {
@@ -144,11 +123,8 @@ export function createVscodeApiShim({
   };
   const CompletionItemKind = {
     Text: 0, Method: 1, Function: 2, Constructor: 3, Field: 4, Variable: 5,
-    Class: 6, Interface: 7, Module: 8, Property: 9, Unit: 10, Value: 11, Enum: 12, Keyword: 13,
-    Snippet: 14, Color: 15, File: 16, Reference: 17, Folder: 18, EnumMember: 19,
-    Constant: 20, Struct: 21, Event: 22, Operator: 23, TypeParameter: 24, User: 25, Issue: 26
+    Class: 6, Interface: 7, Module: 8, Property: 9, Unit: 10, Value: 11, Enum: 12, Keyword: 13
   };
-  const LanguageStatusSeverity = { Error: 0, Warning: 1, Information: 2 };
   /* CodeActionKind is a small class in VS Code: kinds are comparable strings that can be
    * extended with append()/prepend(). Prettier builds
    * `CodeActionKind.SourceFixAll.append("prettier")` at class-body evaluation time, so a
@@ -304,21 +280,6 @@ export function createVscodeApiShim({
       registeredCommands.set(id, handler);
       return new Disposable(() => registeredCommands.delete(id));
     },
-    /* Shellcheck and errorlens call this (real API, not a workbench command): the handler
-     * receives the active editor plus a TextEditorEdit whose methods apply on the model. */
-    registerTextEditorCommand(id, handler) {
-      registeredCommands.set(id, (...args) => {
-        const editor = window.activeTextEditor;
-        const edit = {
-          insert: () => {},
-          replace: () => {},
-          delete: () => {},
-          setEndOfLine: () => {}
-        };
-        return handler(editor, edit, ...args);
-      });
-      return new Disposable(() => registeredCommands.delete(id));
-    },
     async executeCommand(id, ...args) {
       const fn = registeredCommands.get(id);
       if (typeof fn !== "function") {
@@ -354,21 +315,11 @@ export function createVscodeApiShim({
       return Promise.resolve(items[0]);
     },
     createOutputChannel(name) {
-      const log = (line) => outputLogs.push(`[${name}] ${line}`);
       return {
         name,
-        logLevel: 3,
-        appendLine: log,
-        append: log,
-        replace: log,
-        info: log,
-        warn: log,
-        error: log,
-        debug: log,
-        trace: log,
-        onDidChangeLogLevel: () => new Disposable(() => {}),
+        appendLine: (line) => outputLogs.push(`[${name}] ${line}`),
+        append: (text) => outputLogs.push(`[${name}] ${text}`),
         show: () => {},
-        hide: () => {},
         clear: () => {},
         dispose: () => {}
       };
@@ -395,100 +346,11 @@ export function createVscodeApiShim({
     setStatusBarMessage: () => new Disposable(() => {}),
     createTextEditorDecorationType: () => ({ key: "dec", dispose: () => {} }),
     registerWebviewViewProvider: () => new Disposable(() => {}),
-    /* No webview surface in the workbench yet. Extensions that create a panel still
-     * need the object; the embedded live preview wrapper contains the served URL in
-     * an iframe, so the browser opens that URL when html is assigned. */
-    createWebviewPanel(viewType, title, showOptions, options) {
-      const messageListeners = [];
-      const disposeListeners = [];
-      let html = "";
-      return {
-        viewType: String(viewType),
-        title: String(title || ""),
-        active: true,
-        visible: true,
-        options: options || {},
-        iconPath: undefined,
-        webview: {
-          options: (options && options.webviewOptions) || {},
-          cspSource: "",
-          asWebviewUri: (uri) => uri,
-          get html() {
-            return html;
-          },
-          set html(value) {
-            html = String(value == null ? "" : value);
-            const match = /https?:\/\/(?:127\.0\.0\.1|localhost):\d+[^"'\s<>]*/.exec(html);
-            if (match) openExternalUri(match[0]);
-          },
-          onDidReceiveMessage: (cb) => {
-            messageListeners.push(cb);
-            return new Disposable(() => {
-              const i = messageListeners.indexOf(cb);
-              if (i >= 0) messageListeners.splice(i, 1);
-            });
-          },
-          postMessage: async () => true
-        },
-        onDidDispose: (cb) => {
-          disposeListeners.push(cb);
-          return new Disposable(() => {});
-        },
-        onDidChangeViewState: () => new Disposable(() => {}),
-        reveal: () => {},
-        dispose: () => {
-          for (const cb of disposeListeners) {
-            try {
-              cb();
-            } catch {
-              /* panel dispose listeners must not break the host */
-            }
-          }
-        }
-      };
-    },
     registerCustomEditorProvider: () => new Disposable(() => {}),
     registerTreeDataProvider: () => new Disposable(() => {}),
-    createTreeView: () => ({
-      visible: true,
-      selection: [],
-      message: "",
-      title: "",
-      reveal: async () => {},
-      onDidChangeVisibility: () => new Disposable(() => {}),
-      onDidChangeSelection: () => new Disposable(() => {}),
-      onDidChangeCheckboxState: () => new Disposable(() => {}),
-      onDidExpandElement: () => new Disposable(() => {}),
-      onDidCollapseElement: () => new Disposable(() => {}),
-      dispose: () => {}
-    }),
+    createTreeView: () => ({ dispose: () => {} }),
     onDidChangeActiveTextEditor: () => new Disposable(() => {}),
     onDidChangeVisibleTextEditors: () => new Disposable(() => {}),
-    onDidChangeTextEditorSelection: () => new Disposable(() => {}),
-    onDidChangeTextEditorVisibleRanges: () => new Disposable(() => {}),
-    onDidChangeTextEditorViewColumn: () => new Disposable(() => {}),
-    onDidChangeWindowState: () => new Disposable(() => {}),
-    onDidChangeActiveColorTheme: () => new Disposable(() => {}),
-    activeColorTheme: { kind: 2 },
-    registerFileDecorationProvider: () => new Disposable(() => {}),
-    onDidOpenTerminal: () => new Disposable(() => {}),
-    onDidCloseTerminal: () => new Disposable(() => {}),
-    onDidChangeActiveTerminal: () => new Disposable(() => {}),
-    onDidChangeTerminalShellIntegration: () => new Disposable(() => {}),
-    onDidStartTerminalShellExecution: () => new Disposable(() => {}),
-    onDidEndTerminalShellExecution: () => new Disposable(() => {}),
-    registerTerminalLinkProvider: () => new Disposable(() => {}),
-    registerUriHandler: () => new Disposable(() => {}),
-    registerWebviewPanelSerializer: () => new Disposable(() => {}),
-    tabGroups: {
-      all: [],
-      close: async () => true,
-      onDidChangeTabs: () => new Disposable(() => {}),
-      onDidChangeTabGroups: () => new Disposable(() => {})
-    },
-    state: { focused: true, active: true },
-    activeTerminal: undefined,
-    terminals: [],
     activeTextEditor: undefined,
     visibleTextEditors: []
   };
@@ -537,8 +399,7 @@ export function createVscodeApiShim({
         get: (key, fallback) => { const r = lookup(full(key)); return r.found && r.value !== undefined ? r.value : fallback; },
         has: (key) => lookup(full(key)).found,
         inspect: (key) => { const p = full(key); return { key: p, defaultValue: configDefaults[p], globalValue: configValues[p] }; },
-        update: async (key, value) => { configValues[full(key)] = value; },
-        documentSelectors: []
+        update: async (key, value) => { configValues[full(key)] = value; }
       };
       const top = lookup(section);
       if (top.found && top.value && typeof top.value === "object") {
@@ -564,31 +425,14 @@ export function createVscodeApiShim({
     onDidChangeConfiguration: () => new Disposable(() => {}),
     onDidChangeTextDocument: () => new Disposable(() => {}),
     onDidOpenTextDocument: () => new Disposable(() => {}),
-    onDidCloseTextDocument: () => new Disposable(() => {}),
-    onDidSaveTextDocument: () => new Disposable(() => {}),
-    onWillSaveTextDocument: () => new Disposable(() => {}),
-    onDidCreateFiles: () => new Disposable(() => {}),
-    onDidDeleteFiles: () => new Disposable(() => {}),
-    onDidRenameFiles: () => new Disposable(() => {}),
-    onWillCreateFiles: () => new Disposable(() => {}),
-    onWillDeleteFiles: () => new Disposable(() => {}),
-    onWillRenameFiles: () => new Disposable(() => {}),
-    registerFileSystemProvider: () => new Disposable(() => {}),
-    getWorkspaceFolder: (uri) => {
-      const target = String(uri?.fsPath || uri?.path || uri || "").toLowerCase();
-      return workspace.workspaceFolders.find((folder) => {
-        const root = String(folder.uri?.fsPath || folder.uri?.path || "").toLowerCase();
-        return root && (target === root || target.startsWith(`${root}/`) || target.startsWith(`${root}\\`));
-      });
-    }
+    onDidCloseTextDocument: () => new Disposable(() => {})
   };
 
   const debug = {
     registerDebugConfigurationProvider: () => new Disposable(() => {}),
     registerDebugAdapterDescriptorFactory: () => new Disposable(() => {}),
     onDidStartDebugSession: () => new Disposable(() => {}),
-    onDidTerminateDebugSession: () => new Disposable(() => {}),
-    activeDebugConsole: { append: () => {}, appendLine: () => {} }
+    onDidTerminateDebugSession: () => new Disposable(() => {})
   };
 
   const tasks = {
@@ -677,25 +521,6 @@ export function createVscodeApiShim({
     registerReferenceProvider: () => new Disposable(() => {}),
     registerDocumentHighlightProvider: () => new Disposable(() => {}),
     registerFoldingRangeProvider: () => new Disposable(() => {}),
-    registerDocumentLinkProvider: () => new Disposable(() => {}),
-    registerDocumentRangeFormattingEditProvider: () => new Disposable(() => {}),
-    onDidChangeDiagnostics: () => new Disposable(() => {}),
-    /* Ruby LSP / ESLint create a language status item while activating; without it the
-     * property access was logged as a gap and the status bar entry never appeared. */
-    createLanguageStatusItem(id, selector) {
-      return {
-        id,
-        selector,
-        name: id,
-        severity: LanguageStatusSeverity.Information,
-        text: "",
-        detail: "",
-        busy: false,
-        command: undefined,
-        accessibilityInformation: undefined,
-        dispose: () => {}
-      };
-    },
     getLanguages: async () => ["javascript", "typescript", "c", "json", "kotlin"],
     match: () => 0,
     setLanguageConfiguration: () => new Disposable(() => {})
@@ -784,7 +609,7 @@ export function createVscodeApiShim({
     TreeItemCheckboxState: enumOf(["Unchecked", "Checked"]),
     CommentMode: enumOf(["Editing", "Preview"]),
     CommentThreadCollapsibleState: enumOf(["Collapsed", "Expanded"]),
-    LanguageStatusSeverity,
+    LanguageStatusSeverity: enumOf(["Information", "Warning", "Error"]),
     ExtensionKind: enumOf(["UI", "Workspace"], 1),
     EnvironmentVariableMutatorType: enumOf(["Replace", "Append", "Prepend"], 1),
     NotebookCellData: dataClass("NotebookCellData", ["kind", "value", "languageId"]),
@@ -873,7 +698,6 @@ export function createVscodeApiShim({
   const env = {
     appName: "MochiBerry BundleIDE",
     appHost: "desktop",
-    appRoot: workspaceRoot,
     language: "en",
     machineId: "mbbide-host",
     sessionId: "mbbide-session",
@@ -885,7 +709,7 @@ export function createVscodeApiShim({
     createTelemetryLogger: () => ({ logUsage() {}, logError() {}, dispose() {}, isUsageEnabled: false, isErrorsEnabled: false, onDidChangeEnableStates: () => new Disposable(() => {}) }),
     onDidChangeTelemetryEnabled: () => new Disposable(() => {}),
     clipboard: { readText: async () => "", writeText: async () => {} },
-    openExternal: openExternalUri,
+    openExternal: async () => true,
     asExternalUri: async (u) => u,
     logLevel: 3,
     onDidChangeLogLevel: () => new Disposable(() => {})
@@ -963,12 +787,10 @@ export function createVscodeApiShim({
     ConfigurationTarget,
     ViewColumn,
     ProgressLocation,
-    QuickInputButtonLocation,
     ExtensionMode,
     FileType,
     SymbolKind,
     CompletionItemKind,
-    LanguageStatusSeverity,
     CodeActionKind,
     CancellationTokenSource,
     ThemeColor,
@@ -1010,22 +832,8 @@ export function createVscodeApiShim({
     comments,
     authentication,
     // chat / language-model namespaces: present so feature checks pass; their functions are logged stand-ins
-    chat: {
-      createChatParticipant: (id, handler) => ({
-        id,
-        iconPath: undefined,
-        requestHandler: handler,
-        onDidReceiveFeedback: () => new Disposable(() => {}),
-        dispose: () => {}
-      }),
-      onDidReceiveFeedback: () => new Disposable(() => {})
-    },
-    lm: {
-      onDidChangeChatModels: () => new Disposable(() => {}),
-      selectChatModels: async () => [],
-      registerMcpServerDefinitionProvider: () => new Disposable(() => {}),
-      tools: []
-    },
+    chat: {},
+    lm: { onDidChangeChatModels: () => new Disposable(() => {}), selectChatModels: async () => [], tools: [] },
     interactive: {}
   };
 

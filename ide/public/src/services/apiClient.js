@@ -398,13 +398,6 @@ window.__MBB.define("services/apiClient", (_require, exports) => {
       });
     },
 
-    extensionEvent(event) {
-      return request("/api/extensions/event", {
-        method: "POST",
-        body: JSON.stringify({ event })
-      });
-    },
-
     restartExtension(id) {
       return request("/api/extensions/restart", {
         method: "POST",

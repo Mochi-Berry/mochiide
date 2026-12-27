@@ -427,41 +427,6 @@ window.__MBB.define("composables/useExtensions", (require, exports) => {
       if (payload) hydrateExtensionPayload(payload);
     });
 
-    /* onLanguage activation: the host has no document events of its own, so the path the
-     * workbench opens is mapped to language ids from the manifests and dispatched as an
-     * activation event (VS Code would do this from the editor's language service). */
-    function languageIdsForPath(filePath) {
-      const fileName = String(filePath || "").toLowerCase().split("/").pop() || "";
-      const dot = fileName.lastIndexOf(".");
-      const ids = new Set();
-      if (dot <= 0) return ids;
-      const suffix = fileName.slice(dot);
-      for (const ext of extensions.value || []) {
-        const langs = (ext.contributesFull && ext.contributesFull.languages) || [];
-        for (const lang of langs) {
-          const exts = (lang.extensions || []).map((x) => String(x).toLowerCase());
-          if (lang.id && exts.includes(suffix)) ids.add(lang.id);
-        }
-      }
-      return ids;
-    }
-    async function notifyLanguageOpened(filePath) {
-      for (const id of languageIdsForPath(filePath)) {
-        try {
-          await apiClient.extensionEvent(`onLanguage:${id}`);
-        } catch {
-          /* host offline: the next file open retries */
-        }
-      }
-    }
-    window.addEventListener("mbbide:file-opened", (e) => {
-      const openedPath = e && e.detail && e.detail.path;
-      if (openedPath) notifyLanguageOpened(openedPath);
-    });
-    // a page reload is also a workbench start: let the host replay startup activation
-    // (already-active extensions are skipped there)
-    apiClient.extensionEvent("onStartupFinished").catch(() => {});
-
     async function toggleEnable(id) {
       const builtinTarget = builtinExt.find(id);
       if (builtinTarget) {

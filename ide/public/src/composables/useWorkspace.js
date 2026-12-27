@@ -705,9 +705,6 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
         target.content = typeof res.content === "string" ? res.content : String(res.textContent || "");
         if (res.sizeBytes) target.sizeBytes = res.sizeBytes;
         target.lazyContent = false;
-        /* extension host has no document events: announce the opened file so listeners
-         * (onLanguage activation, linters) can react exactly once per real open */
-        window.dispatchEvent(new CustomEvent("mbbide:file-opened", { detail: { path: target.path, lang: target.lang } }));
       } catch (err) {
         target.content = `// Could not read ${target.path}: ${String(err && err.message ? err.message : err)}`;
       } finally {
@@ -764,7 +761,6 @@ window.__MBB.define("composables/useWorkspace", (require, exports) => {
           files.value[key].sizeBytes = res.sizeBytes || files.value[key].sizeBytes;
           files.value[key].mediaUrl = res.dataUrl || "";
           files.value[key].content = typeof res.content === "string" ? res.content : "";
-          window.dispatchEvent(new CustomEvent("mbbide:file-opened", { detail: { path: relPath, lang: files.value[key].lang } }));
         }
       } catch (err) {
         if (files.value[key]) {

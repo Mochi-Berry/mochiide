@@ -1365,52 +1365,6 @@ export function uploadExtensionArchive({ filename = "extension.vsix", base64 = "
   return installFromArchivePath({ archivePath: destFile, trust });
 }
 
-/* ---- Open VSX platform selection ---- */
-const OPENVSX_OS_KEYS = {
-  win32: "win32",
-  windows: "win32",
-  cygwin: "win32",
-  darwin: "darwin",
-  macos: "darwin",
-  osx: "darwin",
-  linux: "linux",
-  ubernix: "linux",
-  uberrynix: "linux"
-};
-const OPENVSX_ARCH_KEYS = {
-  x64: "x64",
-  x86_64: "x64",
-  amd64: "x64",
-  win64: "x64",
-  arm64: "arm64",
-  aarch64: "arm64",
-  ia32: "ia32",
-  x86: "ia32"
-};
-
-/** Open VSX platform key (e.g. "win32-x64") derived from a runtime's platform/arch. */
-export function openVsxPlatformKey(rawPlatform, rawArch) {
-  const platform = String(rawPlatform || "").trim().toLowerCase();
-  const arch = String(rawArch || "").trim().toLowerCase();
-  const osKey = OPENVSX_OS_KEYS[platform] || platform;
-  const archKey = OPENVSX_ARCH_KEYS[arch] || arch || (osKey === "win32" ? "x64" : "");
-  if (!osKey && !archKey) return "";
-  return archKey ? `${osKey}-${archKey}` : osKey;
-}
-
-/** Pick the host-platform VSIX URL from Open VSX metadata, else the universal fallback. */
-export function selectVsixDownload(meta, platformKey) {
-  if (!meta || typeof meta !== "object") return null;
-  const fallback = typeof meta.files?.download === "string" && meta.files.download.trim() ? meta.files.download.trim() : null;
-  const key = typeof platformKey === "string" ? platformKey.trim() : "";
-  if (key && meta.downloads && typeof meta.downloads === "object" && !Array.isArray(meta.downloads)) {
-    const specific = meta.downloads[key];
-    if (typeof specific === "string" && specific.trim() && specific.trim() !== fallback) return specific.trim();
-  }
-  return fallback;
-}
-/* ---- end Open VSX platform selection ---- */
-
 function installOpenVsxPackageRaw({ namespace, name, version = "" }) {
   ensureStoreDirs();
   const ns = String(namespace || "").trim();
@@ -1426,18 +1380,7 @@ function installOpenVsxPackageRaw({ namespace, name, version = "" }) {
     throw new Error(`Failed to fetch Open VSX metadata: ${metaRes.stdout}`);
   }
   const meta = JSON.parse(String(metaRes.stdout));
-  /* mbjs:os has os.platform but NOT os.arch (undefined here), so reading the arch from
-   * os.arch() silently defaulted to x64 on every win32 host — on a Windows ARM64 machine
-   * that would fetch the win32-x64 build. detectHostPlatform() reads PROCESSOR_ARCHITECTURE
-   * and normalises x86_64 / aarch64 / x86, which openVsxPlatformKey maps to Open VSX keys. */
-  let hostArch = "";
-  try {
-    const host = detectHostPlatform();
-    hostArch = host && host.arch ? String(host.arch) : "";
-  } catch {
-    hostArch = "";
-  }
-  const downloadUrl = selectVsixDownload(meta, openVsxPlatformKey(os.platform, hostArch));
+  const downloadUrl = meta.files?.download;
   if (!downloadUrl) {
     throw new Error("Open VSX metadata did not include a .vsix download URL.");
   }
@@ -1513,53 +1456,12 @@ export function uninstallExtension(id) {
   return listAllExtensions();
 }
 
-/* One activation per extension at a time: boot (onStartupFinished), a page reload and
- * onLanguage/onCommand can ask for the same extension while the first is still running,
- * and a second activate would register the same commands twice. */
-const activationInFlight = new Map();
-
 export async function activateInstalledExtension(id) {
-  const prior = activationInFlight.get(id);
-  if (prior) return await prior;
-  const run = (async () => {
-    const { extensions, builtin } = listAllExtensions();
-    const target = extensions.find((e) => e.id === id) || builtin.find((e) => e.id === id && e.installed);
-    if (!target) throw new Error(`Extension '${id}' not found on disk.`);
-    if (!target.enabled) throw new Error(`Extension '${id}' is disabled.`);
-    return await activateExtension(target, WORKSPACE_ROOT);
-  })();
-  activationInFlight.set(id, run);
-  try {
-    return await run;
-  } finally {
-    activationInFlight.delete(id);
-  }
-}
-
-/* Lazy activation, like VS Code's activation events: onStartupFinished at boot,
- * onLanguage:<id> when a file of that language opens, onCommand before a command runs.
- * Only the events the workbench can observe are dispatched; the rest stay dormant. */
-export async function activateExtensionsForEvent(event) {
-  const wanted = String(event || "");
-  if (!wanted) return [];
   const { extensions, builtin } = listAllExtensions();
-  const targets = [...extensions, ...builtin.filter((e) => e.installed)].filter(
-    (e) =>
-      e.enabled !== false &&
-      Array.isArray(e.activationEvents) &&
-      e.activationEvents.some((ev) => ev === wanted || ev === "*")
-  );
-  const activated = [];
-  for (const target of targets) {
-    if (getActiveExtensionHostState(target.id)) continue;
-    try {
-      await activateInstalledExtension(target.id);
-      activated.push(target.id);
-    } catch {
-      /* one broken extension must not stop the others from activating */
-    }
-  }
-  return activated;
+  const target = extensions.find((e) => e.id === id) || builtin.find((e) => e.id === id && e.installed);
+  if (!target) throw new Error(`Extension '${id}' not found on disk.`);
+  if (!target.enabled) throw new Error(`Extension '${id}' is disabled.`);
+  return await activateExtension(target, WORKSPACE_ROOT);
 }
 
 export async function restartInstalledExtension(id) {
@@ -1568,14 +1470,5 @@ export async function restartInstalledExtension(id) {
 }
 
 export async function invokeInstalledExtensionCommand(id, commandId) {
-  // VS Code fires onCommand:<id> before running it; without this the command is
-  // "not registered" whenever the extension was not manually activated first.
-  if (!getActiveExtensionHostState(id)) {
-    try {
-      await activateInstalledExtension(id);
-    } catch {
-      /* let execute fail with the real error */
-    }
-  }
   return await executeExtensionCommand(id, commandId);
 }

@@ -1,0 +1,9 @@
+{
+  "merged": "mochiide",
+  "base_*2": "uploads/mochiide2",
+  "from_quarantine_or_original": "mochiide",
+  "files_from_base": 7362,
+  "files_added_from_other": 1126,
+  "deleted": 0,
+  "note": "union hardlink, diff isi semua CRLF-only versi LF *2 dipertahankan, original *2 dan karantina tidak dihapus/diubah"
+}

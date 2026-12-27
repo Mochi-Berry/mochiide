@@ -20,10 +20,7 @@ const TESTS = [
   "tests/mcp-tools.test.mjs",
   "tests/node-compat-buffer.test.mjs",
   "tests/extension-host-compat.test.mjs",
-  "tests/web-compat.test.mjs",
-  "tests/openvsx-platform-select.test.mjs",
   "tests/command-palette-extensions.test.mjs",
-  "tests/lazy-activation.test.mjs",
   "tests/mochicode-prefs.test.mjs",
   "tests/mochibrowser-forms.test.mjs",
   "tests/preferences-bundle-offline.mjs"

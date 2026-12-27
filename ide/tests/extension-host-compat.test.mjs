@@ -161,61 +161,17 @@ ok("name and path are kept", dFile.name === "a.json" && dFile.path === "E:/tmp/a
 
 const ncAll = fs.readFileSync(NODE_COMPAT, "utf8");
 ok("readdirSync honours { withFileTypes: true }", /withFileTypes/.test(ncAll));
-// fs used to read text via std.loadFile and write with puts(String(data)): binary files
-// (VSIX, wasm, images) were corrupted and `flag: "a"` truncated. std.open is the only
-// real file API here, so the shim must drive it in binary mode with Node flag semantics.
-const fsHelpers = new Function(`${section(ncSource, "function readFileBytes", "const fsConstants")}; return { decodeBytes, openMode };`)();
-ok("readFileSync reads raw bytes via std.open", /readFileBytes\(normalizeSlashes\(target\)\)/.test(ncAll));
-ok("readFileSync returns a Buffer unless an encoding is given", /return getBuffer\(\)\.from\(bytes\)/.test(ncAll));
-ok("writeFileSync writes binary data", /handle\.write\(bytes\.buffer/.test(ncAll));
-ok("writeFileSync honours the append flag", /String\(flag\)\.includes\("a"\) \? "ab" : "wb"/.test(ncAll));
-ok("copyFileSync copies bytes, not utf8 text", /copyFileSync\(src, dest\) \{\s*fsMod\.writeFileSync\(dest, readFileBytes/.test(ncAll));
-ok("fd read/write/fsync exist", /readSync\(fd, buffer/.test(ncAll) && /writeSync\(fd, data/.test(ncAll) && /fsyncSync\(fd\)/.test(ncAll));
-ok("openMode keeps append/plus/x semantics", fsHelpers.openMode("a") === "ab" && fsHelpers.openMode("a+") === "ab+" && fsHelpers.openMode("r+") === "rb+" && fsHelpers.openMode("w") === "wb", JSON.stringify(["a", "a+", "r+", "w"].map(fsHelpers.openMode)));
-const utf8Bytes = fsHelpers.decodeBytes(new Uint8Array([0x68, 0x69]), "utf8");
-const hexBytes = fsHelpers.decodeBytes(new Uint8Array([255, 16]), "hex");
-ok("decodeBytes handles utf8 and hex", utf8Bytes === "hi" && hexBytes === "ff10", JSON.stringify([utf8Bytes, hexBytes]));
-// process.env used to be only {OS, ARCH, HOME, PATH}. Extensions read real variables
-// (APPDATA, TEMP ...) and markdown-all-in-one does JSON.parse(process.env.VSCODE_NLS_CONFIG).
-ok("process.env merges the real environment", /std\.getenviron/.test(ncAll) && /\.\.\.real,/.test(ncAll));
-ok("process.env has VSCODE_NLS_CONFIG", /VSCODE_NLS_CONFIG: JSON\.stringify\(\{ locale: "en"/.test(ncAll));
-// redhat.java's bundled deps call Readable.call(this)/Duplex.apply(this, ...): a class parent
-// throws "class constructors must be invoked with 'new'" during activation.
-ok("stream.Readable is callable without new", /function BaseStream\(\)/.test(ncAll) && !/class BaseStream extends/.test(ncAll));
 ok("the real Dirent is exported (not an empty placeholder)", !/fsMod\.Dirent = class Dirent \{\};/.test(ncAll));
 ok("os.constants.signals exists", /signals:\s*\{/.test(ncAll));
 ok("diagnostics_channel has tracingChannel", /tracingChannel/.test(ncAll));
 ok("realpath exposes .native", /realpath:\s*Object\.assign\(/.test(ncAll));
-// hashicorp.terraform's bundled SDK reads zlib.constants at module load; with an empty
-// shim, activation threw "cannot read property 'Z_SYNC_FLUSH' of undefined".
-ok("zlib.constants has Z_SYNC_FLUSH / BROTLI_OPERATION_FLUSH / ZSTD_e_flush", /Z_SYNC_FLUSH:\s*2/.test(ncAll) && /BROTLI_OPERATION_FLUSH:\s*1/.test(ncAll) && /ZSTD_e_flush:\s*1/.test(ncAll));
-ok("zlib exposes the stream factories behind createUnzip", /createUnzip:\s*stream/.test(ncAll) && /constants,\s*\n\s*createGzip/.test(ncAll));
-// `stream/promises` used to be `{}`: `const { pipeline } = require("stream/promises")`
-// destructured undefined and died at module load in extensions that bundle file copies.
-ok("stream/promises exposes pipeline and finished", /"stream\/promises":\s*\{/.test(ncAll) && /BaseStream\.pipeline =/.test(ncAll) && /BaseStream\.finished =/.test(ncAll));
-ok("zlib does not fake brotli/zstd compressors (callers probe isFunction)", !/createBrotliDecompress:/.test(ncAll) && !/createZstdDecompress:/.test(ncAll));
-// @mswjs/interceptors (bundled in hashicorp.terraform) requires("_http_common") and reads
-// HTTPParser.REQUEST/RESPONSE + kOn* slot names when it builds its parsers.
-ok("_http_common.HTTPParser shim exists for mswjs interceptors", /_http_common:\s*\(/.test(ncAll) && /class HTTPParser \{/.test(ncAll) && /HTTPParser\.REQUEST = 0/.test(ncAll) && /HTTPParser\.kOnMessageComplete = 3/.test(ncAll));
-// `class X extends http.Agent` is defined at module load; without an Agent export the
-// whole bundle failed with "parent class must be constructor" (hashicorp.terraform).
-ok("http.Agent exists for subclasses", /class HttpAgent extends BaseStream/.test(ncAll) && /Agent:\s*HttpAgent/.test(ncAll) && /globalAgent:\s*new HttpAgent\(\)/.test(ncAll));
 ok("util/types and friends are mapped", /"util\/types":\s*utilMod\.types/.test(ncAll) && /"assert\/strict":/.test(ncAll));
-
-console.log("\n=== util shim ===");
-const utilMod = new Function(`${section(ncSource, "const ansiColors = {", "utilMod.types = utilMod.types;")}; return utilMod;`)();
-const cbValue = await new Promise((res) => utilMod.callbackify(async (x) => x + 1)(2, (err, v) => res([err, v])));
-ok("callbackify forwards a resolved value", cbValue[0] === null && cbValue[1] === 3, JSON.stringify(cbValue));
-const cbArray = await new Promise((res) => utilMod.callbackify(async () => [1, 2])((err, a, b) => res([err, a, b])));
-ok("callbackify spreads an array result", cbArray[1] === 1 && cbArray[2] === 2, JSON.stringify(cbArray));
-const cbError = await new Promise((res) => utilMod.callbackify(async () => { throw new Error("boom"); })((err) => res(err && err.message)));
-ok("callbackify forwards a rejection", cbError === "boom", String(cbError));
 
 /* ------------------------------------------------------------------ ESM transform */
 console.log("\n=== ESM -> CJS transform ===");
 const hostSource = fs.readFileSync(EXT_HOST, "utf8");
 const esm = new Function(
-  `${section(hostSource, "const STATEMENT_START", "export async function activateExtension")};
+  `${section(hostSource, "const IMPORT_RE", "export async function activateExtension")};
    return { isEsModuleSource, transpileEsModule };`
 )();
 const { isEsModuleSource, transpileEsModule } = esm;
@@ -238,20 +194,6 @@ ok("namespace import bound", /const ns = __esmNamespace\(__esmRequire\("other"\)
 ok("side-effect import is just evaluated", /__esmRequire\("side-effect"\);/.test(out));
 ok("export { activate } becomes an assignment", /exports\.activate = activate;/.test(out));
 ok("no import/export syntax survives", !/(^|\n)\s*(?:import|export)\s/.test(out));
-
-// Minified bundles omit spaces: `import EGt from"node:os"`, `import{Worker as D}from"x"`,
-// `import*as v from"vscode"`. Left untransformed they are a parse error in the CJS wrapper
-// ("Unexpected identifier 'EGt'", timonwong.shellcheck).
-const compact = transpileEsModule('import EGt from"node:os";\nimport{Worker as DGt}from"node:worker_threads";\nimport*as yet from"vscode";', "file:///E:/x/a.js");
-ok("spaceless import forms are all transformed", !/(^|\n)[ \t]*import[\s{"*]/.test(compact), compact);
-ok("spaceless default import binds", /__esmDefault\(__esmRequire\("node:os"\)\)/.test(compact), compact);
-ok("spaceless named import binds", /Worker:\s*DGt/.test(compact), compact);
-ok("spaceless namespace import binds", /const yet = __esmNamespace\(__esmRequire\("vscode"\)\)/.test(compact), compact);
-ok("dynamic import() is not treated as a static import", isEsModuleSource('const p = import("x");') === false);
-// An object property named `imports` matched `import` and the lazy clause swallowed the
-// next real import up to its `from "x"`, so that import was never rewritten (prettier).
-const trick = transpileEsModule('const o = {\n  imports: void 0\n};\nimport { createRequire } from "module";\n', "file:///E:/x/a.js");
-ok("a property named imports does not swallow the next import", /__esmRequire\("module"\)/.test(trick), trick);
 
 // prettier index.mjs starts with its own `const require = ...` and its own __filename.
 // Passing either as a wrapper parameter produced "Identifier 'require' has already been declared".
@@ -288,18 +230,9 @@ ok("a module declaring require/__filename compiles without a collision", collide
 
 // dynamic import() must go through the host helper in BOTH module kinds
 ok("dynamic import is routed in an ES module", /__esmDynamicImport\(/.test(transpileEsModule('export const p = import("./a.mjs");', "file:///E:/x/a.js")));
-// Bun/Deno-style import.meta.main and Node's import.meta.dirname/filename show up in real
-// bundles now (timonwong.shellcheck). A host-loaded module is never the entry point.
-const metaOut = transpileEsModule("if (import.meta.main) run(); const d = import.meta.dirname; const f = import.meta.filename;", "file:///E:/x/dist/extension.js");
-ok("import.meta.main becomes false", /if \(false\) run\(\)/.test(metaOut), metaOut);
-ok("import.meta.dirname becomes the module folder", metaOut.includes('"E:/x/dist"'), metaOut);
-ok("import.meta.filename becomes the module path", metaOut.includes('"E:/x/dist/extension.js"'), metaOut);
-const metaResolveOut = transpileEsModule("const r = import.meta.resolve('./x.mjs'); const b = import.meta.resolve('prettier');", "file:///E:/x/dist/extension.js");
-ok("import.meta.resolve becomes a function", /const r = \(\(s\) =>/.test(metaResolveOut), metaResolveOut);
-ok("import.meta.resolve keeps bare specifiers", /if \(!v\.startsWith\("\."\)\) return v/.test(metaResolveOut), metaResolveOut);
-ok("import.meta beyond the supported set is rejected", (() => {
+ok("import.meta beyond .url is rejected", (() => {
   try {
-    transpileEsModule("const x = import.meta.hot;", "file:///E:/x/a.js");
+    transpileEsModule("const x = import.meta.resolve('a');", "file:///E:/x/a.js");
     return false;
   } catch {
     return true;
@@ -314,8 +247,7 @@ console.log("\n=== archGuard ===");
 const archSource = fs.readFileSync(path.join(IDE, "src/ext_host/mochi_modules/resolver/archGuard.js"), "utf8");
 ok("reads magic bytes, not just suffixes", /function sniffBinaryTarget/.test(archSource));
 ok("reads into an ArrayBuffer (std.open requirement)", /new ArrayBuffer\(\d+\)/.test(archSource));
-ok("sniff is called with the absolute path", /sniffBinaryTarget\(`\$\{extRoot\}\/\$\{rel\}`\)/.test(archSource));
-ok("native scan descends into nested folders", /MAX_SCAN_DEPTH/.test(archSource) && /scanNativeDir\(rel, entryHint, depth \+ 1\)/.test(archSource) && /"binaries"/.test(archSource));
+ok("sniff is called with the absolute path", /sniffBinaryTarget\(subDir\)/.test(archSource));
 
 // A 20-byte sample cannot reach the PE header: e_lfanew points at "PE\0\0", which on real
 // Windows binaries sits past 64 bytes (notepad.exe 256, mbjs.exe 128). The old code read 20
@@ -328,28 +260,6 @@ ok("ELF machine maps to an arch", /0xb7/.test(archSource) && /aarch64/.test(arch
 ok("Mach-O cputype is read, not assumed", /machoArch\(cpuType\(/.test(archSource));
 ok("Mach-O arm64 and x86_64 map distinctly", /0x0100000c/.test(archSource) && /0x01000007/.test(archSource));
 ok("universal binaries pick the first slice's cputype", /macho-universal/.test(archSource));
-
-/* ------------------------------------------------------------------ VS Code API surface */
-// gaps.log from real activations listed these as missing: createLanguageStatusItem (ruby-lsp),
-// registerTextEditorCommand (shellcheck/errorlens), onDidSaveTextDocument, document link and
-// range-formatting providers, CompletionItemKind.Snippet (markdown-all-in-one).
-console.log("\n=== vscode API surface ===");
-const vsSource = fs.readFileSync(path.join(IDE, "src/ext_host/mochi_modules/vscode/index.js"), "utf8");
-ok("commands.registerTextEditorCommand exists", /registerTextEditorCommand\(id, handler\)/.test(vsSource));
-ok("workspace save/file events exist", /onDidSaveTextDocument:/.test(vsSource) && /onWillSaveTextDocument:/.test(vsSource) && /onDidRenameFiles:/.test(vsSource));
-ok("languages exposes status items, links, range formatting, diagnostics", /createLanguageStatusItem\(id, selector\)/.test(vsSource) && /registerDocumentLinkProvider:/.test(vsSource) && /registerDocumentRangeFormattingEditProvider:/.test(vsSource) && /onDidChangeDiagnostics:/.test(vsSource));
-ok("LanguageStatusSeverity is exported", /LanguageStatusSeverity = \{ Error: 0/.test(vsSource) && /\n\s+LanguageStatusSeverity,/.test(vsSource));
-ok("CompletionItemKind covers the full enum", /Snippet: 14/.test(vsSource) && /Issue: 26/.test(vsSource));
-ok("chat.createChatParticipant is callable", /createChatParticipant: \(id, handler\)/.test(vsSource));
-ok("output channels implement the log-level surface", /onDidChangeLogLevel:/.test(vsSource) && /info: log/.test(vsSource));
-ok("tree views and editor events expose their listeners", /onDidChangeVisibility:/.test(vsSource) && /onDidChangeTextEditorSelection:/.test(vsSource) && /onDidChangeTextEditorVisibleRanges:/.test(vsSource));
-ok("window terminal/tab/state surface exists", /onDidOpenTerminal:/.test(vsSource) && /tabGroups:/.test(vsSource) && /activeTerminal: undefined/.test(vsSource));
-ok("webview serializer and uri handler are registrable", /registerWebviewPanelSerializer:/.test(vsSource) && /registerUriHandler:/.test(vsSource));
-ok("workspace filesystem provider + getWorkspaceFolder exist", /registerFileSystemProvider:/.test(vsSource) && /getWorkspaceFolder: \(uri\) =>/.test(vsSource));
-ok("QuickInputButtonLocation and lm MCP provider are present", /QuickInputButtonLocation = \{ Inline: 1/.test(vsSource) && /\n\s+QuickInputButtonLocation,/.test(vsSource) && /registerMcpServerDefinitionProvider:/.test(vsSource));
-ok("window exposes color theme, decoration providers and env.appRoot", /activeColorTheme: \{ kind: 2 \}/.test(vsSource) && /registerFileDecorationProvider:/.test(vsSource) && /appRoot: workspaceRoot/.test(vsSource));
-ok("tree views expose checkbox events", /onDidChangeCheckboxState:/.test(vsSource));
-ok("config objects expose documentSelectors", /documentSelectors: \[\]/.test(vsSource));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

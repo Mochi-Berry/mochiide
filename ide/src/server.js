@@ -16,7 +16,7 @@ import { exec, require } from "../vendor/sevm/node_modules/mochinode/index.js";
 import { registerApiRoutes } from "./server/routes.js";
 import { registerMcpRoutes } from "./server/mcpServer.js";
 import { apiLogMiddleware, bootEnvironment, bootFinish, bootStep, captureConsole, loadGapJournal, logBoot, registerFeatureRequirements, setToolAvailability } from "./server/debugLog.js";
-import { activateExtensionsForEvent, listAllExtensions, listAllThemes } from "./server/extensionService.js";
+import { listAllExtensions, listAllThemes } from "./server/extensionService.js";
 import { getEngineStatus } from "./server/mochiberryService.js";
 import { initMbjsReplService } from "./server/mbjsReplService.js";
 import { getWorkspace } from "./server/workspaceService.js";
@@ -45,15 +45,6 @@ const HONO_SERVER_PATH = `${SELF_DIR}/server/honoServer.js`;
 /* The recovery token lives beside the hotspot registry, not inside the owner's
  * .ide tree, so the owner deploy state stays exactly as it was. */
 const OWNER_TOKEN_FILE = `${hotspotRootFromEnv()}/owner.token`;
-
-/* Extensions run inside this process (no separate extension host), and their async work
- * can reject after activation returns. One stray rejected promise must not kill the IDE:
- * the runtime still prints "Possibly unhandled promise rejection" to stderr. */
-try {
-  std.setenv("MBJS_NO_EXIT_ON_REJECTION", "1");
-} catch {
-  /* older runtime without setenv: launched process keeps its own env */
-}
 
 function cwdString() {
   const c = os.getcwd();
@@ -626,14 +617,6 @@ async function main() {
     const list = t.themes || t.list || (Array.isArray(t) ? t : []);
     return { ok: true, count: Array.isArray(list) ? list.length : 0 };
   });
-  /* Extensions asking for onStartupFinished (or *) activate in the background once the
-   * port is up, like VS Code's workbench after the window opens. Not awaited: boot must
-   * not wait for 7 extension activations, and one failure is contained per extension. */
-  activateExtensionsForEvent("onStartupFinished")
-    .then((activated) => {
-      if (activated.length) logBoot("extensions.autoActivate", { event: "onStartupFinished", activated });
-    })
-    .catch(() => {});
 
   /* Hotspot workspace: on by default only when asked. */
   if (env("MBBIDE_HOTSPOT", "") === "1") {

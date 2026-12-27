@@ -202,72 +202,68 @@ export function inspectNativeCompatibility(extRoot, manifest = {}) {
     }
   }
 
-  // 2. Scan common native directories. Real packages nest deeper than one level:
-  //    shellcheck ships binaries/win32/x64/shellcheck.exe, ruff bundled/libs/bin/ruff.exe.
-  //    Walk recursively with a depth cap, and keep the target label of arch-named folders
-  //    (prebuilds/win32-x64) as a hint for files that cannot be sniffed.
-  const probeDirs = ["prebuilds", "native", "bin", "lib", "build/Release", "binaries", "bundled"];
-  const MAX_SCAN_DEPTH = 4;
-  const sniffableSuffixes = [".exe", ".bin", ".librct", ".elf", ".out"];
-  const scanNativeDir = (relDir, hint, depth) => {
-    for (const entry of listDirSafe(`${extRoot}/${relDir}`)) {
-      const rel = `${relDir}/${entry}`;
+  // 2. Scan common native directories (prebuilds/, bin/, native/, lib/, build/Release/)
+  const probeDirs = ["prebuilds", "native", "bin", "lib", "build/Release"];
+  for (const dir of probeDirs) {
+    const fullDir = `${extRoot}/${dir}`;
+    if (!fileExists(fullDir)) continue;
+    for (const entry of listDirSafe(fullDir)) {
       const lower = entry.toLowerCase();
       if (lower.endsWith(".c") || lower.endsWith(".h")) {
         hasCSource = true;
-        continue;
-      }
-      const parsed = parseTargetLabel(entry);
-      const entryHint = parsed.arch ? { label: entry, os: parsed.os || hint.os, arch: parsed.arch } : hint;
-      // A directory has entries, a file does not.
-      if (listDirSafe(`${extRoot}/${rel}`).length > 0) {
-        if (depth < MAX_SCAN_DEPTH) scanNativeDir(rel, entryHint, depth + 1);
-        continue;
-      }
-      if (lower.endsWith(".node")) {
+      } else if (lower.endsWith(".node")) {
         hasNodeAddon = true;
         hasNativeBinary = true;
-        binaryFiles.push(rel);
-        if (entryHint.arch) {
+        binaryFiles.push(`${dir}/${entry}`);
+      } else if (lower.endsWith(".dll") || lower.endsWith(".so") || lower.endsWith(".dylib")) {
+        hasNativeBinary = true;
+        binaryFiles.push(`${dir}/${entry}`);
+        const parsed = parseTargetLabel(entry);
+        if (parsed.arch) {
           declaredTargets.push({
-            label: entryHint.label,
-            os: entryHint.os || host.os,
-            arch: entryHint.arch,
-            path: rel
+            label: entry,
+            os: parsed.os || host.os,
+            arch: parsed.arch,
+            path: `${dir}/${entry}`
           });
         }
-        continue;
+      } else {
+        // Arch subfolder (prebuilds/win32-x64) OR an extensionless launcher (bin/pyrefly)
+        const subDir = `${fullDir}/${entry}`;
+        const parsed = parseTargetLabel(entry);
+        const subEntries = listDirSafe(subDir);
+        if (subEntries.length === 0) {
+          const sniffed = sniffBinaryTarget(subDir);
+          if (sniffed) {
+            hasNativeBinary = true;
+            binaryFiles.push(`${dir}/${entry}`);
+            declaredTargets.push({
+              label: `${sniffed.format}:${entry}`,
+              os: sniffed.os,
+              arch: sniffed.arch,
+              path: `${dir}/${entry}`
+            });
+          }
+          continue;
+        }
+        for (const subFile of subEntries) {
+          const sl = subFile.toLowerCase();
+          if (sl.endsWith(".c")) hasCSource = true;
+          if (sl.endsWith(".node")) hasNodeAddon = true;
+          if (sl.endsWith(".dll") || sl.endsWith(".so") || sl.endsWith(".dylib") || sl.endsWith(".node")) {
+            hasNativeBinary = true;
+            const rel = `${dir}/${entry}/${subFile}`;
+            binaryFiles.push(rel);
+            declaredTargets.push({
+              label: entry,
+              os: parsed.os || host.os,
+              arch: parsed.arch || normalizeArch(entry),
+              path: rel
+            });
+          }
+        }
       }
-      if (lower.endsWith(".dll") || lower.endsWith(".so") || lower.endsWith(".dylib")) {
-        hasNativeBinary = true;
-        binaryFiles.push(rel);
-        declaredTargets.push({
-          label: entryHint.arch ? entryHint.label : entry,
-          os: entryHint.os || host.os,
-          arch: entryHint.arch || normalizeArch(entry),
-          path: rel
-        });
-        continue;
-      }
-      // Extensionless launchers (bin/pyrefly) and .exe files. Skip ordinary source and
-      // asset files so a bundled tree does not get sniffed file by file.
-      const dot = lower.lastIndexOf(".");
-      const suffix = dot > 0 ? lower.slice(dot) : "";
-      if (suffix && !sniffableSuffixes.includes(suffix)) continue;
-      const sniffed = sniffBinaryTarget(`${extRoot}/${rel}`);
-      if (!sniffed) continue;
-      hasNativeBinary = true;
-      binaryFiles.push(rel);
-      declaredTargets.push({
-        label: entryHint.arch ? entryHint.label : `${sniffed.format}:${entry}`,
-        os: entryHint.os || sniffed.os,
-        arch: entryHint.arch || sniffed.arch,
-        path: rel
-      });
     }
-  };
-  for (const dir of probeDirs) {
-    if (fileExists(`${extRoot}/${dir}`)) scanNativeDir(dir, {}, 0);
   }
 
   const proprietary =
